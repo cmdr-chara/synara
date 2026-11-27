@@ -638,8 +638,9 @@ impl Native {
         };
         // Upstream light bubble: rgba(13,13,13,0.03) — neutral ink, not the
         // list-selection tint.
+        // Upstream --app-user-message-background (dark): foreground at 2.7%.
         let user_bubble: gpui::Hsla = if dark_ui {
-            rgb(0x181818).into()
+            theme.foreground.opacity(0.027)
         } else {
             gpui::hsla(0.0, 0.0, 0.05, 0.03)
         };
@@ -1246,7 +1247,12 @@ impl Native {
                                                 }
                                                 content = content.child(row);
                                             }
-                                            content.child(div().text_size(px(13.)).child(text))
+                                            content.child(
+                                                div()
+                                                    .text_size(px(13.))
+                                                    .line_height(relative(1.625))
+                                                    .child(text),
+                                            )
                                         }))
                                         .child(ufooter.opacity(reveal)),
                                 ),

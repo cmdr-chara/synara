@@ -206,8 +206,9 @@ fn markdown_style(dark: bool) -> gpui_kit::component::text::TextViewStyle {
     s.code_block.padding.top = Some(px(28.).into());
     // Upstream: code surface follows the user-message token (3% ink in light),
     // radius 0.65rem = 10.4px.
+    // Measured on main (dark): .chat-markdown-codeblock is foreground at 2.7%.
     s.code_block.background = Some(if dark {
-        gpui::hsla(0.0, 0.0, 1.0, 0.06).into()
+        gpui::hsla(0.0, 0.0, 0.988, 0.027).into()
     } else {
         gpui::hsla(0.0, 0.0, 0.0, 0.03).into()
     });
@@ -219,6 +220,17 @@ fn markdown_style(dark: bool) -> gpui_kit::component::text::TextViewStyle {
         gpui_kit::component::highlighter::HighlightTheme::default_dark()
     } else {
         gpui_kit::component::highlighter::HighlightTheme::default_light()
+    };
+    // Inline code: a faint chip in the text colour (upstream code element:
+    // foreground 2.7% fill). gpui-component's default paints it with
+    // theme.accent, the orange brand colour.
+    s.inline_code = gpui::HighlightStyle {
+        background_color: Some(if dark {
+            gpui::hsla(0.0, 0.0, 0.988, 0.027)
+        } else {
+            gpui::hsla(0.0, 0.0, 0.0, 0.03)
+        }),
+        ..Default::default()
     };
     s.is_dark = dark;
     s

@@ -302,9 +302,7 @@ fn disable_font_smoothing_dilation() {
 #[cfg(not(target_os = "macos"))]
 fn disable_font_smoothing_dilation() {}
 
-fn main() {
-    startup_mark("main.entered");
-    disable_font_smoothing_dilation();
+fn run_startup_io() -> Option<std::sync::Arc<beta_diagnostics::BetaDiagnosticsReporter>> {
     product_analytics::initialize();
     startup_mark("analytics.ready");
     reliability::initialize();
@@ -312,21 +310,37 @@ fn main() {
     let diagnostics_home = backend::configured_home_dir();
     let diagnostics_version =
         std::env::var("SYNARA_DESKTOP_VERSION").unwrap_or_else(|_| "0.1.0".into());
-    let _beta_diagnostics = beta_diagnostics::initialize(
+    let beta_diagnostics = beta_diagnostics::initialize(
         &diagnostics_home,
         desktop_identity::runtime_flavor(),
         &diagnostics_version,
     );
     startup_mark("diagnostics.ready");
-    let shell_environment =
-        synara_shellenv::sync_shell_environment(&backend::configured_home_dir());
-    synara_shellenv::apply_hydration_marker(shell_environment.path_hydrated);
-    startup_mark("shellenv.ready");
     if let Err(error) = updater::start_desktop_update_bridge() {
         eprintln!("desktop updater bridge unavailable: {error}");
     }
     beta_diagnostics::track_beta_installed_once();
     startup_mark("startup.io.ready");
+    beta_diagnostics
+}
+
+fn main() {
+    startup_mark("main.entered");
+    disable_font_smoothing_dilation();
+    // Environment mutation is not thread-safe once worker threads exist; the
+    // shellenv probe is sub-millisecond warm, so keep it synchronous and move
+    // the heavier diagnostics/updater/file IO off the first-frame path.
+    let shell_environment =
+        synara_shellenv::sync_shell_environment(&backend::configured_home_dir());
+    synara_shellenv::apply_hydration_marker(shell_environment.path_hydrated);
+    startup_mark("shellenv.ready");
+    let startup_io = std::thread::Builder::new()
+        .name("synara-startup-io".into())
+        .spawn(run_startup_io);
+    let mut synchronous_startup_io = None;
+    if startup_io.is_err() {
+        synchronous_startup_io = Some(run_startup_io());
+    }
     let mut synchronous_backend_launch = None;
     let backend_boot = match std::thread::Builder::new()
         .name("synara-backend-boot".into())
@@ -448,5 +462,16 @@ fn main() {
         }
     }
     drop(synchronous_backend_launch);
+    let startup_io_guard = match startup_io {
+        Ok(handle) => match handle.join() {
+            Ok(guard) => guard,
+            Err(_) => {
+                eprintln!("startup io thread panicked");
+                None
+            }
+        },
+        Err(_) => synchronous_startup_io.take().flatten(),
+    };
+    drop(startup_io_guard);
     beta_diagnostics::dispose(std::time::Duration::from_secs(3));
 }

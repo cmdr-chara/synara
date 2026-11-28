@@ -243,8 +243,13 @@ impl Native {
     }
 
     pub(super) fn adopt_snapshot(&mut self, snapshot: Value, cx: &mut Context<Self>) {
+        static CONTENT_LIVE_MARKED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
         self.observe_snapshot_notifications(&snapshot, cx);
         self.snapshot = Some(snapshot);
+        if !CONTENT_LIVE_MARKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            crate::startup_mark("content.live");
+        }
     }
 
     /// (Re)fetch the shell snapshot, then keep it live via subscribeShell.

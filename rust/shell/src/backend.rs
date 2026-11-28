@@ -284,6 +284,17 @@ fn register_managed_supervisor(supervisor: &BackendSupervisor) {
     }
 }
 
+fn clear_managed_supervisor(supervisor: &BackendSupervisor) {
+    if let Ok(mut slot) = managed_supervisor_slot().lock() {
+        if slot
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(&current.inner, &supervisor.inner))
+        {
+            *slot = None;
+        }
+    }
+}
+
 /// Stop the backend owned by this shell. Update installation exits with
 /// `process::exit`, whose destructors do not run, so the updater explicitly
 /// uses this hook instead of leaking the sidecar across the bundle swap.
@@ -319,26 +330,14 @@ impl BackendLaunch {
 
 impl BackendSupervisor {
     fn start(config: BackendConfig) -> Result<Self, String> {
-        let (mut child, output_tail) = spawn_backend(&config).map_err(|e| {
+        let port = config.port;
+        let binary = config.binary.display().to_string();
+        let (child, output_tail) = spawn_backend(&config).map_err(|e| {
             crate::reliability::track("backend.spawn_failed");
-            format!("avvio backend {} fallito: {e}", config.binary.display())
-        })?;
-        wait_until_ready(&mut child, config.port).map_err(|e| {
-            crate::reliability::track("backend.exit_before_ready");
-            let _ = terminate_child(&mut child);
-            let detail = output_tail.read();
-            if detail.is_empty() {
-                format!("backend non pronto sulla porta {}: {e}", config.port)
-            } else {
-                format!(
-                    "backend non pronto sulla porta {}: {e}\n{}",
-                    config.port,
-                    summarize_backend_failure_output(&detail)
-                )
-            }
+            format!("avvio backend {binary} fallito: {e}")
         })?;
 
-        let state = Arc::new(SupervisorInner {
+        let inner = Arc::new(SupervisorInner {
             state: Mutex::new(SharedState {
                 child: Some(child),
                 config,
@@ -349,11 +348,46 @@ impl BackendSupervisor {
             running: AtomicBool::new(true),
             watchdog: Mutex::new(None),
         });
+        let supervisor = Self { inner };
+        // Publish the child before readiness so a shell that paints and exits
+        // during boot can still stop it instead of leaking the sidecar.
+        register_managed_supervisor(&supervisor);
 
-        let thread_state = state.clone();
+        if let Err(error) = wait_until_ready_shared(&supervisor.inner, port) {
+            crate::reliability::track("backend.exit_before_ready");
+            let child = {
+                let mut state = supervisor.inner.state.lock().expect("supervisor state");
+                state.child.take()
+            };
+            if let Some(mut child) = child {
+                let _ = terminate_child(&mut child);
+            }
+            let detail = supervisor
+                .inner
+                .state
+                .lock()
+                .expect("supervisor state")
+                .output_tail
+                .read();
+            clear_managed_supervisor(&supervisor);
+            return Err(if detail.is_empty() {
+                format!("backend non pronto sulla porta {port}: {error}")
+            } else {
+                format!(
+                    "backend non pronto sulla porta {port}: {error}\n{}",
+                    summarize_backend_failure_output(&detail)
+                )
+            });
+        }
+
+        let thread_state = supervisor.inner.clone();
         let watchdog = thread::spawn(move || watchdog_loop(thread_state));
-        *state.watchdog.lock().expect("supervisor watchdog slot") = Some(watchdog);
-        Ok(Self { inner: state })
+        *supervisor
+            .inner
+            .watchdog
+            .lock()
+            .expect("supervisor watchdog slot") = Some(watchdog);
+        Ok(supervisor)
     }
 
     pub fn shutdown(&self) {
@@ -614,6 +648,31 @@ fn wait_until_ready(child: &mut Child, port: u16) -> Result<(), String> {
     }
 }
 
+fn wait_until_ready_shared(inner: &SupervisorInner, port: u16) -> Result<(), String> {
+    let deadline = Instant::now() + READY_TIMEOUT;
+    loop {
+        if backend_ready(port) {
+            return Ok(());
+        }
+        let status = {
+            let mut state = inner.state.lock().expect("supervisor state");
+            let Some(child) = state.child.as_mut() else {
+                return Err("supervisione fermata prima della readiness".to_string());
+            };
+            child
+                .try_wait()
+                .map_err(|e| format!("stato processo non leggibile: {e}"))?
+        };
+        if let Some(status) = status {
+            return Err(format!("processo uscito prima della readiness ({status})"));
+        }
+        if Instant::now() >= deadline {
+            return Err("timeout readiness /health".to_string());
+        }
+        thread::sleep(READY_POLL);
+    }
+}
+
 fn backend_health_payload(port: u16) -> Option<serde_json::Value> {
     let url = format!("http://127.0.0.1:{port}/health");
     ureq::AgentBuilder::new()
@@ -693,10 +752,10 @@ pub fn ensure_backend() -> BackendLaunch {
     };
 
     match BackendSupervisor::start(config) {
-        Ok(supervisor) => {
-            register_managed_supervisor(&supervisor);
-            BackendLaunch::Managed(supervisor)
-        }
+        // `start` publishes the supervisor before waiting for readiness so a
+        // fast shell exit cannot leak a still-booting child. Re-registering
+        // here would replace that clone and its Drop would stop the backend.
+        Ok(supervisor) => BackendLaunch::Managed(supervisor),
         Err(error) => BackendLaunch::Unavailable(error),
     }
 }

@@ -30,6 +30,32 @@ mod ws_client;
 
 const DEFAULT_URL: &str = "http://127.0.0.1:4577";
 
+pub(crate) fn startup_mark(mark: &str) {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let enabled = ENABLED.get_or_init(|| {
+        std::env::var("SYNARA_LAUNCH_MARKS")
+            .is_ok_and(|value| !matches!(value.as_str(), "" | "0" | "false"))
+    });
+    if !enabled {
+        return;
+    }
+    let elapsed = START.get_or_init(std::time::Instant::now).elapsed();
+    eprintln!("launch-mark {mark} at_us={}", elapsed.as_micros());
+}
+
+fn boot_backend() -> backend::BackendLaunch {
+    let launch = backend::ensure_backend();
+    if !matches!(launch, backend::BackendLaunch::Unavailable(_)) {
+        startup_mark("backend.ready");
+    }
+    eprintln!("backend supervision: {}", backend::launch_summary(&launch));
+    if let Some(supervisor) = launch.supervisor() {
+        backend::install_signal_shutdown(supervisor);
+    }
+    launch
+}
+
 pub struct Shell {
     focus_handle: FocusHandle,
     webview: Option<Entity<WebView>>,
@@ -266,6 +292,7 @@ fn disable_font_smoothing_dilation() {
 fn disable_font_smoothing_dilation() {}
 
 fn main() {
+    startup_mark("main.entered");
     disable_font_smoothing_dilation();
     product_analytics::initialize();
     reliability::initialize();
@@ -283,15 +310,19 @@ fn main() {
     if let Err(error) = updater::start_desktop_update_bridge() {
         eprintln!("desktop updater bridge unavailable: {error}");
     }
-    let backend_launch = backend::ensure_backend();
     beta_diagnostics::track_beta_installed_once();
-    eprintln!(
-        "backend supervision: {}",
-        backend::launch_summary(&backend_launch)
-    );
-    if let Some(supervisor) = backend_launch.supervisor() {
-        backend::install_signal_shutdown(supervisor);
-    }
+    let mut synchronous_backend_launch = None;
+    let backend_boot = match std::thread::Builder::new()
+        .name("synara-backend-boot".into())
+        .spawn(boot_backend)
+    {
+        Ok(handle) => Some(handle),
+        Err(error) => {
+            eprintln!("backend supervision: boot thread unavailable: {error}");
+            synchronous_backend_launch = Some(boot_backend());
+            None
+        }
+    };
 
     // Required for Windows to render the WebView.
     #[cfg(target_os = "windows")]
@@ -377,13 +408,24 @@ fn main() {
             options.window_bounds = Some(bounds);
         }
 
+        startup_mark("window.create");
         let (window_handle, _) =
             gpui_kit::open_window(options, cx, Shell::new).expect("Failed to open window");
+        startup_mark("window.created");
+        startup_mark("input.ready");
         if let Some(native_state) = persisted_window.native_state {
             let _ = window_handle.update(cx, |_, window, _| {
                 window.restore_native_window_state(&native_state);
             });
         }
     });
+    backend::shutdown_managed_backend();
+    if let Some(handle) = backend_boot {
+        match handle.join() {
+            Ok(launch) => drop(launch),
+            Err(_) => eprintln!("backend supervision: boot thread panicked"),
+        }
+    }
+    drop(synchronous_backend_launch);
     beta_diagnostics::dispose(std::time::Duration::from_secs(3));
 }

@@ -3937,6 +3937,13 @@ fn row(
 
 impl Render for Native {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        static NATIVE_RENDER_MARKED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        let profile_first_render =
+            !NATIVE_RENDER_MARKED.swap(true, std::sync::atomic::Ordering::Relaxed);
+        if profile_first_render {
+            crate::startup_mark("native.render.entered");
+        }
         self.notification_window = Some(window.window_handle());
         self.notification_window_active = window.is_window_active();
         let theme = cx.theme().clone();
@@ -4017,6 +4024,9 @@ impl Render for Native {
             thread_v: _,
         } = ws_parts;
 
+        if profile_first_render {
+            crate::startup_mark("workspace.built");
+        }
         let pane_parts = self.build_panes(window, cx);
         let panes::NativePanes {
             settings_pane,
@@ -4034,6 +4044,9 @@ impl Render for Native {
             kanban_count,
         } = pane_parts;
 
+        if profile_first_render {
+            crate::startup_mark("panes.built");
+        }
         // ---- transcript find bar (Cmd+F) ----
         // Upstream ThreadFindBar: floating card at top-right (w-80 rounded-3xl
         // border bg-elevated shadow-lg). Row 1: search icon + input (h-11) +

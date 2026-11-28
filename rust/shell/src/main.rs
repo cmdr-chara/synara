@@ -100,7 +100,12 @@ impl Shell {
             let mut this = Self {
                 focus_handle: cx.focus_handle(),
                 webview,
-                native: native::Native::new(window, cx),
+                native: {
+                    startup_mark("native.new.entered");
+                    let native = native::Native::new(window, cx);
+                    startup_mark("native.new.done");
+                    native
+                },
                 address_input: address_input.clone(),
                 last_window_state_write: std::time::Instant::now()
                     - std::time::Duration::from_secs(1),
@@ -178,6 +183,11 @@ impl Focusable for Shell {
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        static FIRST_RENDER_MARKED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if !FIRST_RENDER_MARKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            startup_mark("first.render");
+        }
         let Some(webview) = self.webview.clone() else {
             return v_flex().size_full().child(self.native.clone());
         };
@@ -295,7 +305,9 @@ fn main() {
     startup_mark("main.entered");
     disable_font_smoothing_dilation();
     product_analytics::initialize();
+    startup_mark("analytics.ready");
     reliability::initialize();
+    startup_mark("reliability.ready");
     let diagnostics_home = backend::configured_home_dir();
     let diagnostics_version =
         std::env::var("SYNARA_DESKTOP_VERSION").unwrap_or_else(|_| "0.1.0".into());
@@ -304,13 +316,16 @@ fn main() {
         desktop_identity::runtime_flavor(),
         &diagnostics_version,
     );
+    startup_mark("diagnostics.ready");
     let shell_environment =
         synara_shellenv::sync_shell_environment(&backend::configured_home_dir());
     synara_shellenv::apply_hydration_marker(shell_environment.path_hydrated);
+    startup_mark("shellenv.ready");
     if let Err(error) = updater::start_desktop_update_bridge() {
         eprintln!("desktop updater bridge unavailable: {error}");
     }
     beta_diagnostics::track_beta_installed_once();
+    startup_mark("startup.io.ready");
     let mut synchronous_backend_launch = None;
     let backend_boot = match std::thread::Builder::new()
         .name("synara-backend-boot".into())
@@ -336,12 +351,10 @@ fn main() {
     #[cfg(not(target_os = "linux"))]
     let app = gpui_kit::application();
 
-    // Upstream desktop role: host visible browser automation for the server.
-    browser_host::start_browser_host();
-    start_appsnap_watcher();
-
     app.with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
+        startup_mark("app.run.entered");
         gpui_kit::init(cx);
+        startup_mark("gpui.ready");
         // Upstream renders UI text in the platform system face (-apple-system
         // = SF Pro on macOS). gpui's virtual `.SystemUIFont` does not resolve
         // to it through the gpui-fast text system — the fallback stack lands
@@ -385,6 +398,7 @@ fn main() {
         )]);
 
         let persisted_window = window_state::load();
+        startup_mark("window.state.loaded");
         let mut options = WindowOptions {
             // Electron parity: frameless transparent titlebar — the app's own
             // top strip is the drag region and the traffic lights overlay it
@@ -413,6 +427,12 @@ fn main() {
             gpui_kit::open_window(options, cx, Shell::new).expect("Failed to open window");
         startup_mark("window.created");
         startup_mark("input.ready");
+        // Browser automation and AppSnap are downstream capabilities: publish
+        // them after the first frame instead of charging their process and
+        // permission probes to window creation.
+        browser_host::start_browser_host();
+        start_appsnap_watcher();
+        startup_mark("host.ready");
         if let Some(native_state) = persisted_window.native_state {
             let _ = window_handle.update(cx, |_, window, _| {
                 window.restore_native_window_state(&native_state);

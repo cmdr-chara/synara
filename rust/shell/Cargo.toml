@@ -41,3 +41,9 @@ url = "2"
 [profile.dev]
 debug = 1
 incremental = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

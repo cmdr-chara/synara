@@ -470,8 +470,31 @@ fn main() {
         }
         startup_mark("font.ready");
         startup_mark("window.create");
+        #[cfg(feature = "launch-profiler")]
+        let mut frame_collector = if startup_marks_enabled() {
+            gpui_fast_profiler::profiler::set_trace_enabled(true);
+            Some(gpui_fast_profiler::profiler::FrameTimingCollector::new())
+        } else {
+            None
+        };
         let (window_handle, _) =
             gpui_kit::open_window(options, cx, Shell::new).expect("Failed to open window");
+        #[cfg(feature = "launch-profiler")]
+        if let Some(collector) = frame_collector.as_mut() {
+            for event in collector.collect_unseen() {
+                if let gpui_fast_profiler::profiler::FrameEvent::Draw(timing) = event {
+                    eprintln!(
+                        "launch-mark frame.draw total_us={} request_layout_us={} prepaint_us={} paint_us={}",
+                        timing.draw_end.duration_since(timing.draw_start).as_micros(),
+                        timing.phases.request_layout.as_micros(),
+                        timing.phases.prepaint.as_micros(),
+                        timing.phases.paint.as_micros()
+                    );
+                    break;
+                }
+            }
+            gpui_fast_profiler::profiler::set_trace_enabled(false);
+        }
         startup_mark("window.created");
         startup_mark("input.ready");
         // Menus are global chrome, not first-frame content. AppKit menu

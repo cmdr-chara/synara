@@ -15,11 +15,12 @@ screen, at the same size and on the same data. They are dev-only and nothing her
 Both apps read one home. Seed it once, with the server for that home stopped:
 
 ```sh
-bun rust/shell/parity/seed-demo.ts <home>/dev/state.sqlite /tmp/parity-workspace
+bun rust/shell/parity/seed-demo.ts <home>/userdata/state.sqlite /tmp/parity-workspace
 ```
 
 The seeder only appends orchestration events, and the server projects them on its next
-start. The threads get fixed ids `11111111-aaaa-4aaa-8aaa-00000000000{1,2}`, which is what
+start. Use the `state.sqlite` the native Rust server actually reads (`userdata`); if you
+run the TypeScript reference with a dev-server override, point it at the same state file. The threads get fixed ids `11111111-aaaa-4aaa-8aaa-00000000000{1,2}`, which is what
 `screens.json` uses. Settings pages need no seed: `/settings?section=<id>` opens them on
 the web side.
 

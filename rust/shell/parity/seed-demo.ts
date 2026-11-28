@@ -136,8 +136,8 @@ const insert = db.query(
 const versions = new Map<string, number>();
 db.transaction(() => {
   for (const ev of events) {
-    const version = versions.get(ev.stream) ?? 0;
-    versions.set(ev.stream, version + 1);
+    const version = (versions.get(ev.stream) ?? 0) + 1;
+    versions.set(ev.stream, version);
     const commandId = randomUUID();
     const occurred = (ev.payload as { createdAt: string }).createdAt;
     insert.run(

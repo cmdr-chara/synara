@@ -76,8 +76,28 @@ pub static BACKEND_BASE: std::sync::OnceLock<String> = std::sync::OnceLock::new(
 impl Client {
     /// Mint a real session cookie + ws token through the front door so relayed
     /// (non-native) RPCs authenticate like the browser does.
+    fn websocket_token_for_cookie(agent: &ureq::Agent, base: &str, cookie: &str) -> Option<String> {
+        agent
+            .post(&format!("{base}/api/auth/ws-token"))
+            .set("Origin", base)
+            .set("Cookie", cookie)
+            .set("Content-Type", "application/json")
+            .send_string("{}")
+            .ok()
+            .and_then(|r| r.into_json::<serde_json::Value>().ok())
+            .and_then(|v| v.get("token").and_then(|t| t.as_str()).map(str::to_owned))
+    }
+
     fn mint_session(base: &str) -> (Option<String>, String) {
         let agent = ureq::AgentBuilder::new().build();
+        // Bootstrap credentials are one-time. A reconnect inside this shell
+        // process must reuse the owner session it already minted rather than
+        // consuming the same credential again and failing with 401.
+        if let Some(cookie) = SESSION_COOKIE.get() {
+            if let Some(token) = Self::websocket_token_for_cookie(&agent, base, cookie) {
+                return (Some(cookie.clone()), token);
+            }
+        }
         // The backend seeds the owner bootstrap credential into its private
         // secret store; the desktop shell is the trusted local peer and reads
         // it from the same SYNARA_HOME rather than using a hard-coded token.
@@ -108,19 +128,9 @@ impl Client {
                     .next()
                     .map(|c| c.split(';').next().unwrap_or("").to_string())
             });
-        let token = if let Some(cookie) = &cookie {
-            agent
-                .post(&format!("{base}/api/auth/ws-token"))
-                .set("Origin", base)
-                .set("Cookie", cookie)
-                .set("Content-Type", "application/json")
-                .send_string("{}")
-                .ok()
-                .and_then(|r| r.into_json::<serde_json::Value>().ok())
-                .and_then(|v| v.get("token").and_then(|t| t.as_str()).map(str::to_owned))
-        } else {
-            None
-        };
+        let token = cookie
+            .as_ref()
+            .and_then(|cookie| Self::websocket_token_for_cookie(&agent, base, cookie));
         (cookie, token.unwrap_or_else(|| "rectoken".to_string()))
     }
 

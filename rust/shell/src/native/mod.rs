@@ -4210,7 +4210,7 @@ impl Render for Native {
                     ([0xc7, 0x46, 0x14], 0.35)
                 };
                 self.atmosphere_img =
-                    crate::backdrop::build_backdrop_image(&crate::backdrop::BackdropSpec {
+                    crate::backdrop::build_backdrop_image_cached(&crate::backdrop::BackdropSpec {
                         width: vpw,
                         height: vph,
                         dark,
@@ -4228,7 +4228,8 @@ impl Render for Native {
                         } else {
                             Some((51.0, 44.0, 3.0))
                         },
-                    });
+                    })
+                    .map(|(_, img)| img);
                 self.atmosphere_key = key;
             }
         }
@@ -5855,7 +5856,9 @@ impl Render for Native {
             body = body.child(changes_pane);
         }
 
+        crate::startup_mark_once("workspace.pre_overlays");
         let overlay_parts = self.build_overlays(window, cx);
+        crate::startup_mark_once("workspace.overlays_built");
         let overlays::NativeOverlays {
             ctx_overlay,
             hc_overlay,
@@ -5878,7 +5881,7 @@ impl Render for Native {
             wn_dialog_overlay,
         } = overlay_parts;
 
-        v_flex()
+        let root = v_flex()
             .size_full()
             .key_context("native")
             .track_focus(&self.focus_handle)
@@ -5986,7 +5989,9 @@ impl Render for Native {
             .when(self.wn_popout && self.wn_view == 0, |d| {
                 d.child(wn_pop_overlay)
             })
-            .when(self.wn_view != 0, |d| d.child(wn_dialog_overlay))
+            .when(self.wn_view != 0, |d| d.child(wn_dialog_overlay));
+        crate::startup_mark_once("workspace.root_assembled");
+        root
     }
 }
 

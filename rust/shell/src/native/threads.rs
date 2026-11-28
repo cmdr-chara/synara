@@ -22,7 +22,26 @@ use gpui_kit::*;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
+use super::thread_cache::{
+    load_cached_thread_detail, persist_thread_route, queue_thread_detail_cache_write,
+    valid_cached_thread_detail,
+};
+
 impl Native {
+    pub(super) fn adopt_thread_detail(&mut self, detail: Option<Value>) {
+        if let Some(value) = detail.as_ref() {
+            let thread = get(value, "thread");
+            let thread_id = str_at(thread, "id");
+            if !thread_id.is_empty()
+                && self.selected_thread.as_deref() == Some(thread_id)
+                && valid_cached_thread_detail(thread_id, value)
+            {
+                queue_thread_detail_cache_write(thread_id.to_string(), value.clone());
+            }
+        }
+        self.detail = detail;
+    }
+
     pub(super) fn open_thread(&mut self, thread_id: String, cx: &mut Context<Self>) {
         // Close the previous thread stream if any.
         let old = self.thread_stream_id.take();
@@ -47,7 +66,8 @@ impl Native {
         if !self.open_threads.contains(&thread_id) {
             self.open_threads.push(thread_id.clone());
         }
-        self.detail = None;
+        self.detail = load_cached_thread_detail(&thread_id);
+        persist_thread_route(Some(&thread_id));
         let client = self.client.clone();
         let tid = thread_id;
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -69,7 +89,7 @@ impl Native {
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
                 if this.selected_thread.as_deref() == Some(tid.as_str()) {
-                    this.detail = detail;
+                    this.adopt_thread_detail(detail);
                     this.transcript_scroll.scroll_to_bottom();
                     this.prefetch_md_images(cx);
                 }
@@ -117,7 +137,7 @@ impl Native {
                         let off = this.transcript_scroll.offset();
                         let max = this.transcript_scroll.max_offset();
                         let at_bottom = max.y + off.y <= px(120.);
-                        this.detail = d;
+                        this.adopt_thread_detail(d);
                         if at_bottom {
                             this.transcript_scroll.scroll_to_bottom();
                         }
@@ -152,6 +172,7 @@ impl Native {
         }
         self.selected_thread = None;
         self.detail = None;
+        persist_thread_route(None);
         self.renaming = false;
         cx.notify();
     }

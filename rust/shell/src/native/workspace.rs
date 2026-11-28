@@ -5013,7 +5013,7 @@ impl Native {
                                                                         let _ = this.update(cx, |this: &mut Self, cx| {
                                                                             this.unblocking_thread = false;
                                                                             if detail.is_some() {
-                                                                                this.detail = detail;
+                                                                                this.adopt_thread_detail(detail);
                                                                             }
                                                                             if let Some(s) = snap {
                                                                                 this.snapshot = Some(s);

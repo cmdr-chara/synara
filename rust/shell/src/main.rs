@@ -16,6 +16,7 @@ mod backend;
 mod beta_channel;
 mod beta_diagnostics;
 mod browser_host;
+mod cache_io;
 mod cua;
 mod desktop_identity;
 mod feature_tour;

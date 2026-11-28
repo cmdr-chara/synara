@@ -42,6 +42,7 @@ mod projects;
 mod settings;
 mod snapshot;
 mod terminal;
+mod thread_cache;
 mod threads;
 mod tour;
 mod updater;
@@ -1277,6 +1278,8 @@ pub struct Native {
     snapshot: Option<Value>,
     detail: Option<Value>,
     selected_thread: Option<String>,
+    /// Last opened thread restored once the first authoritative shell snapshot arrives.
+    pending_thread_restore: Option<String>,
     thread_stream_id: Option<String>,
     composer: Entity<InputState>,
     search: Entity<InputState>,
@@ -3430,6 +3433,7 @@ impl Native {
                 snapshot: None,
                 detail: None,
                 selected_thread: None,
+                pending_thread_restore: thread_cache::load_persisted_thread_route(),
                 thread_stream_id: None,
                 composer,
                 search,
@@ -3743,8 +3747,20 @@ impl Native {
                 find_query: String::new(),
             };
             if let Some(cached) = snapshot::load_cached_shell_snapshot() {
+                let restore_thread = this.pending_thread_restore.clone().filter(|thread_id| {
+                    arr(&cached, "threads")
+                        .iter()
+                        .any(|thread| str_at(thread, "id") == thread_id)
+                });
                 this.snapshot = Some(cached);
                 crate::startup_mark("cache.restored");
+                if let Some(thread_id) = restore_thread {
+                    if !this.open_threads.contains(&thread_id) {
+                        this.open_threads.push(thread_id.clone());
+                    }
+                    this.detail = thread_cache::load_cached_thread_detail(&thread_id);
+                    this.selected_thread = Some(thread_id);
+                }
             }
             this.refresh(cx);
             this.fetch_settings(cx);

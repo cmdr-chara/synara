@@ -303,7 +303,7 @@ impl Native {
                     this.snapshot = Some(s);
                 }
                 if let Some(d) = d {
-                    this.detail = Some(d);
+                    this.adopt_thread_detail(Some(d));
                     this.prefetch_md_images(cx);
                 }
                 cx.notify();
@@ -354,7 +354,7 @@ impl Native {
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
                 if let Some(d) = d {
-                    this.detail = Some(d);
+                    this.adopt_thread_detail(Some(d));
                 }
                 cx.notify();
             });
@@ -426,7 +426,7 @@ impl Native {
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
                 if let Some(d) = d {
-                    this.detail = Some(d);
+                    this.adopt_thread_detail(Some(d));
                 }
                 cx.notify();
             });
@@ -552,7 +552,7 @@ impl Native {
             let _ = this.update(cx, |this: &mut Self, cx| {
                 this.pi_responding = false;
                 if let Some(d) = d {
-                    this.detail = Some(d);
+                    this.adopt_thread_detail(Some(d));
                 }
                 cx.notify();
             });
@@ -596,7 +596,7 @@ impl Native {
                     .spawn(async move { c.call("orchestration.getThreadDetailSnapshot", p) })
                     .await;
                 let _ = this.update(cx, |this: &mut Self, cx| {
-                    this.detail = d;
+                    this.adopt_thread_detail(d);
                     cx.notify();
                 });
             }
@@ -3092,7 +3092,7 @@ impl Native {
                     let _ = this.update(cx, |this: &mut Self, cx| {
                         this.sending = false;
                         if let Some(d) = d {
-                            this.detail = Some(d);
+                            this.adopt_thread_detail(Some(d));
                         }
                         cx.notify();
                     });
@@ -3129,7 +3129,7 @@ impl Native {
                     .await;
                 let _ = this.update(cx, |this: &mut Self, cx| {
                     if let Some(d) = d {
-                        this.detail = Some(d);
+                        this.adopt_thread_detail(Some(d));
                     }
                     this.drain_queued(cx);
                     cx.notify();
@@ -3268,7 +3268,7 @@ impl Native {
                     this.open_thread(tid.clone(), cx);
                 }
                 if let Some(d) = d {
-                    this.detail = Some(d);
+                    this.adopt_thread_detail(Some(d));
                     this.transcript_scroll.scroll_to_bottom();
                 }
                 cx.notify();

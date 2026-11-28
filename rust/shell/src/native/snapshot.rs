@@ -29,8 +29,7 @@ fn shell_snapshot_cache_path() -> std::path::PathBuf {
 }
 
 pub(super) fn load_cached_shell_snapshot() -> Option<Value> {
-    let text = std::fs::read_to_string(shell_snapshot_cache_path()).ok()?;
-    let envelope: Value = serde_json::from_str(&text).ok()?;
+    let envelope = crate::cache_io::read_json(&shell_snapshot_cache_path())?;
     if envelope.get("version").and_then(Value::as_u64) != Some(1) {
         return None;
     }
@@ -56,43 +55,11 @@ fn snapshot_cache_write_state() -> &'static Mutex<SnapshotCacheWrite> {
 
 fn write_shell_snapshot_cache(snapshot: Value) {
     let envelope = json!({"version": 1, "snapshot": snapshot});
-    let serialized = serde_json::to_vec(&envelope).unwrap_or_default();
-    if serialized.is_empty() || serialized.len() > 8 * 1024 * 1024 {
-        return;
-    }
-    let path = shell_snapshot_cache_path();
-    let Some(parent) = path.parent() else { return };
-    if std::fs::create_dir_all(parent).is_err() {
-        return;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
-    }
-    let tmp = parent.join(format!(
-        ".shell-snapshot-cache.{}.tmp",
-        uuid::Uuid::new_v4()
-    ));
-    let written = (|| {
-        use std::io::Write as _;
-        let mut options = std::fs::OpenOptions::new();
-        options.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&tmp).ok()?;
-        file.write_all(&serialized).ok()?;
-        file.sync_all().ok()?;
-        Some(())
-    })();
-    if written.is_some() {
-        let _ = std::fs::rename(&tmp, &path);
-    } else {
-        let _ = std::fs::remove_file(&tmp);
-    }
+    let _ = crate::cache_io::write_json_private_atomic(
+        &shell_snapshot_cache_path(),
+        &envelope,
+        8 * 1024 * 1024,
+    );
 }
 
 fn persist_shell_snapshot_cache(snapshot: &Value) {
@@ -350,9 +317,29 @@ impl Native {
             std::sync::atomic::AtomicBool::new(false);
         self.observe_snapshot_notifications(&snapshot, cx);
         persist_shell_snapshot_cache(&snapshot);
+        let pending_restore = self.pending_thread_restore.take();
         self.snapshot = Some(snapshot);
         if !CONTENT_LIVE_MARKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
             crate::startup_mark("content.live");
+        }
+        if let Some(thread_id) = pending_restore {
+            let exists = arr(self.snapshot.as_ref().unwrap_or(&Value::Null), "threads")
+                .iter()
+                .any(|thread| str_at(thread, "id") == thread_id);
+            let selected = self.selected_thread.as_deref();
+            let restore_owns_selection = selected.is_none() || selected == Some(thread_id.as_str());
+            if exists && restore_owns_selection {
+                crate::startup_mark("thread.restore");
+                if selected != Some(thread_id.as_str()) || self.thread_stream_id.is_none() {
+                    self.open_thread(thread_id, cx);
+                }
+            } else if !exists && restore_owns_selection {
+                if selected == Some(thread_id.as_str()) {
+                    self.new_thread(cx);
+                } else {
+                    thread_cache::persist_thread_route(None);
+                }
+            }
         }
     }
 

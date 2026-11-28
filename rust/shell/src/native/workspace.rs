@@ -1242,14 +1242,8 @@ impl Native {
                         alpha_scale: 1.0,
                         chrome_clip: None,
                     };
-                    if let Some((field, img)) = crate::backdrop::build_backdrop_image_cached(&spec)
-                    {
-                        self.backdrop_field = Some(field);
-                        self.backdrop_img = Some(img);
-                    } else {
-                        self.backdrop_field = None;
-                        self.backdrop_img = None;
-                    }
+                    self.backdrop_img = crate::backdrop::build_backdrop_image_cached(&spec);
+                    self.backdrop_field = None;
                     self.backdrop_spec = Some(spec);
                     self.backdrop_key = key;
                 }

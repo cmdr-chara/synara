@@ -8241,6 +8241,7 @@ dependencies = [
  "image",
  "lb-wry",
  "libc",
+ "lz4_flex",
  "productanalytics-rs",
  "serde",
  "serde_json",

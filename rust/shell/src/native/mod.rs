@@ -4228,8 +4228,7 @@ impl Render for Native {
                         } else {
                             Some((51.0, 44.0, 3.0))
                         },
-                    })
-                    .map(|(_, img)| img);
+                    });
                 self.atmosphere_key = key;
             }
         }
@@ -4271,6 +4270,11 @@ impl Render for Native {
                 })
                 .filter(|r| r.4 < crate::backdrop::RIPPLE_LIFETIME_MS)
                 .collect();
+            if !live.is_empty() && self.backdrop_field.is_none() {
+                if let Some(spec) = &self.backdrop_spec {
+                    self.backdrop_field = crate::backdrop::load_backdrop_field(spec);
+                }
+            }
             let frame_img = if !live.is_empty() {
                 match (&self.backdrop_spec, &self.backdrop_field) {
                     (Some(spec), Some(field)) => {

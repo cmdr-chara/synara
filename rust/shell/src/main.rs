@@ -31,17 +31,24 @@ mod ws_client;
 
 const DEFAULT_URL: &str = "http://127.0.0.1:4577";
 
-pub(crate) fn startup_mark(mark: &str) {
+fn startup_start() -> &'static std::time::Instant {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now)
+}
+
+fn startup_marks_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let enabled = ENABLED.get_or_init(|| {
+    *ENABLED.get_or_init(|| {
         std::env::var("SYNARA_LAUNCH_MARKS")
             .is_ok_and(|value| !matches!(value.as_str(), "" | "0" | "false"))
-    });
-    if !enabled {
+    })
+}
+
+pub(crate) fn startup_mark(mark: &str) {
+    if !startup_marks_enabled() {
         return;
     }
-    let elapsed = START.get_or_init(std::time::Instant::now).elapsed();
+    let elapsed = startup_start().elapsed();
     eprintln!("launch-mark {mark} at_us={}", elapsed.as_micros());
 }
 
@@ -370,6 +377,24 @@ fn main() {
         startup_mark("app.run.entered");
         gpui_kit::init(cx);
         startup_mark("gpui.ready");
+        #[cfg(feature = "launch-profiler")]
+        if startup_marks_enabled() {
+            let config = gpui_fast_profiler::profiler::hang::HangMonitorConfig {
+                threshold: std::time::Duration::from_millis(250),
+                frame_budget: std::time::Duration::from_millis(50),
+                interval: std::time::Duration::from_millis(20),
+            };
+            static PRESENT_MARKED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            let _ = cx.start_hang_monitor(config, move |poll| {
+                if let Some(present_at) = poll.first_present_at {
+                    if !PRESENT_MARKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        let elapsed = present_at.duration_since(*startup_start());
+                        eprintln!("launch-mark frame.presented at_us={}", elapsed.as_micros());
+                    }
+                }
+            });
+        }
         // Upstream renders UI text in the platform system face (-apple-system
         // = SF Pro on macOS). gpui's virtual `.SystemUIFont` does not resolve
         // to it through the gpui-fast text system — the fallback stack lands

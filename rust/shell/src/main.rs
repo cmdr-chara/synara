@@ -385,6 +385,21 @@ fn main() {
     #[cfg(not(target_os = "linux"))]
     let app = gpui_kit::application();
 
+    // Register the display font while platform/application/window setup does
+    // its own work. TextSystem is explicitly Send+Sync; the join below keeps
+    // the first render from observing the wordmark before registration.
+    let font_registration = {
+        let text_system = app.text_system();
+        std::thread::Builder::new()
+            .name("synara-font-registration".into())
+            .spawn(move || {
+                text_system.add_fonts(vec![std::borrow::Cow::Borrowed(
+                    include_bytes!("../assets/fonts/CalSans-Regular.ttf").as_slice(),
+                )])
+            })
+            .ok()
+    };
+
     app.with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         startup_mark("app.run.entered");
         gpui_kit::init(cx);
@@ -418,37 +433,6 @@ fn main() {
         });
         cx.on_action(|_: &HideApp, cx| cx.hide());
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
-        cx.set_menus([
-            Menu::new("Synara").items([
-                MenuItem::os_submenu("Services", SystemMenuType::Services),
-                MenuItem::separator(),
-                MenuItem::action("Hide Synara", HideApp),
-                MenuItem::action("Hide Others", HideOthers),
-                MenuItem::separator(),
-                MenuItem::action("Quit Synara", QuitApp),
-            ]),
-            Menu::new("Edit").items([
-                MenuItem::os_action("Undo", NoAction, OsAction::Undo),
-                MenuItem::os_action("Redo", NoAction, OsAction::Redo),
-                MenuItem::separator(),
-                MenuItem::os_action("Cut", NoAction, OsAction::Cut),
-                MenuItem::os_action("Copy", NoAction, OsAction::Copy),
-                MenuItem::os_action("Paste", NoAction, OsAction::Paste),
-                MenuItem::os_action("Select All", NoAction, OsAction::SelectAll),
-            ]),
-            Menu::new("View").items([
-                MenuItem::action("Find", native::ToggleFind),
-                MenuItem::action("Toggle Terminal", native::ToggleTerminal),
-                MenuItem::action("Toggle Browser", native::ToggleBrowser),
-                MenuItem::action("Toggle Computer", native::ToggleComputer),
-            ]),
-        ]);
-        // Upstream display face for the wordmark (--font-display-family:
-        // "Cal Sans"; SIL OFL 1.1, see assets/fonts/CalSans-OFL.txt).
-        let _ = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(
-            include_bytes!("../assets/fonts/CalSans-Regular.ttf").as_slice(),
-        )]);
-
         let persisted_window = window_state::load();
         startup_mark("window.state.loaded");
         let mut options = WindowOptions {
@@ -474,11 +458,51 @@ fn main() {
             options.window_bounds = Some(bounds);
         }
 
+        // The font task normally finished long before this point; joining here
+        // preserves exact first-frame typography without serializing font
+        // registration ahead of GPUI initialization and window setup.
+        if let Some(handle) = font_registration {
+            let _ = handle.join();
+        } else {
+            let _ = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(
+                include_bytes!("../assets/fonts/CalSans-Regular.ttf").as_slice(),
+            )]);
+        }
+        startup_mark("font.ready");
         startup_mark("window.create");
         let (window_handle, _) =
             gpui_kit::open_window(options, cx, Shell::new).expect("Failed to open window");
         startup_mark("window.created");
         startup_mark("input.ready");
+        // Menus are global chrome, not first-frame content; install them just
+        // after input becomes ready instead of serializing AppKit menu
+        // construction before window creation.
+        cx.set_menus([
+            Menu::new("Synara").items([
+                MenuItem::os_submenu("Services", SystemMenuType::Services),
+                MenuItem::separator(),
+                MenuItem::action("Hide Synara", HideApp),
+                MenuItem::action("Hide Others", HideOthers),
+                MenuItem::separator(),
+                MenuItem::action("Quit Synara", QuitApp),
+            ]),
+            Menu::new("Edit").items([
+                MenuItem::os_action("Undo", NoAction, OsAction::Undo),
+                MenuItem::os_action("Redo", NoAction, OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action("Cut", NoAction, OsAction::Cut),
+                MenuItem::os_action("Copy", NoAction, OsAction::Copy),
+                MenuItem::os_action("Paste", NoAction, OsAction::Paste),
+                MenuItem::os_action("Select All", NoAction, OsAction::SelectAll),
+            ]),
+            Menu::new("View").items([
+                MenuItem::action("Find", native::ToggleFind),
+                MenuItem::action("Toggle Terminal", native::ToggleTerminal),
+                MenuItem::action("Toggle Browser", native::ToggleBrowser),
+                MenuItem::action("Toggle Computer", native::ToggleComputer),
+            ]),
+        ]);
+        startup_mark("menus.ready");
         // Browser automation and AppSnap are downstream capabilities: publish
         // them after the first frame instead of charging their process and
         // permission probes to window creation.

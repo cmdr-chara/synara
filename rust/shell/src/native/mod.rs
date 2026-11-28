@@ -3424,7 +3424,7 @@ impl Native {
             .detach();
             let cookie_domain_input =
                 cx.new(|cx| InputState::new(window, cx).placeholder("example.com (optional)"));
-            let this = Self {
+            let mut this = Self {
                 focus_handle: cx.focus_handle(),
                 client: Arc::new(Mutex::new(None)),
                 snapshot: None,
@@ -3742,6 +3742,10 @@ impl Native {
                 find_input: None,
                 find_query: String::new(),
             };
+            if let Some(cached) = snapshot::load_cached_shell_snapshot() {
+                this.snapshot = Some(cached);
+                crate::startup_mark("cache.restored");
+            }
             this.refresh(cx);
             this.fetch_settings(cx);
             // Keep the component theme in step with the system appearance, not

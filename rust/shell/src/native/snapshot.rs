@@ -22,6 +22,109 @@ use gpui_kit::*;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
+fn shell_snapshot_cache_path() -> std::path::PathBuf {
+    crate::backend::configured_home_dir()
+        .join("userdata")
+        .join("shell-snapshot-cache.json")
+}
+
+pub(super) fn load_cached_shell_snapshot() -> Option<Value> {
+    let text = std::fs::read_to_string(shell_snapshot_cache_path()).ok()?;
+    let envelope: Value = serde_json::from_str(&text).ok()?;
+    if envelope.get("version").and_then(Value::as_u64) != Some(1) {
+        return None;
+    }
+    let snapshot = envelope.get("snapshot")?.clone();
+    snapshot.get("threads")?.as_array()?;
+    Some(snapshot)
+}
+
+struct SnapshotCacheWrite {
+    latest: Option<Value>,
+    scheduled: bool,
+}
+
+fn snapshot_cache_write_state() -> &'static Mutex<SnapshotCacheWrite> {
+    static STATE: std::sync::OnceLock<Mutex<SnapshotCacheWrite>> = std::sync::OnceLock::new();
+    STATE.get_or_init(|| {
+        Mutex::new(SnapshotCacheWrite {
+            latest: None,
+            scheduled: false,
+        })
+    })
+}
+
+fn write_shell_snapshot_cache(snapshot: Value) {
+    let envelope = json!({"version": 1, "snapshot": snapshot});
+    let serialized = serde_json::to_vec(&envelope).unwrap_or_default();
+    if serialized.is_empty() || serialized.len() > 8 * 1024 * 1024 {
+        return;
+    }
+    let path = shell_snapshot_cache_path();
+    let Some(parent) = path.parent() else { return };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+    }
+    let tmp = parent.join(format!(
+        ".shell-snapshot-cache.{}.tmp",
+        uuid::Uuid::new_v4()
+    ));
+    let written = (|| {
+        use std::io::Write as _;
+        let mut options = std::fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp).ok()?;
+        file.write_all(&serialized).ok()?;
+        file.sync_all().ok()?;
+        Some(())
+    })();
+    if written.is_some() {
+        let _ = std::fs::rename(&tmp, &path);
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+fn persist_shell_snapshot_cache(snapshot: &Value) {
+    {
+        let mut state = snapshot_cache_write_state()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        state.latest = Some(snapshot.clone());
+        if state.scheduled {
+            return;
+        }
+        state.scheduled = true;
+    }
+    std::thread::spawn(|| loop {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let next = {
+            let mut state = snapshot_cache_write_state()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            match state.latest.take() {
+                Some(snapshot) => Some(snapshot),
+                None => {
+                    state.scheduled = false;
+                    None
+                }
+            }
+        };
+        let Some(snapshot) = next else { break };
+        write_shell_snapshot_cache(snapshot);
+    });
+}
+
 impl Native {
     fn provider_cli_ready(&self, provider: &str) -> bool {
         self.provider_statuses.iter().any(|status| {
@@ -246,6 +349,7 @@ impl Native {
         static CONTENT_LIVE_MARKED: std::sync::atomic::AtomicBool =
             std::sync::atomic::AtomicBool::new(false);
         self.observe_snapshot_notifications(&snapshot, cx);
+        persist_shell_snapshot_cache(&snapshot);
         self.snapshot = Some(snapshot);
         if !CONTENT_LIVE_MARKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
             crate::startup_mark("content.live");

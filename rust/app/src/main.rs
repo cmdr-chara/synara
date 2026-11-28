@@ -98,6 +98,7 @@ mod remote_pairing;
 mod remote_resource;
 mod remote_resource_client;
 mod remote_sessions;
+mod remote_test_controller;
 mod remote_tls;
 mod remote_tunnel;
 mod runtime_status;
@@ -140,6 +141,21 @@ static DATABASE_LIFECYCLE_LOCK: std::sync::OnceLock<
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args
+        .get(1)
+        .is_some_and(|arg| arg == "--remote-test-controller")
+    {
+        match remote_test_controller::run(&args[2..]).await {
+            Ok(value) => {
+                println!("{}", serde_json::to_string_pretty(&value).unwrap());
+                return;
+            }
+            Err(error) => {
+                eprintln!("remote test controller failed: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
     let restore_executable = args
         .first()
         .and_then(|arg| std::path::Path::new(arg).file_name())

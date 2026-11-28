@@ -3677,7 +3677,9 @@ impl Native {
                 // prefix repeats the icon, so the chip drops it — "GPT-6
                 // Astra" reads "6 Astra", "Claude Opus 5" reads "Opus 5".
                 match thread_model.as_str() {
+                    "gpt-6.2-sol" | "GPT-6.2 Sol" => "Sol 6.2".to_string(),
                     "gpt-6-astra" | "GPT-6 Astra" => "6 Astra".to_string(),
+                    "claude-opus-5-5" | "Claude Opus 5.5" => "Opus 5.5".to_string(),
                     "adaptive" => "Adaptive".to_string(),
                     "swe-1-7" => "SWE 1.7".to_string(),
                     "swe-2" => "SWE 2".to_string(),

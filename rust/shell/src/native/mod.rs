@@ -1358,6 +1358,10 @@ pub struct Native {
     fast_mode: bool,
     /// Composer model selection: (provider, model slug, display label).
     composer_model: (String, String, String),
+    /// True while the composer still carries the CLI-detected startup default;
+    /// the first explicit picker selection clears it so late provider statuses
+    /// never override the user.
+    composer_model_defaulted: bool,
     /// Model picker panel open (upstream ComposerModelPicker popup).
     model_picker_open: bool,
     /// Search input inside the model picker panel.
@@ -3488,9 +3492,10 @@ impl Native {
                 fast_mode: false,
                 composer_model: (
                     "codex".to_string(),
-                    "gpt-6-astra".to_string(),
-                    "GPT-6 Astra".to_string(),
+                    "gpt-6.2-sol".to_string(),
+                    "GPT-6.2 Sol".to_string(),
                 ),
+                composer_model_defaulted: true,
                 model_picker_open: false,
                 model_picker_search: cx
                     .new(|cx| InputState::new(window, cx).placeholder("Search models...")),

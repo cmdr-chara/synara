@@ -2297,12 +2297,28 @@ fn update_provider(payload: &Value) -> Result<Value, WsErr> {
     Ok(json!({"providers": provider_statuses()}))
 }
 
-fn binary_on_path(binary: &str) -> bool {
+pub(crate) fn binary_on_path(binary: &str) -> bool {
     std::process::Command::new("sh")
         .args(["-c", &format!("command -v {}", shell_escape(binary))])
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
+}
+
+/// Whether the CLI backing a provider is visible on this host, honoring the
+/// same per-provider binaryPath setting used by refreshProviders.
+pub(crate) fn provider_cli_installed(provider: &str, default_binary: &str) -> bool {
+    let settings =
+        std::fs::read_to_string(std::path::PathBuf::from(state_dir()).join("settings.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let binary = settings
+        .as_ref()
+        .and_then(|value| value.pointer(&format!("/settings/providers/{provider}/binaryPath")))
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(default_binary);
+    binary_on_path(binary)
 }
 
 fn shell_escape(s: &str) -> String {

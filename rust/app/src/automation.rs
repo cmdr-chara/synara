@@ -81,7 +81,7 @@ fn definition_from_row(row: &rusqlite::Row) -> Map<String, Value> {
     // when the automation never pinned one — fall back to the engine default.
     let ms = json_col(row, 8);
     let ms = if ms.is_null() {
-        json!({"provider": "codex", "instanceId": "codex", "model": "gpt-6-astra"})
+        crate::orchestration_engine::default_model_selection()
     } else {
         ms
     };
@@ -227,9 +227,10 @@ fn run_from_row(row: &rusqlite::Row) -> Map<String, Value> {
     // transport down. Backfill a schema-valid object on read.
     let snap = json_col(row, 19);
     let snap = if snap.as_object().map(|o| o.is_empty()).unwrap_or(true) {
+        let fallback_ms = crate::orchestration_engine::default_model_selection();
         json!({
-            "provider": "codex",
-            "modelSelection": {"provider": "codex", "instanceId": "codex", "model": "gpt-6-astra"},
+            "provider": fallback_ms.get("provider").cloned().unwrap_or(json!("codex")),
+            "modelSelection": fallback_ms,
             "runtimeMode": "approval-required",
             "interactionMode": "default",
             "worktreeMode": "auto",

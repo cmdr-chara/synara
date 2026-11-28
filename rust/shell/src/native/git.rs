@@ -2656,6 +2656,7 @@ impl Native {
             get(&pr, "number").as_i64().unwrap_or(0),
             str_at(&pr, "title")
         );
+        let composer_model = self.composer_model.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let Some(client) = ensure_client(&cell) else {
                 let _ = this.update(cx, |this: &mut Self, cx| {
@@ -2681,6 +2682,11 @@ impl Native {
             let branch = str_at(&v, "branch").to_string();
             let worktree = get(&v, "worktreePath").clone();
             let tid = uuid();
+            let (provider, instance_id, model) = (
+                composer_model.0.clone(),
+                composer_model.0.clone(),
+                composer_model.1.clone(),
+            );
             let cmd = json!({
                 "type": "thread.create",
                 "commandId": uuid(),
@@ -2688,9 +2694,9 @@ impl Native {
                 "projectId": pid,
                 "title": title,
                 "modelSelection": {
-                    "provider": "codex",
-                    "instanceId": "codex",
-                    "model": "gpt-6-astra",
+                    "provider": provider,
+                    "instanceId": instance_id,
+                    "model": model,
                 },
                 "runtimeMode": "fullAccess",
                 "interactionMode": "chat",

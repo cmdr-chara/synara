@@ -1589,8 +1589,8 @@ impl Native {
                     ],
                     "claudeAgent" => vec![
                         (
-                            "claude-opus-5".into(),
-                            "Opus 5".into(),
+                            "claude-opus-5-5".into(),
+                            "Opus 5.5".into(),
                             "claudeAgent".into(),
                         ),
                         (
@@ -1605,6 +1605,7 @@ impl Native {
                         ),
                     ],
                     _ => vec![
+                        ("gpt-6.2-sol".into(), "Sol 6.2".into(), "codex".into()),
                         ("gpt-6-astra".into(), "6 Astra".into(), "codex".into()),
                         ("gpt-6-sol".into(), "6 Sol".into(), "codex".into()),
                         ("gpt-6-luna".into(), "6 Luna".into(), "codex".into()),
@@ -1691,6 +1692,7 @@ impl Native {
                     })
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.composer_model = (prov_c.clone(), slug_c.clone(), name_c.clone());
+                        this.composer_model_defaulted = false;
                         this.model_picker_open = false;
                         cx.notify();
                     }))

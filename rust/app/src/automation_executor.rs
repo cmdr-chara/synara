@@ -364,7 +364,7 @@ fn fire_occurrence(automation: &DueAutomation, now: &str, now_ms: i64) -> Result
         automation.worktree_mode.clone()
     };
     let ms = if automation.model_selection.is_null() {
-        json!({"provider": "codex", "instanceId": "codex", "model": "gpt-6-astra"})
+        crate::orchestration_engine::default_model_selection()
     } else {
         let mut ms = automation.model_selection.clone();
         if ms.get("instanceId").is_none() {

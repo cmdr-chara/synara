@@ -23,6 +23,42 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
 impl Native {
+    fn provider_cli_ready(&self, provider: &str) -> bool {
+        self.provider_statuses.iter().any(|status| {
+            let id = str_at(status, "provider");
+            let id = if id.is_empty() {
+                str_at(status, "driver")
+            } else {
+                id
+            };
+            id == provider
+                && get(status, "enabled").as_bool().unwrap_or(true)
+                && get(status, "installed").as_bool().unwrap_or(false)
+        })
+    }
+
+    /// Apply the operator-pinned CLI defaults once provider probing lands.
+    /// Codex wins when both CLIs are visible; Claude is the fallback when only
+    /// its CLI is present. Explicit picker choices are never overwritten.
+    pub(super) fn apply_cli_default_model(&mut self) {
+        if !self.composer_model_defaulted {
+            return;
+        }
+        if self.provider_cli_ready("codex") {
+            self.composer_model = (
+                "codex".to_string(),
+                "gpt-6.2-sol".to_string(),
+                "GPT-6.2 Sol".to_string(),
+            );
+        } else if self.provider_cli_ready("claudeAgent") {
+            self.composer_model = (
+                "claudeAgent".to_string(),
+                "claude-opus-5-5".to_string(),
+                "Claude Opus 5.5".to_string(),
+            );
+        }
+    }
+
     pub(super) fn deliver_activity_notification(
         &mut self,
         thread_id: &str,
@@ -246,6 +282,7 @@ impl Native {
                         .cloned()
                     {
                         this.provider_statuses = providers;
+                        this.apply_cli_default_model();
                     }
                     if let Some(rules) =
                         cfg.and_then(|v| v.get("keybindings").and_then(|k| k.as_array()).cloned())

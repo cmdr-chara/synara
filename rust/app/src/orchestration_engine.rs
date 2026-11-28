@@ -136,6 +136,20 @@ mod persisted_metadata_tests {
     }
 }
 
+/// User-facing provider fallback for rows/commands that do not pin a model.
+/// Codex wins when its CLI is visible; otherwise Claude is used when its CLI
+/// is visible. The final Codex fallback keeps legacy schema-valid behavior on
+/// hosts where neither CLI has been provisioned yet.
+pub(crate) fn default_model_selection() -> Value {
+    if crate::provider_cache::provider_cli_installed("codex", "codex") {
+        json!({"provider": "codex", "instanceId": "codex", "model": "gpt-6.2-sol"})
+    } else if crate::provider_cache::provider_cli_installed("claudeAgent", "claude") {
+        json!({"provider": "claudeAgent", "instanceId": "claudeAgent", "model": "claude-opus-5-5"})
+    } else {
+        json!({"provider": "codex", "instanceId": "codex", "model": "gpt-6.2-sol"})
+    }
+}
+
 fn trimmed_string(value: Option<&Value>) -> Option<&str> {
     value
         .and_then(Value::as_str)
@@ -2376,7 +2390,7 @@ fn thread_create(command: &Map<String, Value>) -> Result<Value, WsErr> {
         .get("modelSelection")
         .filter(|v| v.is_object())
         .cloned()
-        .unwrap_or_else(|| json!({"provider": "codex", "model": "gpt-6-astra"}));
+        .unwrap_or_else(|| default_model_selection());
     let runtime_mode = command
         .get("runtimeMode")
         .and_then(|v| v.as_str())
@@ -8708,7 +8722,7 @@ fn lineage_create(command: &Map<String, Value>, is_handoff: bool) -> Result<Valu
         .get("modelSelection")
         .filter(|v| v.is_object())
         .cloned()
-        .unwrap_or_else(|| json!({"provider": "codex", "model": "gpt-6-astra"}));
+        .unwrap_or_else(|| default_model_selection());
     let runtime_mode = command
         .get("runtimeMode")
         .and_then(|v| v.as_str())

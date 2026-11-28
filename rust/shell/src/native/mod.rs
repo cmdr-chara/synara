@@ -1429,12 +1429,7 @@ pub struct Native {
     chat_width_mode: u8,
     show_ascii_bg: bool,
     backdrop_full: bool,
-    /// AsciiWaveBackground (upstream): ambient field clock. `ascii_cells`
-    /// holds the per-cell glyph indices so scrambling is incremental, and
-    /// `ascii_ripples` the live click ripples (x, y, phaseA, phaseB, start).
-    ascii_t0: std::time::Instant,
-    ascii_seed: f32,
-    ascii_cells: Vec<u8>,
+    /// Click ripples feeding EmptyChatBackdrop (x, y, phaseA, phaseB, start).
     /// Dithered temple backdrop (upstream EmptyChatBackdrop): cached rendered
     /// dot field plus the (w,h,dark) key it was built at.
     backdrop_img: Option<Arc<gpui::RenderImage>>,
@@ -1447,11 +1442,8 @@ pub struct Native {
     atmosphere_img: Option<Arc<gpui::RenderImage>>,
     atmosphere_key: (u32, u32, bool, u32),
     ascii_ripples: Vec<(f32, f32, f32, f32, std::time::Instant)>,
-    /// Cell pitch measured like upstream (`measureText("M").width + 1` in the
-    /// UI font); 0 until first measured.
-    ascii_cell_w: f32,
-    /// Set when the landing leaves the screen; the next landing mounts a
-    /// fresh field (upstream remounts AsciiWaveBackground).
+    /// Set when the landing leaves the screen; the next landing clears the
+    /// previous click ripples like a fresh upstream backdrop mount.
     ascii_fresh: bool,
     renaming: bool,
     rename_input: Option<Entity<InputState>>,
@@ -2216,39 +2208,9 @@ fn autom_projects(v: &Value) -> Vec<Value> {
         .collect()
 }
 
-// ── AsciiWaveBackground (upstream ambient field) ────────────────────────────
-// Port of apps/web/src/components/chat/AsciiWaveBackground.tsx: three cycling
-// noise patterns, per-cell glyph scramble, and accent click ripples.
-
-const ASCII_GLYPHS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-// Cell pitch in px, matching upstream FONT_SIZE_PX/LINE_HEIGHT_PX metrics.
-// Upstream cellW = measureText("M").width + 1 in the UI font (~8.5px for
-// SF Pro at 10px); narrower cells packed the field too densely.
-const ASCII_CELL_W: f32 = 8.5;
-const ASCII_CELL_H: f32 = 13.0;
-const ASCII_PATTERN_MS: u64 = 20_000;
-const ASCII_CROSSFADE_MS: u64 = 4_000;
-const ASCII_REVEAL_MS: u64 = 1_200;
+// Click-ripple lifecycle shared with the EmptyChatBackdrop surface.
 const ASCII_RIPPLE_LIFE_MS: u64 = 2_600;
 const ASCII_RIPPLE_MAX: usize = 6;
-
-// (scaleX, scaleY, driftX, driftY, waveX, waveY, waveLength, waveSpeed, radial)
-type AsciiPattern = (f32, f32, f32, f32, f32, f32, f32, f32, bool);
-const ASCII_PATTERNS: [AsciiPattern; 3] = [
-    (190., 150., 0.1, -0.06, 0.8, 0.6, 70., 1.3, false), // Blotches
-    (360., 80., 0.16, 0.01, 0.25, 1., 38., 1.8, false),  // Currents
-    (150., 150., -0.06, 0.09, 0., 0., 55., 1.5, true),   // Rings
-];
-
-fn ascii_hash3(x: i64, y: i64, z: i64) -> f32 {
-    // hash3(): Math.imul mixes, exact u32 arithmetic.
-    let h = (x as i32)
-        .wrapping_mul(374761393)
-        .wrapping_add((y as i32).wrapping_mul(668265263))
-        .wrapping_add((z as i32).wrapping_mul(1274126177));
-    let h = (h ^ ((h as u32 >> 13) as i32)).wrapping_mul(1274126177);
-    ((h as u32) ^ ((h as u32) >> 16)) as f32 / 4294967296.0
-}
 
 /// Upstream `ui/switch.tsx` (sm): 32x20 track with a 1px border and 1px
 /// padding, a 16px white thumb (shadow-sm + ring-black/5) travelling 12px.
@@ -2322,54 +2284,6 @@ fn switch_track(on: bool, accent: gpui::Hsla, theme: &gpui_kit::component::Theme
                     .spread_radius(px(-1.)),
             ]),
     )
-}
-
-fn smoothstep(edge0: f32, edge1: f32, v: f32) -> f32 {
-    let t = ((v - edge0) / (edge1 - edge0)).clamp(0., 1.);
-    t * t * (3. - 2. * t)
-}
-
-fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
-fn noise_plane(x0: i64, y0: i64, z: i64, fx: f32, fy: f32) -> f32 {
-    lerp_f(
-        lerp_f(ascii_hash3(x0, y0, z), ascii_hash3(x0 + 1, y0, z), fx),
-        lerp_f(
-            ascii_hash3(x0, y0 + 1, z),
-            ascii_hash3(x0 + 1, y0 + 1, z),
-            fx,
-        ),
-        fy,
-    )
-}
-
-fn value_noise3(x: f32, y: f32, z: f32) -> f32 {
-    let x0 = x.floor() as i64;
-    let y0 = y.floor() as i64;
-    let z0 = z.floor() as i64;
-    let fx = smoothstep(0., 1., x - x0 as f32);
-    let fy = smoothstep(0., 1., y - y0 as f32);
-    lerp_f(
-        noise_plane(x0, y0, z0, fx, fy),
-        noise_plane(x0, y0, z0 + 1, fx, fy),
-        smoothstep(0., 1., z - z0 as f32),
-    )
-}
-
-fn ascii_sample(p: &AsciiPattern, x: f32, y: f32, cx: f32, cy: f32, t: f32) -> (f32, f32) {
-    let (sx, sy, dx, dy, wx, wy, wl, ws, radial) = *p;
-    let noise = 0.68 * value_noise3(x / sx + t * dx, y / sy + t * dy, t * 0.18)
-        + 0.32 * value_noise3(x / 70. - t * 0.08, y / 52., t * 0.35 + 17.);
-    let band = if radial {
-        ((x - cx) * (x - cx) + (y - cy) * (y - cy)).sqrt()
-    } else {
-        x * wx + y * wy
-    };
-    let wave = 0.5 + 0.5 * (band / wl - t * ws + noise * 5.).sin();
-    let patch = smoothstep(0.4, 0.78, noise + 0.1 * (wave - 0.5));
-    (patch, wave)
 }
 
 /// One derived background task for the right-dock Tasks pane — the port of
@@ -3551,9 +3465,6 @@ impl Native {
                 chat_width_mode: 0,
                 show_ascii_bg: true,
                 backdrop_full: false,
-                ascii_t0: std::time::Instant::now(),
-                ascii_seed: 0.0,
-                ascii_cells: Vec::new(),
                 backdrop_img: None,
                 backdrop_field: None,
                 backdrop_spec: None,
@@ -3561,7 +3472,6 @@ impl Native {
                 atmosphere_img: None,
                 atmosphere_key: (0, 0, false, 0),
                 ascii_ripples: Vec::new(),
-                ascii_cell_w: 0.0,
                 ascii_fresh: true,
                 split_open: false,
                 split_thread: None,

@@ -1123,6 +1123,8 @@ impl Native {
             }
             sidebar = sidebar.child(footer);
         }
+        crate::startup_mark_once("workspace.sidebar.built");
+
         // ---- transcript ----
         let mut pane = v_flex()
             .flex_1()
@@ -1181,176 +1183,19 @@ impl Native {
             // center fade, and accent ripples on click. Ink alpha is bucketed
             // into five layers (upstream draws a continuous 0..0.18 alpha).
             let pane_ox = 51. + if self.sidebar_collapsed { 0. } else { 257. };
-            let avail_w = (window.viewport_size().width.as_f32() - pane_ox).max(60.);
-            let avail_h = (window.viewport_size().height.as_f32() - 47.).max(60.);
-            if self.ascii_cell_w <= 0. {
-                let measured = window
-                    .text_system()
-                    .shape_line(
-                        "M".into(),
-                        px(10.),
-                        &[TextRun {
-                            len: 1,
-                            font: gpui::font(theme.font_family.clone()),
-                            color: theme.foreground,
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        }],
-                        None,
-                    )
-                    .width();
-                self.ascii_cell_w = (f32::from(measured) + 1.).round().max(1.);
-            }
-            let cw = self.ascii_cell_w;
-            // Size the grid to the whole viewport, not the estimated pane
-            // offsets: the canvas clips the overflow, so glyphs always reach
-            // the field's real edges like upstream's cols*cellW tiling.
-            let cols = (window.viewport_size().width.as_f32() / cw).ceil() as usize + 1;
-            let rows = (window.viewport_size().height.as_f32() / ASCII_CELL_H).ceil() as usize + 1;
-            let _ = (avail_w, avail_h);
-            let n_cells = cols * rows;
-            if self.ascii_fresh || self.ascii_cells.len() != n_cells {
-                self.ascii_t0 = std::time::Instant::now();
-                self.ascii_seed = {
-                    let n = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.subsec_nanos() as u64 ^ d.as_secs())
-                        .unwrap_or(0);
-                    (n % 1000) as f32
-                };
-                let mut cells = vec![0u8; n_cells];
-                let mut rng = (self.ascii_seed as u32) ^ 0x9e37_79b9;
-                for cell in cells.iter_mut() {
-                    rng ^= rng << 13;
-                    rng ^= rng >> 17;
-                    rng ^= rng << 5;
-                    *cell = (rng as usize % ASCII_GLYPHS.len()) as u8;
-                }
-                self.ascii_cells = cells;
+            // The original AsciiWaveBackground glyph field was replaced by
+            // EmptyChatBackdrop, but its click ripples still feed the backdrop
+            // below. Keep only that lifecycle bookkeeping here; recomputing
+            // the unused glyph noise field cost several milliseconds on every
+            // landing frame.
+            let now = std::time::Instant::now();
+            if self.ascii_fresh {
                 self.ascii_ripples.clear();
                 self.ascii_fresh = false;
             }
-            let now = std::time::Instant::now();
-            let elapsed_ms = now.saturating_duration_since(self.ascii_t0).as_millis() as u64;
-            let t = elapsed_ms as f32 / 1000.0 + self.ascii_seed;
-            let reveal = smoothstep(0., ASCII_REVEAL_MS as f32, elapsed_ms as f32);
-            let cycle = (elapsed_ms / ASCII_PATTERN_MS) as usize;
-            let mix = smoothstep(
-                (ASCII_PATTERN_MS - ASCII_CROSSFADE_MS) as f32,
-                ASCII_PATTERN_MS as f32,
-                (elapsed_ms % ASCII_PATTERN_MS) as f32,
-            );
-            let pat = &ASCII_PATTERNS[cycle % ASCII_PATTERNS.len()];
-            let next_pat = if mix > 0. {
-                Some(&ASCII_PATTERNS[(cycle + 1) % ASCII_PATTERNS.len()])
-            } else {
-                None
-            };
-            let fw = cols as f32 * cw;
-            let fh = rows as f32 * ASCII_CELL_H;
-            let (fcx, fcy) = (fw / 2., fh / 2.);
             self.ascii_ripples.retain(|r| {
                 now.saturating_duration_since(r.4).as_millis() < ASCII_RIPPLE_LIFE_MS as u128
             });
-            let ripples = self.ascii_ripples.clone();
-            // (col, row, glyph, alpha-key): ink alpha quantized to 2/255
-            // steps like the upstream 8-bit mask; 255 marks an accent cell.
-            let mut draws: Vec<(u16, u16, u8, u8)> = Vec::new();
-            let mut rng = (elapsed_ms as u32)
-                .wrapping_mul(747_796_405)
-                .wrapping_add(2_891_336_453);
-            // Upstream samples the noise on a FIELD_STEP=2 lattice and
-            // bilinearly interpolates per cell, giving smoother blotch edges.
-            const FIELD_STEP: usize = 2;
-            let lat_cols = cols / FIELD_STEP + 1;
-            let lat_rows = rows / FIELD_STEP + 1;
-            let mut patch_lat = vec![0f32; lat_cols * lat_rows];
-            let mut wave_lat = vec![0f32; lat_cols * lat_rows];
-            for ly in 0..lat_rows {
-                let y = ((ly * FIELD_STEP) as f32 + 0.5) * ASCII_CELL_H;
-                for lx in 0..lat_cols {
-                    let x = ((lx * FIELD_STEP) as f32 + 0.5) * cw;
-                    let (mut patch, mut wave) = ascii_sample(pat, x, y, fcx, fcy, t);
-                    if let Some(np) = next_pat {
-                        let (np_patch, np_wave) = ascii_sample(np, x, y, fcx, fcy, t);
-                        patch += (np_patch - patch) * mix;
-                        wave += (np_wave - wave) * mix;
-                    }
-                    patch_lat[ly * lat_cols + lx] = patch;
-                    wave_lat[ly * lat_cols + lx] = wave;
-                }
-            }
-            for r in 0..rows {
-                for c in 0..cols {
-                    let idx = r * cols + c;
-                    let x = (c as f32 + 0.5) * cw;
-                    let y = (r as f32 + 0.5) * ASCII_CELL_H;
-                    // Bilinear lookup into the subsampled lattice.
-                    let lx = (c / FIELD_STEP).min(lat_cols - 2);
-                    let ly = (r / FIELD_STEP).min(lat_rows - 2);
-                    let fx = (c % FIELD_STEP) as f32 / FIELD_STEP as f32;
-                    let fy = (r % FIELD_STEP) as f32 / FIELD_STEP as f32;
-                    let top = ly * lat_cols + lx;
-                    let bot = top + lat_cols;
-                    let lerp = |a: f32, b: f32, f: f32| a + (b - a) * f;
-                    let patch = lerp(
-                        lerp(patch_lat[top], patch_lat[top + 1], fx),
-                        lerp(patch_lat[bot], patch_lat[bot + 1], fx),
-                        fy,
-                    );
-                    let wave = lerp(
-                        lerp(wave_lat[top], wave_lat[top + 1], fx),
-                        lerp(wave_lat[bot], wave_lat[bot + 1], fx),
-                        fy,
-                    );
-                    let dx = (x - fcx) / (fw * 0.3);
-                    let dy = (y - fcy) / (fh * 0.3);
-                    let center_fade = (0.45 + 0.55 * (dx * dx + dy * dy).sqrt()).min(1.);
-                    let ink_alpha =
-                        0.18 * patch * patch * (0.4 + 0.6 * wave) * center_fade * reveal;
-                    let mut strength = 0.0f32;
-                    if !ripples.is_empty() {
-                        let warp = (value_noise3(x / 60., y / 60., t * 0.6) - 0.5) * 34.;
-                        for (rx, ry, pa, pb, start) in &ripples {
-                            let age = now.saturating_duration_since(*start).as_millis() as f32;
-                            let ddx = x - rx;
-                            let ddy = y - ry;
-                            let dist = (ddx * ddx + ddy * ddy).sqrt();
-                            let radius = age * 0.55;
-                            if (dist - radius).abs() > 2. * 30. + 34. + 0.1 * radius {
-                                continue;
-                            }
-                            let ang = ddy.atan2(ddx);
-                            let lobes = radius
-                                * (0.06 * (3. * ang + pa + t).sin()
-                                    + 0.04 * (5. * ang + pb - t * 1.3).sin());
-                            let off = (dist - radius - lobes - warp) / 30.;
-                            if off > -2. && off < 2. {
-                                let fade = 1. - age / ASCII_RIPPLE_LIFE_MS as f32;
-                                strength += (-off * off).exp() * fade * fade;
-                            }
-                        }
-                        strength = strength.min(1.);
-                    }
-                    let use_accent = strength > 0.08;
-                    // Scramble: visible cells re-roll their glyph.
-                    rng ^= rng << 13;
-                    rng ^= rng >> 17;
-                    rng ^= rng << 5;
-                    let roll = rng as f32 / 4294967296.0;
-                    if (ink_alpha >= 0.01 || use_accent) && roll < 0.025 + 0.35 * strength {
-                        self.ascii_cells[idx] = (rng as usize % ASCII_GLYPHS.len()) as u8;
-                    }
-                    let glyph = self.ascii_cells[idx];
-                    if use_accent {
-                        draws.push((c as u16, r as u16, glyph, 255));
-                    } else if ink_alpha >= 0.004 {
-                        let aq = ((ink_alpha * 255. / 2.).round() as u8).clamp(1, 127);
-                        draws.push((c as u16, r as u16, glyph, aq));
-                    }
-                }
-            }
             // EmptyChatBackdrop (upstream bfb3bd3551): the dithered temple
             // scene replaced the ascii wave — same toggle, same click-ripple
             // surface below. Static port: no ripples/gradient style yet.
@@ -1397,11 +1242,14 @@ impl Native {
                         alpha_scale: 1.0,
                         chrome_clip: None,
                     };
-                    self.backdrop_field = crate::backdrop::compute_backdrop_field(&spec);
-                    self.backdrop_img = self
-                        .backdrop_field
-                        .as_ref()
-                        .and_then(|f| crate::backdrop::rasterize_backdrop(&spec, f, &[]));
+                    if let Some((field, img)) = crate::backdrop::build_backdrop_image_cached(&spec)
+                    {
+                        self.backdrop_field = Some(field);
+                        self.backdrop_img = Some(img);
+                    } else {
+                        self.backdrop_field = None;
+                        self.backdrop_img = None;
+                    }
                     self.backdrop_spec = Some(spec);
                     self.backdrop_key = key;
                 }
@@ -1563,6 +1411,8 @@ impl Native {
         let thread_v = get(&thread_detail, "thread");
         let has_thread = self.selected_thread.is_some();
         pane = pane.child(self.transcript_body(&thread_detail, has_thread, show_landing, cx));
+        crate::startup_mark_once("workspace.transcript.built");
+
         // ---- files browser / viewer ----
         let mut files_pane = v_flex().flex_1().h_full().p_4().gap_1();
         if self.view_files {
@@ -3264,6 +3114,8 @@ impl Native {
                     ),
             );
         }
+
+        crate::startup_mark_once("workspace.aux_panes.built");
 
         // ---- composer ----
         // chat-composer-shell squircle: 19px radius card, hairline border,
@@ -5584,6 +5436,8 @@ impl Native {
                 .child(composer_col),
         );
 
+        crate::startup_mark_once("workspace.composer.built");
+
         // ---- split pane (chat.split, cmd-\): right column with its own
         // header, transcript surface, thread picker and composer ----
         let mut split_pane = v_flex().flex_1().h_full().gap_2().p_4();
@@ -5756,6 +5610,8 @@ impl Native {
                 );
             }
         }
+
+        crate::startup_mark_once("workspace.split.built");
 
         NativeWorkspace {
             sidebar: sidebar.w_full().into_any_element(),

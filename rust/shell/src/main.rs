@@ -52,6 +52,18 @@ pub(crate) fn startup_mark(mark: &str) {
     eprintln!("launch-mark {mark} at_us={}", elapsed.as_micros());
 }
 
+pub(crate) fn startup_mark_once(mark: &'static str) {
+    if !startup_marks_enabled() {
+        return;
+    }
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<&'static str>>> =
+        std::sync::OnceLock::new();
+    let seen = SEEN.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    if seen.lock().unwrap().insert(mark) {
+        startup_mark(mark);
+    }
+}
+
 fn boot_backend() -> backend::BackendLaunch {
     let launch = backend::ensure_backend();
     if !matches!(launch, backend::BackendLaunch::Unavailable(_)) {

@@ -221,6 +221,7 @@ fn blur_lum(src: &[f32], cols: usize, rows: usize, radius: f32) -> Vec<f32> {
 
 /// Rects in px the landing UI occupies: dots dim behind them (upstream measures
 /// the DOM; the shell passes its own layout zones).
+#[derive(Clone)]
 pub struct BackdropSpec {
     pub width: f32,
     pub height: f32,
@@ -266,6 +267,7 @@ fn quiet_factor(x: f32, y: f32, zones: &[(f32, f32, f32, f32)], floor: f32) -> f
 /// Builds the dot field and renders it into a BGRA bitmap at logical
 /// resolution (each cell is 2x2 px; the dot circle is anti-aliased by
 /// coverage). Returns None when nothing would show.
+#[derive(Clone)]
 pub struct BackdropField {
     pub density: Vec<u8>,
     pub dots: Vec<u8>,
@@ -439,11 +441,11 @@ pub fn compute_backdrop_field(spec: &BackdropSpec) -> Option<BackdropField> {
 /// Rasterizes the dot field into the device-resolution BGRA bitmap. With
 /// ripples non-empty (x, y, phase_a, phase_b, age_ms in pane coordinates) the
 /// dither is re-evaluated live inside ring reach, matching upstream paintCell.
-pub fn rasterize_backdrop(
+pub fn rasterize_backdrop_rgba(
     spec: &BackdropSpec,
     field: &BackdropField,
     ripples: &[(f32, f32, f32, f32, f32)],
-) -> Option<std::sync::Arc<RenderImage>> {
+) -> Option<image::RgbaImage> {
     let width = spec.width;
     let height = spec.height;
     let cols = field.cols;
@@ -574,14 +576,164 @@ pub fn rasterize_backdrop(
         }
     }
 
-    let img = image::RgbaImage::from_raw(w_px as u32, h_px as u32, buf)?;
-    Some(std::sync::Arc::new(RenderImage::new(smallvec::smallvec![
-        image::Frame::new(img)
-    ])))
+    image::RgbaImage::from_raw(w_px as u32, h_px as u32, buf)
+}
+
+fn render_image(img: image::RgbaImage) -> std::sync::Arc<RenderImage> {
+    std::sync::Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(
+        img
+    ),]))
+}
+
+pub fn rasterize_backdrop(
+    spec: &BackdropSpec,
+    field: &BackdropField,
+    ripples: &[(f32, f32, f32, f32, f32)],
+) -> Option<std::sync::Arc<RenderImage>> {
+    rasterize_backdrop_rgba(spec, field, ripples).map(render_image)
+}
+
+fn backdrop_cache_key(spec: &BackdropSpec) -> u64 {
+    // Bump when the scene pipeline or byte format changes; cached pixels are
+    // allowed to survive app restarts, not raster algorithm changes.
+    const BACKDROP_CACHE_VERSION: f32 = 1.0;
+    fn bits(hash: &mut u64, value: f32) {
+        for byte in value.to_bits().to_le_bytes() {
+            *hash ^= u64::from(byte);
+            *hash = hash.wrapping_mul(0x1000_0000_01b3);
+        }
+    }
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    bits(&mut hash, BACKDROP_CACHE_VERSION);
+    bits(&mut hash, spec.width);
+    bits(&mut hash, spec.height);
+    bits(&mut hash, spec.scale);
+    bits(&mut hash, spec.alpha_scale);
+    bits(&mut hash, if spec.dark { 1.0 } else { 0.0 });
+    for channel in spec.accent_rgb {
+        bits(&mut hash, f32::from(channel));
+    }
+    for &(x, y, w, h) in &spec.quiet {
+        bits(&mut hash, x);
+        bits(&mut hash, y);
+        bits(&mut hash, w);
+        bits(&mut hash, h);
+    }
+    if let Some((rail, top, gap)) = spec.chrome_clip {
+        bits(&mut hash, rail);
+        bits(&mut hash, top);
+        bits(&mut hash, gap);
+    }
+    hash
+}
+
+fn backdrop_cache_path(spec: &BackdropSpec) -> std::path::PathBuf {
+    crate::cache_io::userdata_cache_path("backdrop-cache")
+        .join(format!("{:016x}.png", backdrop_cache_key(spec)))
+}
+
+fn read_cached_backdrop(spec: &BackdropSpec) -> Option<std::sync::Arc<RenderImage>> {
+    let bytes = std::fs::read(backdrop_cache_path(spec)).ok()?;
+    let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+        .ok()?
+        .to_rgba8();
+    let expected_w = (spec.width * spec.scale.max(1.0)).ceil() as u32;
+    let expected_h = (spec.height * spec.scale.max(1.0)).ceil() as u32;
+    if img.width() != expected_w || img.height() != expected_h {
+        return None;
+    }
+    Some(render_image(img))
+}
+
+fn write_atomic(path: &std::path::Path, bytes: &[u8]) {
+    let Some(parent) = path.parent() else { return };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let tmp = parent.join(format!(
+        ".{}.tmp",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("backdrop")
+    ));
+    if std::fs::write(&tmp, bytes).is_ok() {
+        let _ = std::fs::rename(tmp, path);
+    } else {
+        let _ = std::fs::remove_file(tmp);
+    }
+}
+
+fn field_cache_path(spec: &BackdropSpec) -> std::path::PathBuf {
+    crate::cache_io::userdata_cache_path("backdrop-cache")
+        .join(format!("{:016x}.field", backdrop_cache_key(spec)))
+}
+
+fn write_cached_backdrop(spec: &BackdropSpec, field: &BackdropField, img: &image::RgbaImage) {
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    if image::DynamicImage::ImageRgba8(img.clone())
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .is_ok()
+    {
+        write_atomic(&backdrop_cache_path(spec), &encoded.into_inner());
+    }
+    let mut raw = Vec::with_capacity(19 + field.density.len() + field.dots.len());
+    raw.extend_from_slice(b"SYNBKDF1");
+    raw.extend_from_slice(&(field.cols as u32).to_le_bytes());
+    raw.extend_from_slice(&(field.rows as u32).to_le_bytes());
+    raw.extend_from_slice(&field.ink);
+    raw.extend_from_slice(&field.density);
+    raw.extend_from_slice(&field.dots);
+    write_atomic(&field_cache_path(spec), &raw);
+}
+
+fn read_cached_field(spec: &BackdropSpec) -> Option<BackdropField> {
+    let raw = std::fs::read(field_cache_path(spec)).ok()?;
+    if raw.len() < 19 || &raw[..8] != b"SYNBKDF1" {
+        return None;
+    }
+    let cols = u32::from_le_bytes(raw[8..12].try_into().ok()?) as usize;
+    let rows = u32::from_le_bytes(raw[12..16].try_into().ok()?) as usize;
+    let len = cols.checked_mul(rows)?;
+    if raw.len() != 19 + len * 2 {
+        return None;
+    }
+    let ink = [raw[16], raw[17], raw[18]];
+    let density = raw[19..19 + len].to_vec();
+    let dots = raw[19 + len..].to_vec();
+    Some(BackdropField {
+        density,
+        dots,
+        cols,
+        rows,
+        ink,
+    })
 }
 
 /// Static convenience wrapper: compute + rasterize with no ripples.
 pub fn build_backdrop_image(spec: &BackdropSpec) -> Option<std::sync::Arc<RenderImage>> {
     let field = compute_backdrop_field(spec)?;
     rasterize_backdrop(spec, &field, &[])
+}
+
+/// Startup path for the settled landing canvas. The PNG cache is keyed by the
+/// full raster spec; geometry/theme changes miss and recompute instead of
+/// risking stale pixels.
+pub fn build_backdrop_image_cached(
+    spec: &BackdropSpec,
+) -> Option<(BackdropField, std::sync::Arc<RenderImage>)> {
+    if let (Some(field), Some(img)) = (read_cached_field(spec), read_cached_backdrop(spec)) {
+        return Some((field, img));
+    }
+    let field = compute_backdrop_field(spec)?;
+    let img = rasterize_backdrop_rgba(spec, &field, &[])?;
+    // PNG compression is only useful to later launches; keep it off the
+    // first-frame critical path. If the process exits before the writer
+    // finishes, the next launch simply recomputes the deterministic raster.
+    let cache_spec = spec.clone();
+    let cache_field = field.clone();
+    let cache_img = img.clone();
+    let _ = std::thread::Builder::new()
+        .name("synara-backdrop-cache".into())
+        .spawn(move || write_cached_backdrop(&cache_spec, &cache_field, &cache_img));
+    Some((field, render_image(img)))
 }

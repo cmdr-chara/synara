@@ -2224,7 +2224,8 @@ impl Native {
                             )
                             .child(div().px_2().py_1().text_xs().text_color(theme.muted_foreground).child("Analytics")),
                     )
-                    .child(lgroup("Sidebar \u{b7} up to 2 accounts", card(
+                    // Upstream Overview: space-y-6 (24px) between groups; the pane gap is 16.
+                    .child(div().w_full().mt(px(8.)).child(lgroup("Sidebar \u{b7} up to 2 accounts", card(
                         v_flex()
                             .children(sidebar_rows.iter().enumerate().flat_map(|(i, (pid, name, on))| {
                                 let row = h_flex()
@@ -2248,8 +2249,8 @@ impl Native {
                                 seg(&["Both", "5h", "Weekly"], 0),
                             ))
                             .into_any_element(),
-                    )))
-                    .child(lgroup("Usage popovers", card(
+                    ))))
+                    .child(div().w_full().mt(px(8.)).child(lgroup("Usage popovers", card(
                         v_flex()
                             .child(srow("Show details by default",
                                 "Open the details below the limits. When off, they stay behind the Details toggle; your last toggle also updates this preference.",
@@ -2263,7 +2264,348 @@ impl Native {
                                 "Include credit balances and recent token totals (24h, 7d, 30d) in the details.",
                                 toggle(true)))
                             .into_any_element(),
-                    )));
+                    ))));
+                // Upstream ProviderUsageSettingsPanel: "Provider usage" label with an
+                // outline xs Refresh (24px, px 7, radius 6, 11px medium, 14px icon),
+                // one card per snapshot, then the 12px/19.5 footnote; 6px apart.
+                const USAGE_ORDER: [&str; 9] = [
+                    "codex",
+                    "claudeAgent",
+                    "cursor",
+                    "antigravity",
+                    "grok",
+                    "droid",
+                    "opencode",
+                    "pi",
+                    "devin",
+                ];
+                let usage_name = |pid: &str| match pid {
+                    "codex" => "Codex",
+                    "claudeAgent" => "Claude",
+                    "cursor" => "Cursor",
+                    "antigravity" => "Antigravity",
+                    "grok" => "Grok",
+                    "droid" => "Droid",
+                    "opencode" => "OpenCode",
+                    "pi" => "Pi",
+                    "devin" => "Devin",
+                    _ => "Provider",
+                };
+                let sign_in_cmd = |pid: &str| match pid {
+                    "codex" => Some("codex login"),
+                    "claudeAgent" => Some("claude"),
+                    "cursor" => Some("cursor-agent login"),
+                    "antigravity" => Some("agy"),
+                    "grok" => Some("grok login"),
+                    "droid" => Some("droid"),
+                    "opencode" => Some("opencode auth login"),
+                    "pi" => Some("pi"),
+                    "devin" => Some("devin auth login"),
+                    _ => None,
+                };
+                let app_settings = get(&self.settings_data, "settings");
+                let snaps: Vec<Value> = {
+                    let raw = get(&self.settings_data, "usage");
+                    let list: Vec<Value> = raw
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_else(|| arr(raw, "snapshots").to_vec());
+                    // Active accounts only: a disabled provider drops its card.
+                    let active: Vec<Value> = list
+                        .into_iter()
+                        .filter(|s| {
+                            let pid = str_at(s, "provider");
+                            get(get(get(app_settings, "providers"), pid), "enabled")
+                                .as_bool()
+                                .unwrap_or(true)
+                        })
+                        .collect();
+                    // selectVisibleProviderUsageSnapshots: PROVIDER_ORDER, and once any
+                    // account is connected only connected cards stay.
+                    let ordered: Vec<Value> = USAGE_ORDER
+                        .iter()
+                        .flat_map(|p| {
+                            active
+                                .iter()
+                                .filter(move |s| str_at(s, "provider") == *p)
+                                .cloned()
+                        })
+                        .collect();
+                    let status_of = |s: &Value| match str_at(s, "status") {
+                        "" => "ok".to_string(),
+                        st => st.to_string(),
+                    };
+                    let connected: Vec<Value> = ordered
+                        .iter()
+                        .filter(|s| status_of(s) != "needs-auth")
+                        .cloned()
+                        .collect();
+                    if connected.is_empty() {
+                        ordered
+                    } else {
+                        connected
+                    }
+                };
+                let (amber, red) = if dark_ui {
+                    (rgb(0xffb900), rgb(0xff6467))
+                } else {
+                    (rgb(0xe17100), rgb(0xe7000b))
+                };
+                let pill = |label: String, bg: gpui::Hsla, fg: gpui::Hsla| {
+                    div()
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .px(px(8.))
+                        .py(px(4.))
+                        .bg(bg)
+                        .text_size(px(12.))
+                        .line_height(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(fg)
+                        .child(label)
+                        .into_any_element()
+                };
+                let usage_card = |s: &Value| {
+                    let pid = str_at(s, "provider").to_string();
+                    let status = match str_at(s, "status") {
+                        "" => "ok",
+                        st => st,
+                    };
+                    // providerUsageAccountLabel
+                    let inst_id = str_at(s, "instanceId");
+                    let inst = get(
+                        get(app_settings, "providerInstances"),
+                        if inst_id.is_empty() { &pid } else { inst_id },
+                    );
+                    let account: Option<String> = if !inst_id.is_empty() && inst_id != pid {
+                        Some(match str_at(inst, "displayName") {
+                            "" => inst_id.to_string(),
+                            n => n.to_string(),
+                        })
+                    } else {
+                        match str_at(inst, "displayName").trim() {
+                            "" if !inst_id.is_empty() => Some("Default account".to_string()),
+                            "" => None,
+                            n => Some(n.to_string()),
+                        }
+                    };
+                    let badge = match status {
+                        "ok" => match str_at(s, "planName") {
+                            "" => None,
+                            plan => {
+                                Some(pill(plan.to_string(), theme.muted, theme.muted_foreground))
+                            }
+                        },
+                        "needs-auth" => Some(pill(
+                            "Not signed in".into(),
+                            Hsla::from(rgb(0xfe9a00)).opacity(0.12),
+                            amber.into(),
+                        )),
+                        "unsupported" => Some(pill(
+                            "Unsupported".into(),
+                            theme.muted,
+                            theme.muted_foreground,
+                        )),
+                        "error" => Some(pill(
+                            "Unavailable".into(),
+                            Hsla::from(rgb(0xfb2c36)).opacity(0.12),
+                            red.into(),
+                        )),
+                        _ => None,
+                    };
+                    let limits = arr(s, "limits");
+                    let lines = arr(s, "usageLines");
+                    let body_text = |t: String| {
+                        div()
+                            .text_size(px(13.))
+                            .line_height(px(21.125))
+                            .text_color(theme.muted_foreground)
+                            .child(t)
+                            .into_any_element()
+                    };
+                    let body: gpui::AnyElement = if status == "ok"
+                        && (!limits.is_empty() || !lines.is_empty())
+                    {
+                        // Meter rows are a follow-up; label/value rows for now.
+                        let row = |l: String, v: String| {
+                            h_flex()
+                                .justify_between()
+                                .text_size(px(13.))
+                                .line_height(px(21.125))
+                                .child(div().text_color(theme.muted_foreground).child(l))
+                                .child(div().child(v))
+                                .into_any_element()
+                        };
+                        v_flex()
+                            .gap(px(4.))
+                            .children(limits.iter().map(|l| {
+                                let pct = get(l, "usedPercent")
+                                    .as_f64()
+                                    .map(|p| format!("{}% used", p.round()))
+                                    .unwrap_or_default();
+                                row(str_at(l, "window").to_string(), pct)
+                            }))
+                            .children(lines.iter().map(|l| {
+                                row(
+                                    str_at(l, "label").to_string(),
+                                    str_at(l, "value").to_string(),
+                                )
+                            }))
+                            .into_any_element()
+                    } else if status == "ok" {
+                        body_text("No usage data reported yet.".into())
+                    } else {
+                        body_text(match str_at(s, "detail") {
+                            "" => match sign_in_cmd(&pid) {
+                                Some(c) => format!("Sign in with `{c}` to see usage."),
+                                None => "Sign in with the provider CLI to see usage.".to_string(),
+                            },
+                            d => d.to_string(),
+                        })
+                    };
+                    card(
+                        v_flex()
+                            .p(px(16.))
+                            .gap(px(14.))
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.))
+                                    .child(
+                                        h_flex()
+                                            .min_w_0()
+                                            .items_center()
+                                            .gap(px(10.))
+                                            .child(
+                                                div()
+                                                    .size(px(28.))
+                                                    .flex_shrink_0()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .rounded(px(10.))
+                                                    .border_1()
+                                                    .border_color(theme.border)
+                                                    .bg(theme.muted.opacity(0.6))
+                                                    .child(provider_icon_16(
+                                                        &pid,
+                                                        p_icon2(&pid),
+                                                        theme.foreground,
+                                                    )),
+                                            )
+                                            .child(
+                                                v_flex()
+                                                    .min_w_0()
+                                                    .gap(px(2.))
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(14.))
+                                                            .line_height(px(21.))
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_ellipsis()
+                                                            .child(usage_name(&pid)),
+                                                    )
+                                                    .children(account.map(|a| {
+                                                        div()
+                                                            .text_size(px(12.))
+                                                            .line_height(px(18.))
+                                                            .text_color(theme.muted_foreground)
+                                                            .text_ellipsis()
+                                                            .child(a)
+                                                    })),
+                                            ),
+                                    )
+                                    .children(badge),
+                            )
+                            .child(body)
+                            .into_any_element(),
+                    )
+                    .into_any_element()
+                };
+                let refresh_btn = h_flex()
+                    .id("usage-refresh")
+                    .flex_shrink_0()
+                    .h(px(24.))
+                    .px(px(7.))
+                    .gap(px(4.))
+                    .items_center()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .cursor_pointer()
+                    .child(
+                        svg_icon(icons::UNSTAGE)
+                            .size(px(14.))
+                            .text_color(theme.foreground),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .whitespace_nowrap()
+                            .child("Refresh"),
+                    )
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.fetch_settings(cx)));
+                let cards: gpui::AnyElement =
+                    if self.settings_loading && get(&self.settings_data, "usage").is_null() {
+                        card(
+                            div()
+                                .px(px(16.))
+                                .py(px(14.))
+                                .text_size(px(13.))
+                                .line_height(px(17.875))
+                                .text_color(theme.muted_foreground)
+                                .child("Loading provider usage\u{2026}")
+                                .into_any_element(),
+                        )
+                        .into_any_element()
+                    } else {
+                        v_flex()
+                            .gap(px(12.))
+                            .children(snaps.iter().map(|s| usage_card(s)))
+                            .into_any_element()
+                    };
+                settings_pane = settings_pane
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .mt(px(8.))
+                            .gap(px(6.))
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.))
+                                    .child(section_label("Provider usage"))
+                                    .child(refresh_btn),
+                            )
+                            .child(cards)
+                            .child(
+                                div()
+                                    .px_2()
+                                    .text_size(px(12.))
+                                    .line_height(px(19.5))
+                                    .text_color(theme.muted_foreground)
+                                    .child("Usage is read locally from each provider CLI's stored credentials and fetched directly from the provider. The list follows whatever you are signed into; unsigned providers stay visible until any account is connected, then drop away. Short-lived tokens are refreshed through the provider's own CLI or official token endpoint."),
+                            ),
+                    )
+                    // Upstream UsageLimitSettingsSection.
+                    .child(div().w_full().mt(px(8.)).child(lgroup("When you hit a limit", card(
+                        v_flex()
+                            .child(srow(
+                                "Rate limit warnings",
+                                "Show a warning in Environment when a provider says you are close to a usage limit. A banner still shows when you reach the limit.",
+                                Self::setting_switch(cx, "showRateLimitWarnings", self.setting_bool("showRateLimitWarnings", true), accent_c),
+                            ))
+                            .child(divider())
+                            .child(srow(
+                                "Resume after usage limits",
+                                "Automatically continue newly limited tasks when the provider reports that their allowance resets. Applies to this computer, even while your other devices are closed. Turning this off cancels pending resumes.",
+                                Self::setting_switch(cx, "autoResumeAfterUsageLimits", self.setting_bool("autoResumeAfterUsageLimits", false), accent_c),
+                            ))
+                            .into_any_element(),
+                    ))));
             }
 
             // ---------- Connectors ----------

@@ -474,41 +474,45 @@ fn main() {
             gpui_kit::open_window(options, cx, Shell::new).expect("Failed to open window");
         startup_mark("window.created");
         startup_mark("input.ready");
-        // Menus are global chrome, not first-frame content; install them just
-        // after input becomes ready instead of serializing AppKit menu
-        // construction before window creation.
-        cx.set_menus([
-            Menu::new("Synara").items([
-                MenuItem::os_submenu("Services", SystemMenuType::Services),
-                MenuItem::separator(),
-                MenuItem::action("Hide Synara", HideApp),
-                MenuItem::action("Hide Others", HideOthers),
-                MenuItem::separator(),
-                MenuItem::action("Quit Synara", QuitApp),
-            ]),
-            Menu::new("Edit").items([
-                MenuItem::os_action("Undo", NoAction, OsAction::Undo),
-                MenuItem::os_action("Redo", NoAction, OsAction::Redo),
-                MenuItem::separator(),
-                MenuItem::os_action("Cut", NoAction, OsAction::Cut),
-                MenuItem::os_action("Copy", NoAction, OsAction::Copy),
-                MenuItem::os_action("Paste", NoAction, OsAction::Paste),
-                MenuItem::os_action("Select All", NoAction, OsAction::SelectAll),
-            ]),
-            Menu::new("View").items([
-                MenuItem::action("Find", native::ToggleFind),
-                MenuItem::action("Toggle Terminal", native::ToggleTerminal),
-                MenuItem::action("Toggle Browser", native::ToggleBrowser),
-                MenuItem::action("Toggle Computer", native::ToggleComputer),
-            ]),
-        ]);
-        startup_mark("menus.ready");
-        // Browser automation and AppSnap are downstream capabilities: publish
-        // them after the first frame instead of charging their process and
-        // permission probes to window creation.
-        browser_host::start_browser_host();
-        start_appsnap_watcher();
-        startup_mark("host.ready");
+        // Menus are global chrome, not first-frame content. AppKit menu
+        // construction costs milliseconds on the main thread, so install it on
+        // the next foreground turn; the first frame and event loop are already
+        // live by then. Browser automation and AppSnap follow the same turn
+        // because they are downstream capabilities rather than first-frame UI.
+        cx.spawn(async move |cx| {
+            let _ = cx.update(|cx| {
+                cx.set_menus([
+                    Menu::new("Synara").items([
+                        MenuItem::os_submenu("Services", SystemMenuType::Services),
+                        MenuItem::separator(),
+                        MenuItem::action("Hide Synara", HideApp),
+                        MenuItem::action("Hide Others", HideOthers),
+                        MenuItem::separator(),
+                        MenuItem::action("Quit Synara", QuitApp),
+                    ]),
+                    Menu::new("Edit").items([
+                        MenuItem::os_action("Undo", NoAction, OsAction::Undo),
+                        MenuItem::os_action("Redo", NoAction, OsAction::Redo),
+                        MenuItem::separator(),
+                        MenuItem::os_action("Cut", NoAction, OsAction::Cut),
+                        MenuItem::os_action("Copy", NoAction, OsAction::Copy),
+                        MenuItem::os_action("Paste", NoAction, OsAction::Paste),
+                        MenuItem::os_action("Select All", NoAction, OsAction::SelectAll),
+                    ]),
+                    Menu::new("View").items([
+                        MenuItem::action("Find", native::ToggleFind),
+                        MenuItem::action("Toggle Terminal", native::ToggleTerminal),
+                        MenuItem::action("Toggle Browser", native::ToggleBrowser),
+                        MenuItem::action("Toggle Computer", native::ToggleComputer),
+                    ]),
+                ]);
+                startup_mark("menus.ready");
+                browser_host::start_browser_host();
+                start_appsnap_watcher();
+                startup_mark("host.ready");
+            });
+        })
+        .detach();
         if let Some(native_state) = persisted_window.native_state {
             let _ = window_handle.update(cx, |_, window, _| {
                 window.restore_native_window_state(&native_state);

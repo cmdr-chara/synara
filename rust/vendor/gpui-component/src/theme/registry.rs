@@ -3,6 +3,7 @@ use crate::{Theme, ThemeColor, ThemeConfig, ThemeMode, ThemeSet, highlighter::Hi
 use anyhow::Result;
 use gpui::{App, Global, SharedString};
 use std::{
+    cell::OnceCell,
     collections::HashMap,
     path::PathBuf,
     rc::Rc,
@@ -10,33 +11,52 @@ use std::{
 };
 
 const DEFAULT_THEME: &str = include_str!("./default-theme.json");
-pub(crate) static DEFAULT_THEME_COLORS: LazyLock<
-    HashMap<ThemeMode, (Arc<ThemeColor>, Arc<HighlightTheme>)>,
-> = LazyLock::new(|| {
-    let mut colors = HashMap::new();
+thread_local! {
+    static DEFAULT_THEME_CONFIGS: OnceCell<Vec<Rc<ThemeConfig>>> = const { OnceCell::new() };
+}
 
-    let themes: Vec<ThemeConfig> = serde_json::from_str::<ThemeSet>(DEFAULT_THEME)
-        .expect("Failed to parse themes/default.json")
-        .themes;
-
-    for theme in themes {
+fn with_default_theme_configs<R>(f: impl FnOnce(&[Rc<ThemeConfig>]) -> R) -> R {
+    DEFAULT_THEME_CONFIGS.with(|configs| {
+        f(configs.get_or_init(|| {
+            serde_json::from_str::<ThemeSet>(DEFAULT_THEME)
+                .expect("Failed to parse themes/default.json")
+                .themes
+                .into_iter()
+                .map(Rc::new)
+                .collect()
+        }))
+    })
+}
+fn build_default_theme_entry(mode: ThemeMode) -> (Arc<ThemeColor>, Arc<HighlightTheme>) {
+    with_default_theme_configs(|themes| {
+        let theme = themes
+            .iter()
+            .find(|theme| theme.mode == mode)
+            .expect("default theme missing mode");
         let mut theme_color = ThemeColor::default();
-        theme_color.apply_config(&theme, &ThemeColor::default());
-
+        theme_color.apply_config(theme, &ThemeColor::default());
         let highlight_theme = HighlightTheme {
             name: theme.name.to_string(),
             appearance: theme.mode,
-            style: theme.highlight.unwrap_or_default(),
+            style: theme.highlight.clone().unwrap_or_default(),
         };
+        (Arc::new(theme_color), Arc::new(highlight_theme))
+    })
+}
 
-        colors.insert(
-            theme.mode,
-            (Arc::new(theme_color), Arc::new(highlight_theme)),
-        );
+static DEFAULT_LIGHT_THEME_COLORS: LazyLock<(Arc<ThemeColor>, Arc<HighlightTheme>)> =
+    LazyLock::new(|| build_default_theme_entry(ThemeMode::Light));
+static DEFAULT_DARK_THEME_COLORS: LazyLock<(Arc<ThemeColor>, Arc<HighlightTheme>)> =
+    LazyLock::new(|| build_default_theme_entry(ThemeMode::Dark));
+
+pub(crate) fn default_theme_colors(
+    mode: ThemeMode,
+) -> &'static (Arc<ThemeColor>, Arc<HighlightTheme>) {
+    match mode {
+        ThemeMode::Light => &DEFAULT_LIGHT_THEME_COLORS,
+        ThemeMode::Dark => &DEFAULT_DARK_THEME_COLORS,
     }
-
-    colors
-});
+}
 
 pub(super) fn init(cx: &mut App) {
     cx.set_global(ThemeRegistry::default());
@@ -161,16 +181,15 @@ impl ThemeRegistry {
     }
 
     fn init_default_themes(&mut self) {
-        let default_themes: Vec<ThemeConfig> = serde_json::from_str::<ThemeSet>(DEFAULT_THEME)
-            .expect("failed to parse default theme.")
-            .themes;
-        for theme in default_themes.into_iter() {
-            if theme.mode.is_dark() {
-                self.default_themes.insert(ThemeMode::Dark, Rc::new(theme));
-            } else {
-                self.default_themes.insert(ThemeMode::Light, Rc::new(theme));
+        with_default_theme_configs(|default_themes| {
+            for theme in default_themes {
+                if theme.mode.is_dark() {
+                    self.default_themes.insert(ThemeMode::Dark, Rc::clone(theme));
+                } else {
+                    self.default_themes.insert(ThemeMode::Light, Rc::clone(theme));
+                }
             }
-        }
+        });
         self.themes_dir = PathBuf::from("./themes");
         self.themes = self
             .default_themes

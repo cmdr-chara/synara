@@ -13,7 +13,7 @@ use std::{
 
 use anyhow::Result;
 
-use crate::{ActiveTheme, DEFAULT_THEME_COLORS, ThemeMode, highlighter::languages};
+use crate::{ActiveTheme, ThemeMode, default_theme_colors, highlighter::languages};
 
 pub(super) const HIGHLIGHT_NAMES: [&str; 41] = [
     "attribute",
@@ -512,11 +512,11 @@ impl Deref for HighlightTheme {
 
 impl HighlightTheme {
     pub fn default_dark() -> Arc<Self> {
-        DEFAULT_THEME_COLORS[&ThemeMode::Dark].1.clone()
+        default_theme_colors(ThemeMode::Dark).1.clone()
     }
 
     pub fn default_light() -> Arc<Self> {
-        DEFAULT_THEME_COLORS[&ThemeMode::Light].1.clone()
+        default_theme_colors(ThemeMode::Light).1.clone()
     }
 }
 

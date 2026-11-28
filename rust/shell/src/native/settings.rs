@@ -22,6 +22,27 @@ use gpui_kit::*;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
+fn client_settings_path() -> std::path::PathBuf {
+    crate::cache_io::userdata_cache_path("client-settings.json")
+}
+
+pub(super) fn load_client_settings() -> Value {
+    let envelope = crate::cache_io::read_json(&client_settings_path()).unwrap_or_else(|| json!({}));
+    if envelope.get("version").and_then(Value::as_u64) != Some(1) {
+        return json!({});
+    }
+    envelope
+        .get("settings")
+        .filter(|value| value.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}))
+}
+
+fn is_client_setting_key(key: &str) -> bool {
+    // Upstream keeps these in the web client's localStorage, not server settings.
+    matches!(key, "showRateLimitWarnings")
+}
+
 impl Native {
     pub(super) fn toggle_inbox(&mut self, cx: &mut Context<Self>) {
         self.view_inbox = !self.view_inbox;
@@ -770,6 +791,13 @@ impl Native {
 
     /// Settings key read with the upstream default (ChatsSettingsView rows).
     pub(super) fn setting_bool(&self, key: &str, default: bool) -> bool {
+        if is_client_setting_key(key) {
+            return self
+                .client_settings
+                .get(key)
+                .and_then(Value::as_bool)
+                .unwrap_or(default);
+        }
         get(get(&self.settings_data, "settings"), key)
             .as_bool()
             .unwrap_or(default)
@@ -783,13 +811,33 @@ impl Native {
     }
 
     /// One-key appSettings write-through (same path as set_keep_awake):
-    /// mirror locally, then server.updateSettings {key: value}.
+    /// mirror locally, then server.updateSettings {key: value}. Client-only
+    /// upstream localStorage keys persist in the shell's private settings file.
     pub(super) fn set_setting_key(
         &mut self,
         key: &'static str,
         value: Value,
         cx: &mut Context<Self>,
     ) {
+        if is_client_setting_key(key) {
+            if !self.client_settings.is_object() {
+                self.client_settings = json!({});
+            }
+            if let Some(obj) = self.client_settings.as_object_mut() {
+                obj.insert(key.to_string(), value);
+            }
+            let envelope = json!({
+                "version": 1,
+                "settings": self.client_settings.clone(),
+            });
+            let _ = crate::cache_io::write_json_private_atomic(
+                &client_settings_path(),
+                &envelope,
+                64 * 1024,
+            );
+            cx.notify();
+            return;
+        }
         if let Some(obj) =
             get_mut(&mut self.settings_data, "settings").and_then(|s| s.as_object_mut())
         {

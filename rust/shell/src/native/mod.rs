@@ -1539,6 +1539,9 @@ pub struct Native {
     settings_nav_scroll: ScrollHandle,
     dock_tabs_scroll: ScrollHandle,
     settings_data: Value,
+    /// Shell-local equivalents of upstream web `localStorage` app settings.
+    /// Server-owned settings stay in `settings_data`; client-only keys live here.
+    client_settings: Value,
     settings_loading: bool,
     /// Owner-side browser credential vault surface (Saved logins). Snapshots
     /// carry metadata only; revealed secrets stay in `vault_revealed` briefly
@@ -3637,6 +3640,7 @@ impl Native {
                 settings_nav_scroll: ScrollHandle::new(),
                 dock_tabs_scroll: ScrollHandle::new(),
                 settings_data: Value::Null,
+                client_settings: settings::load_client_settings(),
                 settings_loading: false,
                 vault_snapshot: None,
                 vault_error: None,

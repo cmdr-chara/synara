@@ -134,19 +134,95 @@ mod persisted_metadata_tests {
             Some(&json!(CURRENT_PERSISTED_EVENT_SCHEMA_VERSION))
         );
     }
+
+    #[test]
+    fn devin_default_is_swe_21_max() {
+        assert_eq!(
+            default_model_selection_for_provider("devin"),
+            json!({
+                "provider": "devin",
+                "instanceId": "devin",
+                "model": "swe-2-1",
+                "options": {"reasoningEffort": "max"},
+            })
+        );
+    }
+
+    #[test]
+    fn provider_default_fills_only_missing_model() {
+        let filled = model_selection_with_provider_default(&json!({"provider":"devin"}));
+        assert_eq!(filled.get("model"), Some(&json!("swe-2-1")));
+        assert_eq!(
+            filled.pointer("/options/reasoningEffort"),
+            Some(&json!("max"))
+        );
+
+        let explicit =
+            model_selection_with_provider_default(&json!({"provider":"devin","model":"swe-1-7"}));
+        assert_eq!(explicit.get("model"), Some(&json!("swe-1-7")));
+        assert!(explicit.get("options").is_none());
+    }
 }
 
-/// User-facing provider fallback for rows/commands that do not pin a model.
-/// Codex wins when its CLI is visible; otherwise Claude is used when its CLI
-/// is visible. The final Codex fallback keeps legacy schema-valid behavior on
-/// hosts where neither CLI has been provisioned yet.
+/// Operator-pinned model defaults by provider. Devin uses SWE 2.1 at Max
+/// reasoning effort; Codex and Claude use the current CLI-backed defaults.
+pub(crate) fn default_model_selection_for_provider(provider: &str) -> Value {
+    match provider {
+        "claudeAgent" => {
+            json!({"provider": "claudeAgent", "instanceId": "claudeAgent", "model": "claude-opus-5-5"})
+        }
+        "devin" => json!({
+            "provider": "devin",
+            "instanceId": "devin",
+            "model": "swe-2-1",
+            "options": {"reasoningEffort": "max"},
+        }),
+        _ => json!({"provider": "codex", "instanceId": "codex", "model": "gpt-6.2-sol"}),
+    }
+}
+
+pub(crate) fn model_selection_with_provider_default(selection: &Value) -> Value {
+    let Some(object) = selection.as_object() else {
+        return default_model_selection();
+    };
+    let provider = object
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("codex");
+    let mut merged = selection.clone();
+    if let Some(target) = merged.as_object_mut() {
+        target
+            .entry("provider".to_string())
+            .or_insert_with(|| json!(provider));
+        target
+            .entry("instanceId".to_string())
+            .or_insert_with(|| json!(provider));
+        let missing_model = target
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .is_empty();
+        if missing_model {
+            let defaults = default_model_selection_for_provider(provider);
+            if let Some(model) = defaults.get("model").cloned() {
+                target.insert("model".to_string(), model);
+            }
+            if let Some(options) = defaults.get("options").cloned() {
+                target.insert("options".to_string(), options);
+            }
+        }
+    }
+    merged
+}
+
 pub(crate) fn default_model_selection() -> Value {
     if crate::provider_cache::provider_cli_installed("codex", "codex") {
-        json!({"provider": "codex", "instanceId": "codex", "model": "gpt-6.2-sol"})
+        default_model_selection_for_provider("codex")
     } else if crate::provider_cache::provider_cli_installed("claudeAgent", "claude") {
-        json!({"provider": "claudeAgent", "instanceId": "claudeAgent", "model": "claude-opus-5-5"})
+        default_model_selection_for_provider("claudeAgent")
     } else {
-        json!({"provider": "codex", "instanceId": "codex", "model": "gpt-6.2-sol"})
+        default_model_selection_for_provider("codex")
     }
 }
 
@@ -2389,7 +2465,7 @@ fn thread_create(command: &Map<String, Value>) -> Result<Value, WsErr> {
     let model_selection = command
         .get("modelSelection")
         .filter(|v| v.is_object())
-        .cloned()
+        .map(model_selection_with_provider_default)
         .unwrap_or_else(|| default_model_selection());
     let runtime_mode = command
         .get("runtimeMode")
@@ -8721,7 +8797,7 @@ fn lineage_create(command: &Map<String, Value>, is_handoff: bool) -> Result<Valu
     let model_selection = command
         .get("modelSelection")
         .filter(|v| v.is_object())
-        .cloned()
+        .map(model_selection_with_provider_default)
         .unwrap_or_else(|| default_model_selection());
     let runtime_mode = command
         .get("runtimeMode")

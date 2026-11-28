@@ -1582,6 +1582,7 @@ impl Native {
             if rows.is_empty() {
                 rows = match active_prov.as_str() {
                     "devin" => vec![
+                        ("swe-2-1".into(), "SWE 2.1".into(), "devin".into()),
                         ("adaptive".into(), "Adaptive".into(), "devin".into()),
                         ("swe-2".into(), "SWE 2".into(), "devin".into()),
                         ("swe-1.7".into(), "SWE 1.7".into(), "devin".into()),
@@ -1691,6 +1692,9 @@ impl Native {
                         })
                     })
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        if prov_c == "devin" && slug_c == "swe-2-1" {
+                            this.composer_effort_idx = 4;
+                        }
                         this.composer_model = (prov_c.clone(), slug_c.clone(), name_c.clone());
                         this.composer_model_defaulted = false;
                         this.model_picker_open = false;

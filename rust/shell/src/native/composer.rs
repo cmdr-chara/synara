@@ -3179,15 +3179,20 @@ impl Native {
                 return;
             };
             // Upstream commits the trait row selection with the model: the
-            // effort ladder position rides modelSelection.options.effort,
+            // effort ladder position rides the provider-specific modelSelection effort option,
             // which the provider runners read back when spawning the CLI.
             let effort_names = ["minimal", "low", "medium", "high", "max"];
             let effort = effort_names[this_effort.min(4)];
+            let options = if composer_model.0 == "claudeAgent" {
+                json!({"effort": effort})
+            } else {
+                json!({"reasoningEffort": effort})
+            };
             let model_selection = json!({
                 "provider": composer_model.0,
                 "instanceId": composer_model.0,
                 "model": composer_model.1,
-                "options": {"effort": effort},
+                "options": options,
             });
             let tid = selected
                 .clone()

@@ -3683,6 +3683,7 @@ impl Native {
                     "adaptive" => "Adaptive".to_string(),
                     "swe-1-7" => "SWE 1.7".to_string(),
                     "swe-2" => "SWE 2".to_string(),
+                    "swe-2-1" | "SWE 2.1" => "SWE 2.1".to_string(),
                     other => other.to_string(),
                 }
             }
@@ -3723,7 +3724,15 @@ impl Native {
         // modelSelection pins one in its options; drafts always reflect the
         // picker slider.
         let chip_effort: Option<usize> = if in_thread {
-            let eff = str_at(get(get(thread_v, "modelSelection"), "options"), "effort");
+            let options = get(get(thread_v, "modelSelection"), "options");
+            let eff = {
+                let effort = str_at(options, "effort");
+                if effort.is_empty() {
+                    str_at(options, "reasoningEffort")
+                } else {
+                    effort
+                }
+            };
             match eff {
                 "minimal" => Some(0),
                 "low" => Some(1),

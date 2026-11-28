@@ -661,6 +661,23 @@ fn merge_devin_models(families: Vec<Value>) -> Vec<Value> {
 
 fn devin_static_models() -> Vec<Value> {
     vec![
+        json!({
+            "slug":"swe-2-1","name":"SWE 2.1","defaultReasoningEffort":"max",
+            "supportedReasoningEfforts":[
+                {"value":"low","label":"Low"},
+                {"value":"medium","label":"Medium"},
+                {"value":"high","label":"High"},
+                {"value":"xhigh","label":"Extra High"},
+                {"value":"max","label":"Max"},
+            ],
+            "modelVariants":[
+                {"model":"swe-2-1-low","reasoningEffort":"low"},
+                {"model":"swe-2-1-medium","reasoningEffort":"medium"},
+                {"model":"swe-2-1-high","reasoningEffort":"high"},
+                {"model":"swe-2-1-xhigh","reasoningEffort":"xhigh"},
+                {"model":"swe-2-1-max","reasoningEffort":"max"},
+            ],
+        }),
         json!({"slug":"adaptive","name":"Adaptive"}),
         json!({
             "slug":"swe-1-6","name":"SWE 1.6","supportsFastMode":true,

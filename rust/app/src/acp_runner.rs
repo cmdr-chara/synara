@@ -3701,7 +3701,7 @@ mod tests {
             std::env::temp_dir().join(format!("synara-devin-models-test-{}", std::process::id()));
         std::fs::write(
             &script,
-            "#!/bin/sh\nprintf '%s' '{\"models\":[{\"family_uid\":\"swe-2\",\"variants\":[{\"model_uid\":\"swe-2-medium\",\"label\":\"Medium\"},{\"model_uid\":\"swe-2-high\",\"label\":\"High\"},{\"model_uid\":\"swe-2-lightning\",\"label\":\"Lightning\"}]}]}'\n",
+            "#!/bin/sh\nprintf '%s' '{\"models\":[{\"family_uid\":\"swe-2\",\"variants\":[{\"model_uid\":\"swe-2-medium\",\"label\":\"Medium\"},{\"model_uid\":\"swe-2-high\",\"label\":\"High\"},{\"model_uid\":\"swe-2-lightning\",\"label\":\"Lightning\"}]},{\"family_uid\":\"swe-2-1\",\"variants\":[{\"model_uid\":\"swe-2-1-max\",\"label\":\"Max\"}]}]}'\n",
         )
         .unwrap();
         #[cfg(unix)]
@@ -3721,6 +3721,11 @@ mod tests {
         assert_eq!(
             resolve_devin_selected_model(&selection),
             Some("swe-2-lightning".to_string())
+        );
+        let selection = json!({"model":"swe-2-1","options":{"reasoningEffort":"max"}});
+        assert_eq!(
+            resolve_devin_selected_model(&selection),
+            Some("swe-2-1-max".to_string())
         );
         unsafe {
             std::env::remove_var("SYNARA_DEVIN_CLI");

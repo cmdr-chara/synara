@@ -1848,62 +1848,30 @@ pub fn linux_appimage_destination(current: &Path, staged: &Path) -> PathBuf {
 
 #[cfg(target_os = "linux")]
 fn prepare_linux_install(
-    artifact: &ArtifactIdentity,
-    cache_dir: &Path,
+    _artifact: &ArtifactIdentity,
+    _cache_dir: &Path,
     _version: &str,
 ) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt as _;
-    let current = std::env::var_os("APPIMAGE")
-        .map(PathBuf::from)
-        .ok_or("APPIMAGE is not defined; this Synara build is not running from an AppImage.")?;
-    if std::env::var_os("SNAP").is_some() {
-        return Err("Automatic updates are disabled inside Snap confinement.".into());
-    }
-    if !current.is_file() {
-        return Err("The running AppImage payload is no longer available.".into());
-    }
-    std::fs::set_permissions(&artifact.path, std::fs::Permissions::from_mode(0o755))
-        .map_err(|error| format!("Could not mark the downloaded AppImage executable: {error}"))?;
-    let destination = linux_appimage_destination(&current, &artifact.path);
-    let script_path = cache_dir.join("install-update-linux.sh");
-    let log_path = cache_dir.join("install.log");
-    let shell_pid = std::process::id();
-    let mut script = String::from("#!/bin/sh\nset -u\nwhile kill -0 ");
-    script.push_str(&shell_pid.to_string());
-    script.push_str(" 2>/dev/null; do sleep 0.1; done\ncurrent=");
-    script.push_str(&shell_single_quote(&current.to_string_lossy()));
-    script.push_str("\nstaged=");
-    script.push_str(&shell_single_quote(&artifact.path.to_string_lossy()));
-    script.push_str("\ndestination=");
-    script.push_str(&shell_single_quote(&destination.to_string_lossy()));
-    script.push_str("\nlog=");
-    script.push_str(&shell_single_quote(&log_path.to_string_lossy()));
-    script.push_str("\nrm -f \"$current\"\nif ! mv -f \"$staged\" \"$destination\" 2>>\"$log\"; then echo 'could not move AppImage update into place' >>\"$log\"; exit 1; fi\nchmod 755 \"$destination\" 2>>\"$log\" || true\nAPPIMAGE_SILENT_INSTALL=true nohup \"$destination\" >>\"$log\" 2>&1 &\n");
-    std::fs::write(&script_path, script)
-        .map_err(|error| format!("Could not write the update installer: {error}"))?;
-    std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o700))
-        .map_err(|error| error.to_string())?;
-    Command::new("/bin/sh")
-        .arg(&script_path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|error| format!("Could not start the update installer: {error}"))?;
-    Ok(())
+    // Linux has no platform publisher identity equivalent to macOS codesign or
+    // Windows Authenticode in this artifact format. Until a detached publisher
+    // signature is part of the feed and verified before handoff, replacing the
+    // running binary from the network would fail the update trust invariant.
+    Err("Automatic Linux updates are disabled until the AppImage artifact carries a verifiable publisher signature.".into())
 }
 
 #[cfg(target_os = "windows")]
 fn verify_windows_installer_signature(installer: &Path) -> Result<(), String> {
-    let Some(entries) = packaged_app_update_yml() else {
-        return Ok(());
-    };
-    let Some(publisher) = entries
+    let entries = packaged_app_update_yml().ok_or_else(|| {
+        "Windows update publisher metadata is unavailable; refusing an unverifiable installer."
+            .to_string()
+    })?;
+    let publisher = entries
         .get("publisherName")
         .filter(|value| !value.trim().is_empty())
-    else {
-        return Ok(());
-    };
+        .ok_or_else(|| {
+            "Windows update publisher metadata is missing; refusing an unsigned installer."
+                .to_string()
+        })?;
     let installer_text = installer.to_string_lossy().replace('\'', "''");
     let publisher_text = publisher.replace('\'', "''");
     let command = format!(

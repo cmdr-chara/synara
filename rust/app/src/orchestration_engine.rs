@@ -627,6 +627,7 @@ fn import_provider_binary_available(
         .filter(|value| !value.is_empty());
     let default = match instance.driver.as_str() {
         "claudeAgent" | "claude" => "claude",
+        "devinCloud" => "devin",
         other => other,
     };
     let binary = configured.unwrap_or(default);
@@ -780,9 +781,15 @@ fn import_thread(payload: &Value) -> Result<Value, WsErr> {
     } else {
         None
     };
+    let cloud_history = if provider == "devinCloud" {
+        Some(crate::acp_runner::read_devin_cloud_transcript(external_id)?)
+    } else {
+        None
+    };
     let transcript_path: Option<std::path::PathBuf> = if provider == "omp"
         || provider == "droid"
         || provider == "opencode"
+        || provider == "devinCloud"
     {
         None
     } else {
@@ -899,7 +906,9 @@ fn import_thread(payload: &Value) -> Result<Value, WsErr> {
     // Map transcript lines to (role, text, timestamp, source id) tuples.
     let mut claude_session_cwd: Option<String> = None;
     let mut imported: Vec<(String, String, Option<String>, String)> = Vec::new();
-    if let Some(history) = omp_history.as_ref() {
+    if let Some(history) = cloud_history.as_ref() {
+        imported.extend(history.iter().cloned());
+    } else if let Some(history) = omp_history.as_ref() {
         omp_last_model = history.last_model.clone();
         omp_thinking_level = history.last_thinking_level.clone();
         for (index, message) in history.messages.iter().enumerate() {
@@ -1098,6 +1107,7 @@ fn import_thread(payload: &Value) -> Result<Value, WsErr> {
         "omp" => "omp",
         "droid" => "droid",
         "opencode" => "opencode",
+        "devinCloud" => "devinCloud",
         _ => "claudeAgent",
     };
     let imported_messages: Vec<Value> = imported
@@ -1150,6 +1160,7 @@ fn import_thread(payload: &Value) -> Result<Value, WsErr> {
         "codex" => json!({ "threadId": external_id }),
         "omp" | "droid" => json!({ "schemaVersion": 1, "sessionId": external_id }),
         "opencode" => json!({ "openCodeSessionId": external_id }),
+        "devinCloud" => json!({ "sessionId": external_id }),
         _ => json!({ "resume": external_id }),
     };
     let now2 = now.clone();

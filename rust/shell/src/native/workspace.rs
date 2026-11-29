@@ -278,7 +278,8 @@ impl Native {
             let is_sel = selected == Some(tid.as_str());
             // Upstream: the row's leading glyph is the thread's provider icon
             // (session.providerName), not a uniform marker.
-            let provider_icon = provider_icon(str_at(get(thread, "session"), "providerName"));
+            let thread_provider = str_at(get(thread, "session"), "providerName").to_string();
+            let provider_icon = provider_icon(&thread_provider);
             let mut el = h_flex()
                 .id(ElementId::Name(format!("thread-{tid}").into()))
                 .w_full()
@@ -294,6 +295,17 @@ impl Native {
                         .size(px(14.))
                         .text_color(theme.foreground.opacity(0.95)),
                 )
+                .when(thread_provider == "devinCloud", |row| {
+                    row.child(
+                        div()
+                            .text_size(px(9.))
+                            .px_1()
+                            .rounded(px(3.))
+                            .bg(theme.muted)
+                            .text_color(theme.muted_foreground)
+                            .child("Cloud"),
+                    )
+                })
                 .child(
                     div()
                         .flex_1()

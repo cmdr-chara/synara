@@ -1036,10 +1036,19 @@ fn list_project_imports(payload: &Value) -> Result<Value, WsErr> {
             Some("claudeAgent") if !providers.contains(&"claudeAgent") => {
                 providers.push("claudeAgent")
             }
+            Some("devinCloud") if !providers.contains(&"devinCloud") => {
+                providers.push("devinCloud")
+            }
             _ => {}
         }
     }
-    let import_sources = sources(&providers);
+    let disk_providers: Vec<&'static str> = providers
+        .iter()
+        .copied()
+        .filter(|provider| matches!(*provider, "codex" | "claudeAgent"))
+        .collect();
+    let include_cloud = providers.contains(&"devinCloud");
+    let import_sources = sources(&disk_providers);
     // (instance_id, account_label, error, catalog)
     let mut results: Vec<(String, Option<String>, Option<String>, Option<Catalog>)> = Vec::new();
     for src in &import_sources {
@@ -1294,6 +1303,8 @@ fn list_project_imports(payload: &Value) -> Result<Value, WsErr> {
                 parsed.get("threadId").and_then(|v| text(v))
             } else if provider == "claudeAgent" {
                 parsed.get("resume").and_then(|v| text(v))
+            } else if provider == "devinCloud" {
+                parsed.get("sessionId").and_then(|v| text(v))
             } else {
                 return None;
             };
@@ -1345,7 +1356,7 @@ fn list_project_imports(payload: &Value) -> Result<Value, WsErr> {
             "threads": threads,
         }));
     }
-    let sources_out: Vec<Value> = import_sources
+    let mut sources_out: Vec<Value> = import_sources
         .iter()
         .zip(results.iter())
         .map(|(src, (_, _, error, _))| {
@@ -1362,6 +1373,110 @@ fn list_project_imports(payload: &Value) -> Result<Value, WsErr> {
             s
         })
         .collect();
+    let mut cloud_catalog_entries: Vec<(String, String, String)> = Vec::new();
+    if include_cloud {
+        let cloud_root = format!(
+            "{}/devin-cloud-workspace",
+            crate::todo::state_dir().trim_end_matches('/')
+        );
+        let cloud_error = match std::fs::create_dir_all(&cloud_root) {
+            Ok(()) => match crate::acp_runner::list_devin_cloud_sessions(20) {
+                Ok(sessions) => {
+                    let cloud_project_key = project_key(&["project", "devin-cloud"]);
+                    let mut threads = Vec::new();
+                    for session in sessions {
+                        let Some(external_id) = session.get("sessionId").and_then(Value::as_str)
+                        else {
+                            continue;
+                        };
+                        let key = project_key(&["devinCloud", "cloud", external_id]);
+                        let title = session
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .filter(|title| !title.trim().is_empty())
+                            .unwrap_or("Untitled cloud conversation")
+                            .to_string();
+                        let updated_at = session
+                            .get("updatedAt")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        cloud_catalog_entries.push((
+                            key.clone(),
+                            external_id.to_string(),
+                            title.clone(),
+                        ));
+                        threads.push(json!({
+                            "key": key,
+                            "provider": "devinCloud",
+                            "title": title,
+                            "cwd": cloud_root,
+                            "createdAt": updated_at,
+                            "updatedAt": updated_at,
+                            "archived": false,
+                            "alreadyImported": known.contains(&format!("devinCloud:{external_id}")),
+                        }));
+                    }
+                    threads.sort_by(|a, b| {
+                        b["updatedAt"]
+                            .as_str()
+                            .unwrap_or("")
+                            .cmp(a["updatedAt"].as_str().unwrap_or(""))
+                    });
+                    projects_out.insert(
+                        0,
+                        json!({
+                            "key": cloud_project_key,
+                            "title": "Devin Cloud",
+                            "workspaceRoot": cloud_root,
+                            "directoryExists": true,
+                            "existingProjectId": Value::Null,
+                            "providers": ["devinCloud"],
+                            "threads": threads,
+                        }),
+                    );
+                    None
+                }
+                Err(error) => Some(error.0),
+            },
+            Err(error) => Some(format!(
+                "Could not create the Devin Cloud import workspace: {error}"
+            )),
+        };
+        sources_out.push(json!({"provider": "devinCloud", "error": cloud_error}));
+        if !cloud_catalog_entries.is_empty()
+            && let Some(mut doc) = read_import_catalog()
+        {
+            let cloud_project_key = project_key(&["project", "devin-cloud"]);
+            if let Some(projects) = doc.get_mut("projects").and_then(Value::as_object_mut) {
+                projects.insert(
+                    cloud_project_key.clone(),
+                    json!({
+                        "title": "Devin Cloud",
+                        "workspaceRoot": cloud_root,
+                        "expiresAt": now_ms() + CATALOG_TTL_MS,
+                    }),
+                );
+            }
+            if let Some(items) = doc.get_mut("sessions").and_then(Value::as_object_mut) {
+                for (key, external_id, title) in cloud_catalog_entries {
+                    items.insert(
+                        key,
+                        json!({
+                            "projectKey": cloud_project_key,
+                            "provider": "devinCloud",
+                            "externalId": external_id,
+                            "title": title,
+                            "expiresAt": now_ms() + CATALOG_TTL_MS,
+                        }),
+                    );
+                }
+            }
+            if let Ok(text) = serde_json::to_string(&doc) {
+                let _ = std::fs::write(catalog_path(), text);
+            }
+        }
+    }
     Ok(json!({"projects": projects_out, "sources": sources_out}))
 }
 
@@ -1562,6 +1677,49 @@ fn import_project(payload: &Value) -> Result<Value, WsErr> {
             "threadId": Value::Null,
             "status": "project-linked",
         }));
+    }
+    let session_entry = thread_key
+        .and_then(|key| catalog.pointer(&format!("/sessions/{key}")))
+        .cloned()
+        .unwrap_or(Value::Null);
+    if session_entry.get("provider").and_then(Value::as_str) == Some("devinCloud") {
+        let external_id = session_entry
+            .get("externalId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| err("The cloud import entry is missing its session id."))?;
+        let thread_id = crate::orchestration_engine::uuid_v4();
+        let title = session_entry
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or("Devin Cloud conversation");
+        let command = json!({
+            "type": "thread.create",
+            "commandId": crate::orchestration_engine::uuid_v4(),
+            "threadId": thread_id,
+            "projectId": project_id,
+            "title": title,
+            "modelSelection": {"provider":"devinCloud","instanceId":"devinCloud","model":"account-default"},
+            "runtimeMode": "full-access",
+            "interactionMode": "default",
+            "envMode": "local",
+            "branch": Value::Null,
+            "worktreePath": Value::Null,
+            "workingDirectory": Value::Null,
+            "createdAt": crate::todo::iso_from_ms(now_ms()),
+        });
+        crate::orchestration_engine::handle("orchestration.dispatchCommand", &command)?;
+        if let Err(error) = crate::orchestration_engine::handle(
+            "orchestration.importThread",
+            &json!({"threadId": thread_id, "externalId": external_id}),
+        ) {
+            let _ = crate::orchestration_engine::handle(
+                "orchestration.dispatchCommand",
+                &json!({"type":"thread.delete","commandId":crate::orchestration_engine::uuid_v4(),"threadId":thread_id}),
+            );
+            return Err(error);
+        }
+        return Ok(json!({"projectId": project_id, "threadId": thread_id, "status": "imported"}));
     }
     // The project link is already committed, matching upstream's ordering —
     // the thread copy then fails at the provider-capability check.

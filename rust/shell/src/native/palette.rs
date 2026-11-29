@@ -206,10 +206,11 @@ impl Native {
             // Second palette page (upstream mode "import-projects"): pick a
             // provider source, then a fetched importable project.
             Some("import-sources") => {
-                let sources: [(&str, &str); 3] = [
+                let sources: [(&str, &str); 4] = [
                     ("claudeAgent", "From Claude Code"),
                     ("codex", "From Codex"),
-                    ("all", "From Claude Code & Codex"),
+                    ("devinCloud", "From Devin Cloud"),
+                    ("all", "From Claude Code, Codex & Devin Cloud"),
                 ];
                 sources
                     .iter()
@@ -376,7 +377,11 @@ impl Native {
                 // ("all" = Codex + Claude Code), close the palette and open
                 // the full dialog with an immediate scan.
                 let providers = if payload == "all" {
-                    vec!["codex".to_string(), "claudeAgent".to_string()]
+                    vec![
+                        "codex".to_string(),
+                        "claudeAgent".to_string(),
+                        "devinCloud".to_string(),
+                    ]
                 } else {
                     vec![payload.clone()]
                 };
@@ -510,9 +515,10 @@ impl Native {
     /// provider source; results list in the palette (kind "import-proj").
     pub(super) fn palette_fetch_imports(&mut self, source: String, cx: &mut Context<Self>) {
         let providers: Vec<&str> = match source.as_str() {
-            "all" => vec!["claudeAgent", "codex"],
+            "all" => vec!["claudeAgent", "codex", "devinCloud"],
             s => vec![match s {
                 "claudeAgent" => "claudeAgent",
+                "devinCloud" => "devinCloud",
                 _ => "codex",
             }],
         };

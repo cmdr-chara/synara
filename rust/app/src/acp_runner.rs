@@ -1083,6 +1083,148 @@ fn discover_acp_config_models(
     result
 }
 
+fn spawn_devin_cloud_acp() -> Result<(Child, Rpc), WsErr> {
+    let launch = acp_launch_profile("devinCloud", "full-access", None)
+        .ok_or_else(|| err("Devin Cloud does not support ACP stdio"))?;
+    ensure_devin_cloud_cli_ready("devinCloud", &launch)?;
+    let mut command = Command::new(&launch.binary);
+    command
+        .args(&launch.args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    crate::provider_env::sanitize_provider_child(&mut command);
+    let mut child = command.spawn().map_err(|e| {
+        err(format!(
+            "could not launch `{}` for Devin Cloud ACP: {e}",
+            launch.binary
+        ))
+    })?;
+    let child_stdin = child.stdin.take().ok_or_else(|| err("acp stdin"))?;
+    let stdout = child.stdout.take().ok_or_else(|| err("acp stdout"))?;
+    let stdin = Arc::new(Mutex::new(child_stdin));
+    let mut rpc = Rpc {
+        stdin,
+        reader: BufReader::new(stdout),
+        next_id: 1,
+        pending: Vec::new(),
+        approval_ctx: None,
+    };
+    if let Err(error) = rpc.call(
+        "initialize",
+        json!({
+            "protocolVersion": 1,
+            "clientCapabilities": {"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
+            "clientInfo": {"name":"synara","version":"1.0.0"},
+        }),
+    ) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error);
+    }
+    Ok((child, rpc))
+}
+
+/// List recent Devin Cloud sessions through the authenticated cloud ACP
+/// transport. This is metadata-only and does not start cloud compute.
+pub fn list_devin_cloud_sessions(limit: usize) -> Result<Vec<Value>, WsErr> {
+    let (mut child, mut rpc) = spawn_devin_cloud_acp()?;
+    let result = (|| {
+        let response = rpc.call("session/list", json!({}))?;
+        let mut sessions = response
+            .get("sessions")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        sessions.truncate(limit.max(1));
+        Ok(sessions)
+    })();
+    let _ = child.kill();
+    let _ = child.wait();
+    result
+}
+
+fn cloud_chunk_text(update: &Value) -> String {
+    update
+        .get("content")
+        .and_then(|content| {
+            content
+                .get("text")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| {
+                    content.as_array().map(|parts| {
+                        parts
+                            .iter()
+                            .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+                            .filter_map(|part| part.get("text").and_then(Value::as_str))
+                            .collect::<Vec<_>>()
+                            .join("")
+                    })
+                })
+        })
+        .unwrap_or_default()
+}
+
+/// Read the replayed text transcript of a cloud session. `session/load` emits
+/// the replay as `session/update` notifications before its response; the ACP
+/// client stores those in `pending` while waiting, so no cloud turn is started.
+#[allow(clippy::type_complexity)]
+pub fn read_devin_cloud_transcript(
+    session_id: &str,
+) -> Result<Vec<(String, String, Option<String>, String)>, WsErr> {
+    let (mut child, mut rpc) = spawn_devin_cloud_acp()?;
+    let result = (|| {
+        rpc.call(
+            "session/load",
+            json!({"sessionId": session_id, "cwd": "/tmp", "mcpServers": []}),
+        )?;
+        let mut imported: Vec<(String, String, Option<String>, String)> = Vec::new();
+        for (index, message) in std::mem::take(&mut rpc.pending).iter().enumerate() {
+            if message.get("method").and_then(Value::as_str) != Some("session/update") {
+                continue;
+            }
+            if message.pointer("/params/sessionId").and_then(Value::as_str) != Some(session_id) {
+                continue;
+            }
+            let update = message
+                .pointer("/params/update")
+                .cloned()
+                .unwrap_or(Value::Null);
+            let role = match update.get("sessionUpdate").and_then(Value::as_str) {
+                Some("user_message_chunk") => "user",
+                Some("agent_message_chunk") => "assistant",
+                _ => continue,
+            };
+            let text = cloud_chunk_text(&update);
+            if text.trim().is_empty() {
+                continue;
+            }
+            let meta = update.get("_meta").cloned().unwrap_or(Value::Null);
+            let event_id = meta
+                .get("cognition.ai/eventId")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| index.to_string());
+            let timestamp = meta
+                .get("cognition.ai/timestamp")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if let Some((last_role, last_text, _, last_id)) = imported.last_mut() {
+                if last_role == role && *last_id == event_id {
+                    last_text.push_str(&text);
+                    continue;
+                }
+            }
+            imported.push((role.to_string(), text, timestamp, event_id));
+        }
+        Ok(imported)
+    })();
+    let _ = child.kill();
+    let _ = child.wait();
+    result
+}
+
 /// Providers currently routed through the shared ACP stdio runtime. OpenCode is
 /// deliberately absent: upstream drives it through its own HTTP/SSE server and
 /// SDK rather than ACP stdio.

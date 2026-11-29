@@ -298,8 +298,11 @@ impl Native {
                 .when(thread_provider == "devinCloud", |row| {
                     row.child(
                         svg_icon(icons::CLOUD)
-                            .size(px(11.))
-                            .text_color(theme.muted_foreground),
+                            .size(px(13.5))
+                            .text_color(text_accent(matches!(
+                                theme.mode,
+                                gpui_kit::component::ThemeMode::Dark
+                            ))),
                     )
                 })
                 .child(

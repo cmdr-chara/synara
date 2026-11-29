@@ -2498,6 +2498,59 @@ impl Rpc {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        if ctx.cancelled.load(Ordering::SeqCst) {
+            if let Some(rid) = v.get("id").cloned() {
+                let _ = self.write_raw(&json!({
+                    "jsonrpc": "2.0",
+                    "id": rid,
+                    "result": {"outcome": {"outcome": "cancelled"}},
+                }));
+            }
+            return;
+        }
+        let history = ctx
+            .tool_calls
+            .lock()
+            .map(|calls| {
+                let mut entries: Vec<_> = calls
+                    .iter()
+                    .filter(|(id, _)| id.as_str() != request_id)
+                    .collect();
+                entries.sort_by_key(|(_, call)| {
+                    call.get("_synaraOrder")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(u64::MAX)
+                });
+                entries
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (_, call))| {
+                        let tool = call
+                            .get("title")
+                            .or_else(|| call.get("kind"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("tool");
+                        let args = call
+                            .get("rawInput")
+                            .map(|v| serde_json::to_string(v).unwrap_or_default())
+                            .unwrap_or_default();
+                        let result = call
+                            .get("result")
+                            .or_else(|| call.get("output"))
+                            .or_else(|| call.get("content"))
+                            .map(|v| serde_json::to_string(v).unwrap_or_default())
+                            .or_else(|| {
+                                call.get("status")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string)
+                            })
+                            .unwrap_or_else(|| "in-progress".to_string());
+                        format!("[{}] {}({})\n-> {}", index + 1, tool, args, result)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default();
         if let Some(outcome) = crate::auto_gate::decide_permission(
             &ctx.provider,
             &ctx.runtime_mode,
@@ -2505,8 +2558,14 @@ impl Rpc {
             tool_call.get("rawInput"),
             &options,
             &ctx.user_request,
+            &history,
         ) {
             if let Some(rid) = v.get("id").cloned() {
+                let outcome = if ctx.cancelled.load(Ordering::SeqCst) {
+                    json!({"outcome":"cancelled"})
+                } else {
+                    outcome
+                };
                 let _ = self.write_raw(&json!({
                     "jsonrpc": "2.0",
                     "id": rid,
@@ -2959,8 +3018,13 @@ fn run_turn(
             "Provider \"{provider}\" does not support ACP stdio"
         ))
     })?;
+    let auto_engine = crate::server_settings::current()
+        .get("autoEngine")
+        .and_then(Value::as_str)
+        .unwrap_or("native")
+        .to_string();
     let launch_key = format!(
-        "{provider}|{}|{turn_runtime_mode}|{cwd}",
+        "{provider}|{}|{turn_runtime_mode}|{auto_engine}|{cwd}",
         selected_model.as_deref().unwrap_or("")
     );
 
@@ -3314,7 +3378,9 @@ fn run_turn(
                             update.get("toolCallId").and_then(Value::as_str),
                         ) {
                             if let Ok(mut map) = tool_calls.lock() {
-                                map.insert(tool_call_id.to_string(), update.clone());
+                                let mut tracked = update.clone();
+                                tracked["_synaraOrder"] = json!(map.len() + 1);
+                                map.insert(tool_call_id.to_string(), tracked);
                             }
                         }
                         let title = update
@@ -3705,6 +3771,17 @@ mod tests {
             err,
             "Provider \"omp\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code and Devin."
         );
+    }
+
+    #[test]
+    fn droid_local_auto_uses_prompting_normal_mode() {
+        assert_eq!(
+            resolve_acp_mode("droid", &json!({"availableModes": [{"id":"accept-edits","name":"Accept Edits"}], "currentModeId":"accept-edits"}), "auto", "", "local").unwrap(),
+            None
+        );
+        // Droid does not use the generic ACP mode names. Its provider-specific
+        // setup intentionally selects `normal` for supervised Auto because
+        // that is the mode that emits request_permission traffic for the gate.
     }
 
     #[test]

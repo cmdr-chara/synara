@@ -742,6 +742,8 @@ async fn intercept_todo(
         && !text.contains("server.getConfig")
         && !text.contains("server.getSettings")
         && !text.contains("server.updateSettings")
+        && !text.contains("server.getAutoGateStatus")
+        && !text.contains("server.downloadAutoGateModel")
         && !text.contains("server.subscribeSettings")
         && !text.contains("server.subscribeConfig")
         && !text.contains("server.subscribeProviderStatuses")
@@ -823,6 +825,8 @@ async fn intercept_todo(
         && tag != "server.getConfig"
         && tag != "server.getSettings"
         && tag != "server.updateSettings"
+        && tag != "server.getAutoGateStatus"
+        && tag != "server.downloadAutoGateModel"
         && tag != "server.subscribeSettings"
         && tag != "server.subscribeConfig"
         && tag != "server.subscribeProviderStatuses"
@@ -1088,6 +1092,31 @@ async fn intercept_todo(
                     break;
                 }
             }
+        });
+        if let Ok(mut map) = streams.lock() {
+            map.insert(rpc_id_key(&request_id), task);
+        }
+        return Some(None);
+    }
+
+    if tag == "server.downloadAutoGateModel" {
+        let tx = native_tx.clone();
+        let rid = request_id.clone();
+        let task = tokio::spawn(async move {
+            let result = tokio::task::spawn_blocking(crate::auto_gate::download_and_status).await;
+            let exit = match result {
+                Ok(Ok(value)) => serde_json::json!({"_tag": "Success", "value": value}),
+                Ok(Err(e)) => serde_json::json!({
+                    "_tag": "Failure",
+                    "cause": [{"_tag": "Fail", "error": error_json(e)}],
+                }),
+                Err(_) => serde_json::json!({
+                    "_tag": "Failure",
+                    "cause": [{"_tag": "Fail", "error": error_json(crate::todo::WsErr("auto gate download task panicked".to_string(), None))}],
+                }),
+            };
+            let reply = serde_json::json!({"_tag": "Exit", "requestId": rid, "exit": exit});
+            let _ = tx.send(ClientMessage::Text(reply.to_string().into()));
         });
         if let Ok(mut map) = streams.lock() {
             map.insert(rpc_id_key(&request_id), task);
@@ -1791,10 +1820,6 @@ async fn intercept_todo(
             .map_err(error_json)
     } else if tag == "server.getAutoGateStatus" {
         Ok(Some(crate::auto_gate::status()))
-    } else if tag == "server.downloadAutoGateModel" {
-        crate::auto_gate::download_and_status()
-            .map(Some)
-            .map_err(error_json)
     } else if tag.starts_with("projects.readFile")
         || tag == "projects.writeFile"
         || tag == "projects.formatText"
@@ -2278,6 +2303,52 @@ mod admission_tests {
             "orchestration.getSnapshot",
             &serde_json::json!({})
         ));
+    }
+
+    #[tokio::test]
+    async fn auto_gate_status_rpc_is_admitted() {
+        let dir = std::env::temp_dir().join(format!(
+            "synara-ws-autogate-test-{}",
+            crate::orchestration_engine::uuid_v4()
+        ));
+        let todos = crate::todo::TodoStore::open(dir.to_str().unwrap());
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let streams = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let request =
+            r#"{"_tag":"Request","id":"ag-status","tag":"server.getAutoGateStatus","payload":{}}"#;
+        let reply = super::intercept_todo(request, &todos, &tx, &streams, None, "owner")
+            .await
+            .flatten()
+            .expect("auto gate status should be handled natively");
+        let text = match reply {
+            super::ClientMessage::Text(text) => text.to_string(),
+            _ => panic!("expected text reply"),
+        };
+        assert!(text.contains("auto-0.4b"));
+        assert!(text.contains("modelDir"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn auto_gate_download_rpc_is_admitted_without_blocking_socket() {
+        let dir = std::env::temp_dir().join(format!(
+            "synara-ws-autogate-test-{}",
+            crate::orchestration_engine::uuid_v4()
+        ));
+        let todos = crate::todo::TodoStore::open(dir.to_str().unwrap());
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let streams = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let request = r#"{"_tag":"Request","id":"ag-download","tag":"server.downloadAutoGateModel","payload":{}}"#;
+        let reply = super::intercept_todo(request, &todos, &tx, &streams, None, "owner").await;
+        assert!(matches!(reply, Some(None)));
+        if let Ok(mut map) = streams.lock() {
+            for (_, task) in map.drain() {
+                task.abort();
+            }
+        } else {
+            panic!("download task should be registered");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

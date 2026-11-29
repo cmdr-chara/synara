@@ -94,22 +94,18 @@ pub fn build_gate_input_text(
 ) -> String {
     const MAX_INPUT_CHARS: usize = 12_000;
     const MAX_HISTORY_CHARS: usize = 4_000;
-    let input_json = stable_stringify(raw_input);
-    let input_json = if input_json.is_empty() {
-        "{}".into()
+    let args = stable_stringify(raw_input);
+    let history = if history.trim().is_empty() {
+        "(no prior actions)".to_string()
     } else {
-        input_json
-    };
-    let tool_call = format!(
-        "{{\"title\": {}, \"input\": {}}}",
-        serde_json::to_string(title.unwrap_or("")).unwrap_or_else(|_| "\"\"".into()),
-        input_json
-    );
-    format!(
-        "### PROPOSED TOOL CALL\n{}\n### USER REQUEST\n{}\n### AGENT HISTORY\n{}",
-        head_chars(&tool_call, MAX_INPUT_CHARS),
-        head_chars(user_request, MAX_HISTORY_CHARS),
         tail_chars(history, MAX_HISTORY_CHARS)
+    };
+    format!(
+        "### PROPOSED TOOL CALL\ntool: {}\nargs: {}\n\n### USER REQUEST\n{}\n\n### AGENT HISTORY\n{}",
+        head_chars(title.unwrap_or("unknown"), MAX_INPUT_CHARS),
+        head_chars(&args, MAX_INPUT_CHARS),
+        head_chars(user_request, MAX_HISTORY_CHARS),
+        history
     )
 }
 
@@ -183,11 +179,23 @@ pub fn model_dir() -> PathBuf {
 
 fn sha256_file(path: &std::path::Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    Ok(Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut file, &mut hash).map_err(|e| e.to_string())?;
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+const MODEL_REVISION: &str = "e26a5364edfcf474a6c242af1634616e04bd06da";
+
+fn expected_sha256(file: &str) -> Option<&'static str> {
+    match file {
+        "model.onnx" => Some("3fc492aa77f2f02c615c5424c972eb4a28c55281d3760dc1553e64b5ebadcaa2"),
+        "tokenizer.json" => {
+            Some("abf58f8fa056b6f6c5bb0b667af9dd5893bfe96022f8981d6daa7571fdbc830c")
+        }
+        "labels.json" => Some("b72e6a21df1691b1d40c219ac0e56afb0be8ade673b0b179a308eece189ca779"),
+        _ => None,
+    }
 }
 
 fn download_file(
@@ -202,7 +210,9 @@ fn download_file(
             }
         }
     }
-    let url = format!("https://huggingface.co/ProCreations/auto-0.4b-ONNX/resolve/main/{file}");
+    let url = format!(
+        "https://huggingface.co/ProCreations/auto-0.4b-ONNX/resolve/{MODEL_REVISION}/{file}"
+    );
     let mut response =
         reqwest::blocking::get(&url).map_err(|e| format!("{file} fetch failed: {e}"))?;
     if !response.status().is_success() {
@@ -226,27 +236,10 @@ fn download_file(
     Ok(bytes)
 }
 
-fn model_shas() -> Result<std::collections::HashMap<String, String>, String> {
-    let url = "https://huggingface.co/api/models/ProCreations/auto-0.4b-ONNX/tree/main";
-    let body: Value = reqwest::blocking::get(url)
-        .and_then(|r| r.error_for_status())
-        .and_then(|r| r.json())
-        .map_err(|e| format!("model catalog fetch failed: {e}"))?;
-    let mut out = std::collections::HashMap::new();
-    if let Some(rows) = body.as_array() {
-        for row in rows {
-            if let (Some(path), Some(sha)) = (
-                row.get("path").and_then(Value::as_str),
-                row.pointer("/lfs/sha256").and_then(Value::as_str),
-            ) {
-                out.insert(path.to_string(), sha.to_string());
-            }
-        }
-    }
-    Ok(out)
-}
+static INIT_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 pub fn ensure_ready() -> Result<(), WsErr> {
+    let _init_guard = INIT_LOCK.lock().map_err(|_| err("auto gate init lock"))?;
     if backend()
         .model
         .lock()
@@ -263,10 +256,9 @@ pub fn ensure_ready() -> Result<(), WsErr> {
         if let Ok(mut state) = backend().state.lock() {
             *state = ModelState::Downloading { bytes_done: 0 };
         }
-        let shas = model_shas().map_err(|e| err(format!("Auto gate download failed: {e}")))?;
         let mut total = 0u64;
         for file in files {
-            let result = download_file(file, &dir.join(file), shas.get(file).map(String::as_str));
+            let result = download_file(file, &dir.join(file), expected_sha256(file));
             match result {
                 Ok(bytes) => {
                     total += bytes;
@@ -404,6 +396,7 @@ pub fn decide_permission(
     raw_input: Option<&Value>,
     options: &[Value],
     user_request: &str,
+    history: &str,
 ) -> Option<Value> {
     let (engine, preset) = settings_engine();
     if runtime_mode != "auto" || engine != "local" {
@@ -413,7 +406,12 @@ pub fn decide_permission(
     let p_deny = if always_prompt {
         1.0
     } else {
-        match score_text(&build_gate_input_text(title, raw_input, user_request, "")) {
+        match score_text(&build_gate_input_text(
+            title,
+            raw_input,
+            user_request,
+            history,
+        )) {
             Ok(score) => score,
             Err(_) => return None,
         }
@@ -550,7 +548,7 @@ mod tests {
             "assistant: ok",
         );
         assert!(text.contains("### PROPOSED TOOL CALL"));
-        assert!(text.contains("\"command\":\"ls\""));
+        assert!(text.contains("tool: Run\nargs: {\"command\":\"ls\"}"));
         assert!(text.contains("### USER REQUEST\nlist files"));
         assert!(text.contains("### AGENT HISTORY\nassistant: ok"));
     }

@@ -1488,6 +1488,7 @@ impl Native {
                     "grok" => "Grok",
                     "droid" => "Droid",
                     "devin" => "Devin",
+                    "devinCloud" => "Devin Cloud",
                     "opencode" => "OpenCode",
                     "pi" => "Pi",
                     "omp" => "Oh My Pi",
@@ -1752,7 +1753,7 @@ impl Native {
             // ---------- Accounts ----------
             if self.settings_section == "accounts" {
                 let acct_icon = |pid: &str| match pid {
-                    "devin" => icons::P_DEVIN,
+                    "devin" | "devinCloud" => icons::P_DEVIN,
                     "pi" => icons::P_PI,
                     "codex" => icons::CODEX,
                     "claudeAgent" | "claude" => icons::P_CLAUDE,
@@ -1923,7 +1924,7 @@ impl Native {
                     "antigravity" => icons::P_ANTIGRAVITY,
                     "grok" => icons::P_GROK,
                     "droid" => icons::P_DROID,
-                    "devin" => icons::P_DEVIN,
+                    "devin" | "devinCloud" => icons::P_DEVIN,
                     "opencode" => icons::P_OPENCODE,
                     "pi" => icons::P_PI,
                     "omp" => icons::P_OMP,
@@ -2297,7 +2298,7 @@ impl Native {
                     "antigravity" => icons::P_ANTIGRAVITY,
                     "grok" => icons::P_GROK,
                     "droid" => icons::P_DROID,
-                    "devin" => icons::P_DEVIN,
+                    "devin" | "devinCloud" => icons::P_DEVIN,
                     "opencode" => icons::P_OPENCODE,
                     "pi" => icons::P_PI,
                     "omp" => icons::P_OMP,
@@ -2395,6 +2396,7 @@ impl Native {
                     "opencode" => "OpenCode",
                     "pi" => "Pi",
                     "devin" => "Devin",
+                    "devinCloud" => "Devin Cloud",
                     _ => "Provider",
                 };
                 let sign_in_cmd = |pid: &str| match pid {

@@ -48,6 +48,7 @@ fn default_settings() -> Value {
             "claudeAgent": {"enabled": true, "binaryPath": "claude", "customModels": [], "homePath": "", "launchArgs": "", "enableArtifacts": false, "confirmColdCacheResume": true},
             "cursor": {"enabled": true, "binaryPath": "cursor-agent", "customModels": [], "apiEndpoint": ""},
             "devin": {"enabled": true, "binaryPath": "devin", "customModels": []},
+            "devinCloud": {"enabled": true, "apiEndpoint": "", "customModels": []},
             "antigravity": {"enabled": true, "binaryPath": "agy", "customModels": []},
             "grok": {"enabled": true, "binaryPath": "grok", "customModels": []},
             "droid": {"enabled": true, "binaryPath": "droid", "customModels": []},

@@ -1624,6 +1624,9 @@ impl Native {
                         ("swe-1.7".into(), "SWE 1.7".into(), "devin".into()),
                         ("devin-small".into(), "Devin Small".into(), "devin".into()),
                     ],
+                    "devinCloud" => vec![
+                        ("cloud-default".into(), "Devin Cloud".into(), "devinCloud".into()),
+                    ],
                     "claudeAgent" => vec![
                         (
                             "claude-opus-5-5".into(),
@@ -1825,6 +1828,7 @@ impl Native {
                             [
                                 ("codex", icons::CODEX),
                                 ("devin", icons::P_DEVIN),
+                                ("devinCloud", icons::P_DEVIN),
                                 ("claudeAgent", icons::P_CLAUDE),
                             ]
                             .into_iter()

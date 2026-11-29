@@ -130,13 +130,77 @@ impl Native {
             let row = |id: &'static str,
                        label: String,
                        cb: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static>| {
-                Button::new(id)
-                    .ghost()
+                let icon = match id {
+                    "ctx-rename" => Some(icons::PENCIL),
+                    "ctx-pin" => Some(icons::PIN),
+                    "ctx-clearnotif" => Some(icons::S_BELL),
+                    "ctx-markunread" => Some(icons::EYE),
+                    "ctx-markdone" => Some(icons::CHECK),
+                    "ctx-handoff" => Some(icons::HANDOFF),
+                    "ctx-stop-agent" => Some(icons::ROBOT),
+                    "ctx-open-term" => Some(icons::TERMINAL),
+                    "ctx-open-cloud" => Some(icons::CLOUD),
+                    "ctx-close" => Some(icons::X),
+                    "ctx-archive" => Some(icons::S_ARCHIVE),
+                    "ctx-fork-local" => Some(icons::S_COMPUTER_USE),
+                    "ctx-fork-wt" => Some(icons::WORKTREE),
+                    "ctx-copy-path" | "ctx-copy-id" => Some(icons::COPY),
+                    "ctx-copy-cloud-link" => Some(icons::CLOUD),
+                    _ if id.starts_with("ctx-snooze-") => Some(icons::CLOCK),
+                    _ => None,
+                };
+                let closes_sub = matches!(
+                    id,
+                    "ctx-cl-left"
+                        | "ctx-cl-right"
+                        | "ctx-cl-others"
+                        | "ctx-rename"
+                        | "ctx-pin"
+                        | "ctx-clearnotif"
+                        | "ctx-markunread"
+                        | "ctx-markdone"
+                        | "ctx-snooze-cancel"
+                        | "ctx-handoff"
+                        | "ctx-stop-agent"
+                        | "ctx-open-term"
+                        | "ctx-open-cloud"
+                        | "ctx-close"
+                        | "ctx-archive"
+                );
+                h_flex()
+                    .id(id)
                     .w_full()
                     .h(px(30.))
-                    .justify_start()
-                    .px_2()
-                    .label(label)
+                    .px(px(10.))
+                    .gap(px(9.))
+                    .items_center()
+                    .rounded(px(8.))
+                    .text_sm()
+                    .text_color(theme.foreground.opacity(0.86))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(theme.secondary))
+                    .when_some(icon, |el, icon| {
+                        el.child(
+                            svg_icon(icon)
+                                .size(px(14.))
+                                .flex_none()
+                                .text_color(theme.foreground.opacity(0.60)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(label),
+                    )
+                    .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
+                        if closes_sub && *hovered && this.ctx_sub.is_some() {
+                            this.ctx_sub = None;
+                            cx.notify();
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _ev, w, cx| {
                         this.ctx_menu = None;
                         this.ctx_sub = None;
@@ -149,19 +213,48 @@ impl Native {
             // Submenu parent row (upstream contextMenuGroup): one compact line
             // with a chevron that opens a flyout aligned to this row's top.
             let prow = |id: &'static str, sub: &'static str, label: &'static str, top: f32| {
+                let icon = match sub {
+                    "snooze" => Some(icons::CLOCK),
+                    "fork" => Some(icons::BRANCH_SIMPLE),
+                    "copy" => Some(icons::COPY),
+                    _ => None,
+                };
                 h_flex()
                     .id(id)
                     .w_full()
                     .h(px(30.))
-                    .px_2()
+                    .px(px(10.))
+                    .gap(px(9.))
                     .items_center()
                     .justify_between()
-                    .rounded_md()
+                    .rounded(px(8.))
                     .text_sm()
+                    .text_color(theme.foreground.opacity(0.86))
                     .cursor_pointer()
                     .hover(|d| d.bg(theme.secondary))
-                    .child(label)
+                    .child(
+                        h_flex()
+                            .gap(px(9.))
+                            .items_center()
+                            .when_some(icon, |el, icon| {
+                                el.child(
+                                    svg_icon(icon)
+                                        .size(px(14.))
+                                        .flex_none()
+                                        .text_color(theme.foreground.opacity(0.60)),
+                                )
+                            })
+                            .child(label),
+                    )
                     .child(div().text_color(theme.muted_foreground).child("›"))
+                    .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
+                        if *hovered
+                            && this.ctx_sub.as_ref().map(|s| s.0.as_str()) != Some(sub)
+                        {
+                            this.ctx_sub = Some((sub.to_string(), top));
+                            cx.notify();
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.ctx_sub = if this.ctx_sub.as_ref().map(|s| s.0.as_str()) == Some(sub) {
                             None
@@ -253,14 +346,14 @@ impl Native {
                 .absolute()
                 .left(px(mx))
                 .top(px(my))
-                .w(px(180.))
+                .w(px(208.))
                 .p_1()
                 .gap_y(px(1.))
                 .bg(popover_bg)
                 .border_1()
                 .border_color(theme.border)
-                .rounded_lg()
-                .shadow_md()
+                .rounded_xl()
+                .shadow_lg()
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|_this, _ev, _w, cx| cx.stop_propagation()),
@@ -293,13 +386,20 @@ impl Native {
                             .id("ctx-del-go")
                             .w_full()
                             .h(px(30.))
-                            .px_2()
+                            .px(px(10.))
+                            .gap(px(9.))
                             .items_center()
-                            .rounded_md()
+                            .rounded(px(8.))
                             .text_sm()
                             .text_color(theme.danger)
                             .cursor_pointer()
                             .hover(|d| d.bg(theme.secondary))
+                            .child(
+                                svg_icon(icons::TRASH)
+                                    .size(px(14.))
+                                    .flex_none()
+                                    .text_color(theme.danger.opacity(0.80)),
+                            )
                             .child("Delete")
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.ctx_menu = None;
@@ -487,6 +587,7 @@ impl Native {
                             }),
                         ))
                     })
+                    .child(sep())
                     .child(prow(
                         "ctx-snooze",
                         "snooze",
@@ -500,6 +601,7 @@ impl Native {
                             yy
                         },
                     ))
+                    .child(sep())
                     .child(row(
                         "ctx-handoff",
                         "Handoff".to_string(),
@@ -579,13 +681,20 @@ impl Native {
                             .id("ctx-del")
                             .w_full()
                             .h(px(30.))
-                            .px_2()
+                            .px(px(10.))
+                            .gap(px(9.))
                             .items_center()
-                            .rounded_md()
+                            .rounded(px(8.))
                             .text_sm()
                             .text_color(theme.danger)
                             .cursor_pointer()
                             .hover(|d| d.bg(theme.secondary))
+                            .child(
+                                svg_icon(icons::TRASH)
+                                    .size(px(14.))
+                                    .flex_none()
+                                    .text_color(theme.danger.opacity(0.80)),
+                            )
                             .child("Delete")
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.ctx_confirm_delete = Some(tid_del_flag.clone());
@@ -606,16 +715,16 @@ impl Native {
                 if let Some((sub, sub_y)) = self.ctx_sub.clone() {
                     let mut fly = v_flex()
                         .absolute()
-                        .left(px(mx + 179.))
+                        .left(px(mx + 204.))
                         .top(px(sub_y))
-                        .w(px(200.))
+                        .w(px(220.))
                         .p_1()
                         .gap_y(px(1.))
                         .bg(popover_bg)
                         .border_1()
                         .border_color(theme.border)
-                        .rounded_lg()
-                        .shadow_md()
+                        .rounded_xl()
+                        .shadow_lg()
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener(|_this, _ev, _w, cx| cx.stop_propagation()),

@@ -689,6 +689,23 @@ pub(crate) async fn intercept_todo_pub(
     .await
 }
 
+type AutoGateDownloadJob =
+    tokio::sync::oneshot::Sender<Result<serde_json::Value, crate::todo::WsErr>>;
+
+fn auto_gate_download_worker() -> &'static std::sync::mpsc::Sender<AutoGateDownloadJob> {
+    static WORKER: std::sync::OnceLock<std::sync::mpsc::Sender<AutoGateDownloadJob>> =
+        std::sync::OnceLock::new();
+    WORKER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<AutoGateDownloadJob>();
+        std::thread::spawn(move || {
+            while let Ok(job) = rx.recv() {
+                let _ = job.send(crate::auto_gate::download_and_status());
+            }
+        });
+        tx
+    })
+}
+
 async fn intercept_todo(
     text: &str,
     todos: &std::sync::Arc<crate::todo::TodoStore>,
@@ -1103,19 +1120,27 @@ async fn intercept_todo(
         let tx = native_tx.clone();
         let rid = request_id.clone();
         let task = tokio::spawn(async move {
-            static DOWNLOAD_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
-                std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
-            let _download_permit = DOWNLOAD_LOCK.lock().await;
-            let result = tokio::task::spawn_blocking(crate::auto_gate::download_and_status).await;
+            let (completion_tx, completion_rx) = tokio::sync::oneshot::channel();
+            let queued = auto_gate_download_worker().send(completion_tx).is_ok();
+            let result = if queued {
+                completion_rx.await.map_err(|_| {
+                    crate::todo::WsErr("auto gate download worker stopped".to_string(), None)
+                })
+            } else {
+                Err(crate::todo::WsErr(
+                    "auto gate download worker unavailable".to_string(),
+                    None,
+                ))
+            };
             let exit = match result {
                 Ok(Ok(value)) => serde_json::json!({"_tag": "Success", "value": value}),
                 Ok(Err(e)) => serde_json::json!({
                     "_tag": "Failure",
                     "cause": [{"_tag": "Fail", "error": error_json(e)}],
                 }),
-                Err(_) => serde_json::json!({
+                Err(e) => serde_json::json!({
                     "_tag": "Failure",
-                    "cause": [{"_tag": "Fail", "error": error_json(crate::todo::WsErr("auto gate download task panicked".to_string(), None))}],
+                    "cause": [{"_tag": "Fail", "error": error_json(e)}],
                 }),
             };
             let reply = serde_json::json!({"_tag": "Exit", "requestId": rid, "exit": exit});

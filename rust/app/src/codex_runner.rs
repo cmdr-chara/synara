@@ -1422,6 +1422,9 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
 
         let mut text_buf = String::new();
         let mut last_flush = std::time::Instant::now();
+        // codex multi-agent v2: agentThreadId -> (child thread id, child message id)
+        let mut subagent_threads: std::collections::HashMap<String, (String, String)> =
+            std::collections::HashMap::new();
         let terminal = loop {
             let v = rpc.read_msg()?;
             let method = v.get("method").and_then(Value::as_str).unwrap_or("");
@@ -1447,6 +1450,52 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                 }
             }
             match method {
+                "item/started" | "item/updated" | "item/completed" => {
+                    // Codex multi-agent v2 announces spawned subagents with
+                    // subAgentActivity items (upstream CodexAdapter): mirror
+                    // them as native child threads named after the task.
+                    let item = v.pointer("/params/item").cloned().unwrap_or(Value::Null);
+                    if item.get("type").and_then(Value::as_str) == Some("subAgentActivity") {
+                        let agent_tid = item
+                            .get("agentThreadId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+                        if !agent_tid.is_empty() && !subagent_threads.contains_key(agent_tid) {
+                            let task_name = item
+                                .get("agentPath")
+                                .and_then(Value::as_str)
+                                .and_then(|p| p.split('/').filter(|seg| !seg.is_empty()).last())
+                                .unwrap_or("Subagent task");
+                            if let Some(ids) =
+                                crate::subagent_threads::ensure_subagent_thread_titled(
+                                    thread_id, task_name,
+                                )
+                            {
+                                crate::subagent_threads::append_subagent_text(
+                                    &ids.0,
+                                    &ids.1,
+                                    &format!("Subagent started: {task_name}\n"),
+                                    true,
+                                );
+                                subagent_threads.insert(agent_tid.to_string(), ids);
+                            }
+                        }
+                        if let Some((child_tid, child_msg)) = subagent_threads.get(agent_tid) {
+                            if !kind.is_empty() && kind != "started" {
+                                crate::subagent_threads::append_subagent_text(
+                                    child_tid,
+                                    child_msg,
+                                    &format!("Subagent {kind}\n"),
+                                    true,
+                                );
+                                crate::subagent_threads::append_subagent_text(
+                                    child_tid, child_msg, "", false,
+                                );
+                            }
+                        }
+                    }
+                }
                 "item/agentMessage/delta" => {
                     if let Some(d) = v.pointer("/params/delta").and_then(Value::as_str) {
                         text_buf.push_str(d);
@@ -1706,6 +1755,186 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
+    /// End-to-end verification of codex multi-agent mirroring: a fake `codex`
+    /// app-server speaks just enough JSON-RPC to emit subAgentActivity items;
+    /// the runner must mirror the subagent into a native child thread named
+    /// after its task path.
+    #[test]
+    fn mirrors_subagent_activity_into_native_child_thread() {
+        if std::process::Command::new("python3")
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_err()
+        {
+            eprintln!("skipping: python3 unavailable");
+            return;
+        }
+        let _env_guard = crate::subagent_threads::INTEGRATION_ENV_LOCK
+            .lock()
+            .unwrap();
+        let unique = format!(
+            "synara-codex-subagent-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        );
+        let home = std::env::temp_dir().join(&unique);
+        std::fs::create_dir_all(home.join("userdata")).unwrap();
+        let fake = home.join("fake-codex.py");
+        std::fs::write(
+            &fake,
+            r#"#!/usr/bin/env python3
+import json, sys
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        msg = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    method = msg.get("method")
+    rid = msg.get("id")
+    if method == "initialize" and rid is not None:
+        emit({"jsonrpc": "2.0", "id": rid, "result": {"userAgent": "fake"}})
+    elif method == "model/list" and rid is not None:
+        emit({"jsonrpc": "2.0", "id": rid, "result": {"data": []}})
+    elif method in ("thread/start", "thread/resume") and rid is not None:
+        emit({"jsonrpc": "2.0", "id": rid, "result": {"thread": {"id": "codex-thread-1"}}})
+    elif method == "turn/start" and rid is not None:
+        emit({"jsonrpc": "2.0", "id": rid, "result": {"turn": {"id": "turn-1"}}})
+        emit({"jsonrpc": "2.0", "method": "item/started", "params": {"item": {
+            "type": "subAgentActivity", "kind": "started",
+            "agentThreadId": "agent-t-1", "agentPath": "/root/map-auth-flow"}}})
+        emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"delta": "root working "}})
+        emit({"jsonrpc": "2.0", "method": "item/completed", "params": {"item": {
+            "type": "subAgentActivity", "kind": "completed",
+            "agentThreadId": "agent-t-1", "agentPath": "/root/map-auth-flow"}}})
+        emit({"jsonrpc": "2.0", "method": "turn/completed", "params": {}})
+    elif rid is not None:
+        emit({"jsonrpc": "2.0", "id": rid, "result": {}})
+"#,
+        )
+        .unwrap();
+        let wrapper = home.join("codex");
+        std::fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh
+exec python3 '{}' \"$@\"
+",
+                fake.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        unsafe {
+            std::env::set_var("SYNARA_HOME", &home);
+            std::env::set_var("SYNARA_CODEX_CLI", &wrapper);
+        }
+
+        let conn = crate::orchestration_engine::open_state_rw().unwrap();
+        crate::migrations::run_pending(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO projection_projects              (project_id, kind, title, workspace_root, scripts_json, created_at, updated_at)              VALUES ('proj-x', 'project', 'Test Project', '/tmp', '[]', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        let mut cmd = serde_json::Map::new();
+        cmd.insert("type".into(), serde_json::json!("thread.create"));
+        cmd.insert(
+            "commandId".into(),
+            serde_json::json!(crate::orchestration_engine::uuid_v4()),
+        );
+        cmd.insert("threadId".into(), serde_json::json!("codex-parent-1"));
+        cmd.insert("projectId".into(), serde_json::json!("proj-x"));
+        cmd.insert("title".into(), serde_json::json!("Codex parent"));
+        cmd.insert(
+            "createdAt".into(),
+            serde_json::json!("2026-01-01T00:00:01.000Z"),
+        );
+        crate::orchestration_engine::thread_create(&cmd).unwrap();
+
+        super::start_turn(
+            "codex-parent-1".to_string(),
+            crate::orchestration_engine::uuid_v4(),
+            "spawn a subagent".to_string(),
+            "/tmp".to_string(),
+        );
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut child_found = None;
+        while std::time::Instant::now() < deadline {
+            if let Ok(c) = crate::orchestration_engine::open_state_rw() {
+                let row: Option<(String, String)> = c
+                    .query_row(
+                        "SELECT thread_id, title FROM projection_threads                          WHERE parent_thread_id = 'codex-parent-1'",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .ok();
+                if row.is_some() {
+                    child_found = row;
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        let (child_tid, child_title) = match child_found {
+            Some(row) => row,
+            None => panic!("codex subagent child thread never materialized"),
+        };
+        assert_eq!(child_title, "map-auth-flow");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut child_text = String::new();
+        while std::time::Instant::now() < deadline {
+            if let Ok(c) = crate::orchestration_engine::open_state_rw() {
+                let text: Option<String> = c
+                    .query_row(
+                        "SELECT text FROM projection_thread_messages                          WHERE thread_id = ?1 AND role = 'assistant' ORDER BY created_at DESC LIMIT 1",
+                        rusqlite::params![child_tid],
+                        |r| r.get(0),
+                    )
+                    .ok();
+                if let Some(t) = text {
+                    if t.contains("completed") {
+                        child_text = t;
+                        break;
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        assert!(
+            child_text.contains("Subagent started: map-auth-flow"),
+            "missing start line: {child_text:?}"
+        );
+        assert!(
+            child_text.contains("Subagent completed"),
+            "missing completion line: {child_text:?}"
+        );
+        unsafe {
+            std::env::remove_var("SYNARA_CODEX_CLI");
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[test]
     fn runtime_overrides_map_full_access() {
         let v = super::runtime_overrides("full-access");

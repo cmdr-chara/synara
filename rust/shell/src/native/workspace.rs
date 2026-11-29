@@ -1198,7 +1198,7 @@ impl Native {
             });
             // EmptyChatBackdrop (upstream bfb3bd3551): the dithered temple
             // scene replaced the ascii wave — same toggle, same click-ripple
-            // surface below. The settled gradient style is ported; continuous drift is still pending.
+            // surface below. The gradient style drifts through the live density field.
             let wm = if self.show_ascii_bg {
                 // Upstream floating-sidebar layout: the landing canvas spans
                 // the FULL window and the transparent sidebar floats over it —
@@ -1244,7 +1244,9 @@ impl Native {
                         chrome_clip: None,
                     };
                     self.backdrop_img = crate::backdrop::build_backdrop_image_cached(&spec);
+                    self.backdrop_haze_img = None;
                     self.backdrop_field = None;
+                    self.backdrop_started_at = std::time::Instant::now();
                     self.backdrop_spec = Some(spec);
                     self.backdrop_key = key;
                 }

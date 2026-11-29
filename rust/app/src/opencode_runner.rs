@@ -2550,10 +2550,11 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                     {
                         if let Some(child_session) = child_of {
                             if !subagents.contains_key(child_session) {
-                                if let Some(ids) = crate::subagent_threads::ensure_subagent_thread(
+                                let ensured = crate::subagent_threads::ensure_subagent_thread(
                                     thread_id,
                                     child_session,
-                                ) {
+                                );
+                                if let Some(ids) = ensured {
                                     subagents.insert(
                                         child_session.to_string(),
                                         (ids.0, ids.1, String::new()),
@@ -2762,6 +2763,260 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
+    /// End-to-end verification of upstream #2349 routing: a fake `opencode
+    /// serve` binary (python) emits SSE events for a root session and a child
+    /// subagent session; the runner must materialize a native child thread
+    /// with `parent_thread_id` set and route the child text into it.
+    #[test]
+    fn routes_child_session_events_into_native_child_thread() {
+        if std::process::Command::new("python3")
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_err()
+        {
+            eprintln!("skipping: python3 unavailable");
+            return;
+        }
+        let unique = format!(
+            "synara-subagent-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        );
+        let home = std::env::temp_dir().join(&unique);
+        std::fs::create_dir_all(home.join("userdata")).unwrap();
+        let fake = home.join("fake-opencode.py");
+        std::fs::write(
+            &fake,
+            r#"#!/usr/bin/env python3
+import json, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+port = 0
+args = sys.argv[1:]
+if "--port" in args:
+    port = int(args[args.index("--port") + 1])
+
+import os
+LOGF = os.environ.get("FAKE_OPENCODE_LOG", "/tmp/fake-opencode-log.txt")
+def logreq(msg):
+    with open(LOGF, "a") as f:
+        f.write(msg + "\n")
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def _send(self, code, body=b"", ctype="application/json"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+    def do_GET(self):
+        logreq("GET " + self.path)
+        if self.path == "/event":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            events = [
+                {"type": "message.part.delta", "properties": {"sessionID": "root-session-1", "delta": "root text "}},
+                {"type": "message.part.delta", "properties": {"sessionID": "child-session-9", "delta": "child output part one "}},
+                {"type": "message.part.delta", "properties": {"sessionID": "child-session-9", "delta": "and part two"}},
+                {"type": "message.part.delta", "properties": {"sessionID": "root-session-1", "delta": "done"}},
+                {"type": "session.idle", "properties": {"sessionID": "root-session-1"}},
+            ]
+            try:
+                logreq("SSE emitting")
+                for ev in events:
+                    self.wfile.write(("data: " + json.dumps(ev) + "\n\n").encode())
+                    self.wfile.flush()
+                    time.sleep(0.15)
+                time.sleep(3)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+        self._send(404, b"{}")
+    def do_POST(self):
+        logreq("POST " + self.path)
+        length = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(length)
+        if self.path == "/session":
+            self._send(200, json.dumps({"id": "root-session-1"}).encode())
+            return
+        if self.path.endswith("/prompt_async"):
+            self._send(200, b"{}")
+            return
+        self._send(200, b"{}")
+    def do_PATCH(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(length)
+        self._send(404, b"{}")
+
+ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+"#,
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // python script as the server binary: wrap in a shell script so the
+        // runner's plain spawn works on every platform.
+        let wrapper = home.join("opencode");
+        std::fs::write(
+            &wrapper,
+            format!("#!/bin/sh\nexec python3 '{}' \"$@\"\n", fake.display()),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let _ = std::fs::remove_file("/tmp/fake-opencode-log.txt");
+        unsafe {
+            std::env::set_var("SYNARA_HOME", &home);
+            std::env::set_var("SYNARA_OPENCODE_CLI", &wrapper);
+            std::env::set_var("FAKE_OPENCODE_LOG", "/tmp/fake-opencode-log.txt");
+        }
+
+        // Fresh state db with the full schema.
+        let conn = crate::orchestration_engine::open_state_rw().unwrap();
+        crate::migrations::run_pending(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO projection_projects              (project_id, kind, title, workspace_root, scripts_json, created_at, updated_at)              VALUES ('proj-1', 'project', 'Test Project', '/tmp', '[]', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        // Create the parent thread through the real command path.
+        let mut cmd = serde_json::Map::new();
+        cmd.insert("type".into(), serde_json::json!("thread.create"));
+        cmd.insert(
+            "commandId".into(),
+            serde_json::json!(crate::orchestration_engine::uuid_v4()),
+        );
+        cmd.insert("threadId".into(), serde_json::json!("parent-thread-1"));
+        cmd.insert("projectId".into(), serde_json::json!("proj-1"));
+        cmd.insert("title".into(), serde_json::json!("Parent thread"));
+        cmd.insert(
+            "createdAt".into(),
+            serde_json::json!("2026-01-01T00:00:01.000Z"),
+        );
+        crate::orchestration_engine::thread_create(&cmd).unwrap();
+
+        // Drive a real turn against the fake server.
+        super::start_turn(
+            "parent-thread-1".to_string(),
+            crate::orchestration_engine::uuid_v4(),
+            "run the subagent".to_string(),
+            "/tmp".to_string(),
+        );
+
+        // The turn runs on its own thread; poll the projection for the child.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut child_found = None;
+        while std::time::Instant::now() < deadline {
+            if let Ok(c) = crate::orchestration_engine::open_state_rw() {
+                let row: Option<(String, String)> = c
+                    .query_row(
+                        "SELECT thread_id, title FROM projection_threads                          WHERE parent_thread_id = 'parent-thread-1'",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .ok();
+                if row.is_some() {
+                    child_found = row;
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        if child_found.is_none() {
+            let log = std::fs::read_to_string("/tmp/fake-opencode-log.txt").unwrap_or_default();
+            let mut diag = String::new();
+            if let Ok(c) = crate::orchestration_engine::open_state_rw() {
+                let msgs: i64 = c
+                    .query_row("SELECT COUNT(*) FROM projection_thread_messages", [], |r| {
+                        r.get(0)
+                    })
+                    .unwrap_or(-1);
+                let threads: i64 = c
+                    .query_row("SELECT COUNT(*) FROM projection_threads", [], |r| r.get(0))
+                    .unwrap_or(-1);
+                let parent_msgs: i64 = c
+                    .query_row(
+                        "SELECT COUNT(*) FROM projection_thread_messages WHERE thread_id = 'parent-thread-1'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(-1);
+                diag = format!("threads={threads} msgs={msgs} parent_msgs={parent_msgs}");
+            }
+            panic!("subagent child thread never materialized; {diag}; fake server log:\n{log}");
+        }
+        let (child_tid, child_title) = child_found.unwrap();
+        assert!(child_title.contains("Subagent"), "title: {child_title}");
+
+        // Child text routed into the child thread transcript.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut child_text = String::new();
+        while std::time::Instant::now() < deadline {
+            if let Ok(c) = crate::orchestration_engine::open_state_rw() {
+                let text: Option<String> = c
+                    .query_row(
+                        "SELECT text FROM projection_thread_messages                          WHERE thread_id = ?1 AND role = 'assistant' ORDER BY created_at DESC LIMIT 1",
+                        rusqlite::params![child_tid],
+                        |r| r.get(0),
+                    )
+                    .ok();
+                if let Some(t) = text {
+                    if t.contains("part two") {
+                        child_text = t;
+                        break;
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        assert!(
+            child_text.contains("child output part one"),
+            "child text missing first delta: {child_text:?}"
+        );
+        assert!(
+            child_text.contains("and part two"),
+            "child text missing second delta: {child_text:?}"
+        );
+
+        // Root session text went to the parent thread, not the child.
+        let c = crate::orchestration_engine::open_state_rw().unwrap();
+        let parent_text: String = c
+            .query_row(
+                "SELECT COALESCE(text, '') FROM projection_thread_messages                  WHERE thread_id = 'parent-thread-1' AND role = 'assistant'                  ORDER BY created_at DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or_default();
+        assert!(parent_text.contains("root text"), "parent: {parent_text:?}");
+        assert!(
+            !parent_text.contains("child output"),
+            "child text leaked into parent: {parent_text:?}"
+        );
+        drop(c);
+
+        unsafe {
+            std::env::remove_var("SYNARA_OPENCODE_CLI");
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[test]
     fn base64_encoder_matches_rfc() {
         assert_eq!(super::base64_encode(b""), "");

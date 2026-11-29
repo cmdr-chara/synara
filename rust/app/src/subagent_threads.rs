@@ -29,14 +29,32 @@ pub(crate) fn ensure_subagent_thread_titled(
     parent_thread_id: &str,
     title: &str,
 ) -> Option<(String, String)> {
-    let conn = open_state_rw().ok()?;
-    let (project_id, model_sel, runtime_mode, working_dir): (String, String, String, String) = conn
-        .query_row(
-            "SELECT project_id, model_selection_json, runtime_mode, working_directory              FROM projection_threads WHERE thread_id = ?1",
-            params![parent_thread_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .ok()?;
+    let Ok(conn) = open_state_rw() else {
+        eprintln!("subagent thread: could not open state db");
+        return None;
+    };
+    // working_directory is nullable for chat-kind threads; treat NULL as
+    // absent instead of failing the whole lookup.
+    let parent = conn.query_row(
+        "SELECT project_id, model_selection_json, runtime_mode, working_directory \
+         FROM projection_threads WHERE thread_id = ?1",
+        params![parent_thread_id],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+            ))
+        },
+    );
+    let (project_id, model_sel, runtime_mode, working_dir) = match parent {
+        Ok(row) => row,
+        Err(e) => {
+            eprintln!("subagent thread: parent {parent_thread_id} lookup failed: {e}");
+            return None;
+        }
+    };
     drop(conn);
     let child_thread_id = uuid_v4();
     let title = if title.trim().is_empty() {

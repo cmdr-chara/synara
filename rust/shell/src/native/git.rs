@@ -347,6 +347,8 @@ impl Native {
         self.pr_diff_files = Vec::new();
         self.pr_viewed_files = std::collections::HashSet::new();
         self.pr_file_states = Vec::new();
+        self.pr_review = Value::Null;
+        self.pr_review_open = [true, true];
         self.pr_actions_menu = None;
         self.pr_stack_menu = None;
         self.pr_confirm = None;
@@ -724,7 +726,7 @@ impl Native {
                         this.issue_detail_tab = i;
                         cx.notify();
                     }))
-                    .child(*name),
+                    .child(name.clone()),
             );
         }
 
@@ -1062,7 +1064,24 @@ impl Native {
 
         // ---------- tab strip ----------
         let mut tabs = h_flex().gap_1().items_center().min_w_0();
-        for (i, name) in ["Summary", "Timeline", "Code"].iter().enumerate() {
+        let bugs_n = arr(&self.pr_review.clone(), "findings").len();
+        let commits_n = arr(&detail, "commits").len();
+        let names = [
+            "Summary".to_string(),
+            "Timeline".to_string(),
+            "Code".to_string(),
+            if bugs_n > 0 {
+                format!("Bugs {bugs_n}")
+            } else {
+                "Bugs".to_string()
+            },
+            if commits_n > 0 {
+                format!("Commits {commits_n}")
+            } else {
+                "Commits".to_string()
+            },
+        ];
+        for (i, name) in names.iter().enumerate() {
             let active = self.pr_detail_tab == i;
             tabs = tabs.child(
                 div()
@@ -1088,9 +1107,12 @@ impl Native {
                         if i == 2 {
                             this.fetch_pr_diff(cx);
                         }
+                        if i == 3 {
+                            this.fetch_pr_review(cx);
+                        }
                         cx.notify();
                     }))
-                    .child(*name),
+                    .child(name.clone()),
             );
         }
 
@@ -1303,6 +1325,8 @@ impl Native {
             match self.pr_detail_tab {
                 1 => self.pr_timeline_body(&detail, &theme, cx),
                 2 => self.pr_code_body(&detail, &theme, cx),
+                3 => self.pr_bugs_body(&detail, &theme, cx),
+                4 => self.pr_commits_body(&detail, &theme, cx),
                 _ => self.pr_summary_body(&detail, &theme, window, cx),
             }
         };
@@ -2327,6 +2351,354 @@ impl Native {
 
     /// PullRequestCodeTab: stat line ("N files" + diffstat) then the split
     /// diff viewport; truncation banner when the patch was cut at 8 MiB.
+    /// Bugs tab: kick `pullRequests.review` and poll until the job settles.
+    pub(super) fn fetch_pr_review(&mut self, cx: &mut Context<Self>) {
+        if !self.pr_review.is_null() {
+            return;
+        }
+        let Some((pid, repo, num)) = self.pr_sel.clone() else {
+            return;
+        };
+        let epoch = self.pr_detail_epoch;
+        let client = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            for _ in 0..60 {
+                let cell = client.clone();
+                let client = cx
+                    .background_executor()
+                    .spawn(async move { ensure_client(&cell) })
+                    .await;
+                let Some(client) = client else { return };
+                let pid2 = pid.clone();
+                let repo2 = repo.clone();
+                let res = cx
+                    .background_executor()
+                    .spawn(async move {
+                        client.call(
+                            "pullRequests.review",
+                            json!({"projectId": pid2, "repository": repo2, "number": num}),
+                        )
+                    })
+                    .await;
+                let mut settled = true;
+                let mut stop = false;
+                let _ = this.update(cx, |this: &mut Self, cx| {
+                    if this.pr_detail_epoch != epoch {
+                        stop = true;
+                        return;
+                    }
+                    if let Some(v) = res.clone() {
+                        let status = str_at(&v, "status").to_string();
+                        if status != "running" || this.pr_review.is_null() {
+                            this.pr_review = v;
+                        } else {
+                            this.pr_review = v.clone();
+                            settled = false;
+                        }
+                        if status == "running" {
+                            settled = false;
+                        }
+                        cx.notify();
+                    } else {
+                        stop = true;
+                    }
+                });
+                if settled || stop {
+                    return;
+                }
+                cx.background_executor()
+                    .spawn(async {
+                        std::thread::sleep(std::time::Duration::from_secs(6));
+                    })
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    /// Devin Review-style Bugs tab: grouped findings with file:line refs.
+    pub(super) fn pr_bugs_body(
+        &mut self,
+        _detail: &Value,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = theme.muted_foreground;
+        if self.pr_review.is_null() {
+            self.fetch_pr_review(cx);
+        }
+        let job = self.pr_review.clone();
+        let status = str_at(&job, "status").to_string();
+        let findings = arr(&job, "findings");
+        let mut page = v_flex()
+            .id("pr-bugs-scroll")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .track_scroll(&self.pr_summary_scroll)
+            .overflow_y_scroll()
+            .p_4()
+            .gap_3();
+        if status.is_empty() || status == "running" {
+            return page
+                .child(
+                    div()
+                        .py_8()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(13.))
+                        .text_color(muted)
+                        .child("Analyzing the diff with Devin Cloud — this can take a few minutes"),
+                )
+                .into_any_element();
+        }
+        if status == "error" {
+            return page
+                .child(
+                    div()
+                        .py_8()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(13.))
+                        .text_color(muted)
+                        .child(str_at(&job, "error").to_string()),
+                )
+                .into_any_element();
+        }
+        if findings.is_empty() {
+            return page
+                .child(
+                    div()
+                        .py_8()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(13.))
+                        .text_color(muted)
+                        .child("No defects found in this pull request."),
+                )
+                .into_any_element();
+        }
+        let investigate: Vec<&Value> = findings
+            .iter()
+            .filter(|f| str_at(f, "severity") != "informational")
+            .collect();
+        let informational: Vec<&Value> = findings
+            .iter()
+            .filter(|f| str_at(f, "severity") == "informational")
+            .collect();
+        let group = |label: &str,
+                     tone: Hsla,
+                     entries: Vec<&Value>,
+                     open: bool,
+                     slot: usize,
+                     cx: &mut Context<Self>| {
+            let mut card = v_flex()
+                .w_full()
+                .border_1()
+                .border_color(theme.border)
+                .rounded(px(8.));
+            card = card.child(
+                h_flex()
+                    .id(ElementId::Name(format!("pr-bugs-group-{slot}").into()))
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .gap_2()
+                    .items_center()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.pr_review_open[slot] = !this.pr_review_open[slot];
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(tone)
+                            .child(format!("{} · {}", label, entries.len())),
+                    ),
+            );
+            if open {
+                for f in entries {
+                    let loc = format!(
+                        "{}:{}-{}",
+                        str_at(f, "path"),
+                        get(f, "start_line").as_i64().unwrap_or(0),
+                        get(f, "end_line").as_i64().unwrap_or(0)
+                    );
+                    card = card.child(
+                        v_flex()
+                            .w_full()
+                            .border_t_1()
+                            .border_color(theme.border)
+                            .px_3()
+                            .py_2()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(str_at(f, "title").to_string()),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .text_size(px(12.))
+                                    .child(div().text_color(theme.warning).child(
+                                        if str_at(f, "severity") == "informational" {
+                                            "Informational"
+                                        } else {
+                                            "Investigate"
+                                        },
+                                    ))
+                                    .child(div().text_color(muted).child("·"))
+                                    .child(div().text_color(muted).child(loc)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(muted)
+                                    .child(str_at(f, "body").to_string()),
+                            ),
+                    );
+                }
+            }
+            card
+        };
+        if !investigate.is_empty() {
+            page = page.child(group(
+                "Needs your attention",
+                theme.warning,
+                investigate,
+                self.pr_review_open[0],
+                0,
+                cx,
+            ));
+        }
+        if !informational.is_empty() {
+            page = page.child(group(
+                "Informational",
+                muted,
+                informational,
+                self.pr_review_open[1],
+                1,
+                cx,
+            ));
+        }
+        page.into_any_element()
+    }
+
+    /// Devin-style Commits tab: headline, meta, short sha with copy.
+    pub(super) fn pr_commits_body(
+        &mut self,
+        detail: &Value,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = theme.muted_foreground;
+        let commits = arr(detail, "commits");
+        let mut page = v_flex()
+            .id("pr-commits-scroll")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .track_scroll(&self.pr_timeline_scroll)
+            .overflow_y_scroll()
+            .p_4()
+            .gap_2();
+        if commits.is_empty() {
+            return page
+                .child(
+                    div()
+                        .py_8()
+                        .text_size(px(13.))
+                        .text_color(muted)
+                        .child("No commits listed for this pull request."),
+                )
+                .into_any_element();
+        }
+        let total = commits.len();
+        for (idx, c) in commits.iter().enumerate() {
+            let sha = str_at(c, "oid").to_string();
+            let short: String = sha.chars().take(7).collect();
+            let sha_copy = sha.clone();
+            let author = arr(c, "authors")
+                .first()
+                .map(|a| {
+                    let login = str_at(a, "login");
+                    if login.is_empty() {
+                        str_at(a, "name").to_string()
+                    } else {
+                        login.to_string()
+                    }
+                })
+                .unwrap_or_default();
+            page = page.child(
+                h_flex()
+                    .w_full()
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(px(8.))
+                    .px_3()
+                    .py_2()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_px()
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(str_at(c, "messageHeadline").to_string()),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .text_size(px(12.))
+                                    .text_color(muted)
+                                    .when(idx == 0, |d| {
+                                        d.child(div().text_color(theme.success).child("Current"))
+                                            .child("·")
+                                    })
+                                    .child(rel_time(str_at(c, "committedDate")))
+                                    .when(!author.is_empty(), |d| d.child("·").child(author)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .px_1p5()
+                            .py_px()
+                            .rounded(px(4.))
+                            .bg(theme.secondary)
+                            .text_size(px(12.))
+                            .child(short),
+                    )
+                    .child(
+                        div()
+                            .id(ElementId::Name(format!("pr-commit-copy-{idx}").into()))
+                            .cursor_pointer()
+                            .text_color(muted)
+                            .on_click(cx.listener(move |_this, _e, _w, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(sha_copy.clone()));
+                                cx.notify();
+                            }))
+                            .child(svg_icon(icons::COPY).size(px(13.))),
+                    ),
+            );
+        }
+        let _ = total;
+        page.into_any_element()
+    }
+
     pub(super) fn pr_code_body(
         &mut self,
         detail: &Value,

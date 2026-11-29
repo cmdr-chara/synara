@@ -43,6 +43,7 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
         "pullRequests.setPinned" => set_pinned(payload),
         "pullRequests.getAutoFix" => get_auto_fix(payload),
         "pullRequests.setAutoFix" => set_auto_fix(payload),
+        "pullRequests.review" => review(payload),
         _ => Err(err(format!("unhandled native tag {tag}"))),
     }
 }
@@ -495,10 +496,17 @@ fn normalize_checks(rollup: &Value) -> Vec<Value> {
 }
 
 fn normalize_commits(commits: &Value) -> Vec<Value> {
-    nodes(commits, "nodes")
-        .into_iter()
+    // gh flattens `commits` to a plain array of commit objects; the GraphQL
+    // shape nests them one level deeper under `commit`. Accept both.
+    let raw: Vec<&Value> = if commits.is_array() {
+        commits.as_array().map(|a| a.iter().collect()).unwrap_or_default()
+    } else {
+        nodes(commits, "nodes")
+    };
+    raw.into_iter()
         .map(|c| {
-            let commit = get(c, "commit");
+            let nested = get(c, "commit");
+            let commit = if nested.is_object() { nested } else { c };
             let authors = nodes(commit, "authors")
                 .into_iter()
                 .map(|a| {
@@ -1811,4 +1819,235 @@ fn uuid_short() -> String {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     format!("{nanos:x}")
+}
+
+// ---------------------------------------------------------------------------------------------
+// AI review (Devin Cloud): heads-free structured findings for the Bugs tab.
+// ---------------------------------------------------------------------------------------------
+
+use std::collections::HashMap as ReviewMap;
+use std::sync::{LazyLock, Mutex as ReviewMutex};
+
+static REVIEWS: LazyLock<ReviewMutex<ReviewMap<String, Value>>> =
+    LazyLock::new(|| ReviewMutex::new(ReviewMap::new()));
+
+fn review(payload: &Value) -> Result<Value, WsErr> {
+    let project = find_project(&str_field(payload, "projectId")?)?;
+    let repo = validate_project_repository(&project, &str_field(payload, "repository")?)?;
+    let number = int_field(payload, "number")?;
+    let cwd = project.workspace_root.clone();
+    let sel = selector(&repo);
+    let key = format!("{sel}#{number}");
+    {
+        let jobs = REVIEWS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(job) = jobs.get(&key) {
+            let status = str_field(job, "status").unwrap_or_default();
+            if status == "running" || status == "done" {
+                return Ok(job.clone());
+            }
+        }
+    }
+    REVIEWS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key.clone(), json!({"status": "running", "findings": []}));
+    std::thread::spawn(move || run_review(cwd, sel, number, key));
+    Ok(json!({"status": "running", "findings": []}))
+}
+
+fn review_store(key: &str, value: Value) {
+    REVIEWS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key.to_string(), value);
+}
+
+fn review_fail(key: &str, message: impl Into<String>) {
+    review_store(
+        key,
+        json!({"status": "error", "error": message.into(), "findings": []}),
+    );
+}
+
+fn extract_json_array(text: &str) -> Option<Value> {
+    for (i, _) in text.match_indices('[') {
+        let tail = &text[i..];
+        for end in [tail.len()].into_iter() {
+            let candidate = &tail[..end];
+            if let Ok(v) = serde_json::from_str::<Value>(candidate) {
+                if v.is_array() {
+                    return Some(v);
+                }
+            }
+        }
+        // fall back: largest valid prefix ending at a ']'
+        if let Some(close) = tail.rfind(']') {
+            let candidate = &tail[..=close];
+            if let Ok(v) = serde_json::from_str::<Value>(candidate) {
+                if v.is_array() {
+                    return Some(v);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn run_review(cwd: String, sel: String, number: i64, key: String) {
+    let args = [
+        "pr".into(),
+        "diff".into(),
+        number.to_string(),
+        "--repo".into(),
+        sel.clone(),
+        "--color".into(),
+        "never".into(),
+    ];
+    let patch = match gh_run(&args, &cwd) {
+        Ok(out) if out.code == 0 => out.stdout,
+        _ => {
+            review_fail(&key, "Could not load the pull request diff for review.");
+            return;
+        }
+    };
+    if patch.trim().is_empty() {
+        review_fail(&key, "The pull request diff is empty.");
+        return;
+    }
+    let bounded: String = patch.chars().take(48_000).collect();
+    let prompt = format!(
+        "You are reviewing pull request {sel}#{number}. Read this diff carefully and report only \
+real defects: correctness bugs, race conditions, security issues, broken logic. Do not report \
+style nits.\n\nRespond with ONLY a JSON array (no prose, no markdown fence) of findings. Each \
+finding is an object with keys: \"title\" (short imperative), \"severity\" (\"investigate\" for \
+real bugs, \"informational\" for minor notes), \"path\" (file path), \"start_line\" (number), \
+\"end_line\" (number), \"body\" (one paragraph explanation). If there are no defects, respond \
+with exactly [].\n\nDiff:\n{bounded}"
+    );
+    let Some(api_key) = std::env::var("DEVIN_API_KEY")
+        .ok()
+        .or_else(|| std::env::var("DEVIN_API_TOKEN").ok())
+        .filter(|v| !v.trim().is_empty())
+    else {
+        review_fail(
+            &key,
+            "AI review requires DEVIN_API_KEY in the backend environment.",
+        );
+        return;
+    };
+    let client = match reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(45))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            review_fail(&key, format!("HTTP client failed: {e}"));
+            return;
+        }
+    };
+    let created = client
+        .post("https://api.devin.ai/v1/sessions")
+        .bearer_auth(&api_key)
+        .json(&json!({
+            "prompt": prompt,
+            "title": format!("Review {sel}#{number}"),
+        }))
+        .send();
+    let created = match created {
+        Ok(r) => r,
+        Err(e) => {
+            review_fail(&key, format!("Could not create review session: {e}"));
+            return;
+        }
+    };
+    if !created.status().is_success() {
+        review_fail(
+            &key,
+            format!("Review session rejected: HTTP {}", created.status()),
+        );
+        return;
+    }
+    let body: Value = match created.json() {
+        Ok(v) => v,
+        Err(e) => {
+            review_fail(&key, format!("Bad review session response: {e}"));
+            return;
+        }
+    };
+    let Some(session_id) = body
+        .get("session_id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        review_fail(&key, "Review session response had no id.");
+        return;
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8 * 60);
+    let mut idle_streak = 0;
+    loop {
+        if std::time::Instant::now() > deadline {
+            review_fail(&key, "Review timed out.");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        let details = client
+            .get(format!("https://api.devin.ai/v1/sessions/{session_id}"))
+            .bearer_auth(&api_key)
+            .send()
+            .and_then(|r| r.json::<Value>());
+        let Ok(details) = details else { continue };
+        let messages = details
+            .get("messages")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let devin_text: String = messages
+            .iter()
+            .filter(|m| {
+                m.get("type").and_then(Value::as_str) == Some("devin_message")
+                    || m.get("role").and_then(Value::as_str) == Some("devin")
+            })
+            .filter_map(|m| {
+                m.get("message")
+                    .or_else(|| m.get("text"))
+                    .and_then(Value::as_str)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if let Some(findings) = extract_json_array(&devin_text) {
+            let cleaned: Vec<Value> = findings
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|f| f.get("title").and_then(Value::as_str).is_some())
+                .take(40)
+                .collect();
+            review_store(&key, json!({"status": "done", "findings": cleaned}));
+            // best-effort cleanup of the cloud session
+            let _ = client
+                .post(format!(
+                    "https://api.devin.ai/v1/sessions/{session_id}/terminate"
+                ))
+                .bearer_auth(&api_key)
+                .send();
+            return;
+        }
+        let status_enum = details
+            .get("status_enum")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if status_enum == "idle" || status_enum == "finished" || status_enum == "blocked" {
+            idle_streak += 1;
+            if idle_streak >= 2 {
+                review_fail(
+                    &key,
+                    "The review session finished without structured findings.",
+                );
+                return;
+            }
+        } else {
+            idle_streak = 0;
+        }
+    }
 }

@@ -70,6 +70,17 @@ fn negotiate_ws(base: &str) -> Option<(u64, String)> {
 
 /// Session cookie + backend base captured at connect time so auxiliary
 /// fetches (attachment images in the transcript) carry the same auth.
+
+pub(crate) fn same_url_origin(url: &str, base: &str) -> bool {
+    let (Ok(url), Ok(base)) = (url::Url::parse(url), url::Url::parse(base)) else {
+        return false;
+    };
+    url.scheme() == base.scheme()
+        && url.host_str().map(str::to_ascii_lowercase)
+            == base.host_str().map(str::to_ascii_lowercase)
+        && url.port_or_known_default() == base.port_or_known_default()
+}
+
 pub static SESSION_COOKIE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 pub static BACKEND_BASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
@@ -480,5 +491,30 @@ mod tests {
     fn derives_wss_url_from_https_base() {
         assert!(default_ws_url("https://synara.example/", "t", 3, "inst-1")
             .starts_with("wss://synara.example/ws?"));
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::same_url_origin;
+
+    #[test]
+    fn backend_cookie_origin_requires_exact_match() {
+        assert!(same_url_origin(
+            "http://127.0.0.1:8080/a.png",
+            "http://127.0.0.1:8080"
+        ));
+        assert!(!same_url_origin(
+            "http://127.0.0.1:8080.evil.example/a.png",
+            "http://127.0.0.1:8080"
+        ));
+        assert!(!same_url_origin(
+            "http://127.0.0.1:8081/a.png",
+            "http://127.0.0.1:8080"
+        ));
+        assert!(!same_url_origin(
+            "https://127.0.0.1:8080/a.png",
+            "http://127.0.0.1:8080"
+        ));
     }
 }

@@ -2152,34 +2152,51 @@ fn extract_md_image_urls(text: &str, out: &mut Vec<String>) {
     }
 }
 
-/// Fetch and decode a remote image for the transcript cache. Runs on the
-/// background executor; ureq follows redirects by default.
+/// Fetch and decode a remote image for the transcript cache. The backend
+/// session cookie is attached only when the exact backend origin matches, and
+/// redirect hops are evaluated individually so untrusted Markdown cannot use a
+/// same-origin redirect or an origin-prefix-confusing hostname as a cookie
+/// exfiltration primitive.
 fn fetch_decode_image(url: &str) -> Option<std::sync::Arc<RenderImage>> {
     use std::io::Read as _;
-    let mut req = ureq::get(url);
-    if let (Some(base), Some(cookie)) = (
-        crate::ws_client::BACKEND_BASE.get(),
-        crate::ws_client::SESSION_COOKIE.get(),
-    ) {
-        if url.starts_with(base.as_str()) {
-            req = req.set("Cookie", cookie);
+    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let base = crate::ws_client::BACKEND_BASE.get().map(String::as_str);
+    let cookie = crate::ws_client::SESSION_COOKIE.get().map(String::as_str);
+    let mut current = url.to_string();
+    let mut redirects = 0usize;
+    let bytes = loop {
+        let mut req = agent.get(&current);
+        if let (Some(base), Some(cookie)) = (base, cookie) {
+            if crate::ws_client::same_url_origin(&current, base) {
+                req = req.set("Cookie", cookie);
+            }
         }
-    }
-    let resp = req.call().ok()?;
-    let mut bytes = Vec::new();
-    resp.into_reader()
-        .take(20 * 1024 * 1024)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    let decoded = image::load_from_memory(&bytes).ok()?;
-    let mut rgba = decoded.to_rgba8();
-    // gpui frames are BGRA (same conversion as the platform image decoder).
-    for pixel in rgba.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-    }
-    Some(std::sync::Arc::new(RenderImage::new(smallvec::smallvec![
-        image::Frame::new(rgba)
-    ])))
+        let resp = match req.call() {
+            Ok(resp) => resp,
+            Err(ureq::Error::Status(_, resp)) => resp,
+            Err(_) => return None,
+        };
+        if (300..400).contains(&resp.status()) {
+            if redirects >= 5 {
+                return None;
+            }
+            let location = resp.header("Location")?;
+            let next = url::Url::parse(&current).ok()?.join(location).ok()?;
+            current = next.to_string();
+            redirects += 1;
+            continue;
+        }
+        if resp.status() != 200 {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        resp.into_reader()
+            .take(20 * 1024 * 1024)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        break bytes;
+    };
+    decode_bytes_to_render_image(&bytes)
 }
 
 fn decode_bytes_to_render_image(bytes: &[u8]) -> Option<std::sync::Arc<RenderImage>> {

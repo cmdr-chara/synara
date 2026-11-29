@@ -736,6 +736,17 @@ fn computer_tool_requires_foreground(name: &str, args: &Value) -> bool {
     if name == "computer_launch_app" {
         return !args.get("hidden").and_then(Value::as_bool).unwrap_or(false);
     }
+    if name == "computer_paste" {
+        return true;
+    }
+    if name == "computer_click" && semantic_target(args).is_some() {
+        return false;
+    }
+    if name == "computer_type_text"
+        && args.get("typing_mode").and_then(Value::as_str) == Some("semantic")
+    {
+        return false;
+    }
     matches!(
         name,
         "computer_click"
@@ -744,8 +755,7 @@ fn computer_tool_requires_foreground(name: &str, args: &Value) -> bool {
             | "computer_scroll"
             | "computer_type_text"
             | "computer_press_key"
-            | "computer_paste"
-    ) && args.get("window_id").and_then(Value::as_str).is_none()
+    )
 }
 
 fn computer_tool_requires_approval(name: &str) -> bool {
@@ -2003,9 +2013,25 @@ mod computer_scope_tests {
             "computer_click",
             &json!({"x": 1, "y": 2})
         ));
-        assert!(!computer_tool_requires_foreground(
+        assert!(computer_tool_requires_foreground(
             "computer_click",
             &json!({"x": 1, "y": 2, "window_id": "w"})
+        ));
+        assert!(!computer_tool_requires_foreground(
+            "computer_click",
+            &json!({"ref": 1})
+        ));
+        assert!(!computer_tool_requires_foreground(
+            "computer_type_text",
+            &json!({"typing_mode": "semantic", "ref": "node-1"})
+        ));
+        assert!(computer_tool_requires_foreground(
+            "computer_type_text",
+            &json!({"typing_mode": "keyboard", "window_id": "w"})
+        ));
+        assert!(computer_tool_requires_foreground(
+            "computer_paste",
+            &json!({"window_id": "w"})
         ));
         assert!(!computer_tool_requires_foreground(
             "computer_write_clipboard",

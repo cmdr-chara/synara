@@ -1356,7 +1356,7 @@ struct OutEvent {
 /// tokens and opencode `serverPassword` is a credential; both are stripped
 /// before persistence. An explicit empty environment is preserved as an
 /// isolation marker so replay does not inherit the server's ambient account.
-fn sanitize_provider_options(value: &Value) -> Value {
+pub(crate) fn sanitize_provider_options(value: &Value) -> Value {
     let Some(obj) = value.as_object() else {
         return value.clone();
     };

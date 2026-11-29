@@ -76,6 +76,7 @@ mod orchestration_engine;
 mod orchestration_reads;
 mod orchestration_snapshot;
 mod pairing_gateway;
+mod parked_lru;
 mod pi_opencode_catalog;
 mod pi_runner;
 mod pr_command_detection;

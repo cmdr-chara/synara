@@ -1635,6 +1635,7 @@ pub fn prewarm_thread(provider: &str, thread_id: &str) -> Result<bool, WsErr> {
                         history: Arc::new(Mutex::new(Vec::new())),
                     },
                 );
+                crate::parked_lru::register(thread_id, "acp");
             }
             Ok(true)
         }
@@ -2261,6 +2262,7 @@ pub fn compact_thread(thread_id: &str) -> Result<bool, WsErr> {
         if let Ok(mut parked_map) = PARKED.lock() {
             parked.rpc.approval_ctx = None;
             parked_map.insert(thread_id.to_string(), parked);
+            crate::parked_lru::register(thread_id, "acp");
         }
     } else {
         drop_parked(parked);

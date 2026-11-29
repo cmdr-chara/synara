@@ -59,6 +59,7 @@ fn drop_parked(parked: ParkedOpenCode) {
 
 fn take_parked(thread_id: &str, launch_key: &str) -> Option<ParkedOpenCode> {
     let parked = PARKED.lock().ok()?.remove(thread_id)?;
+    crate::parked_lru::unregister(thread_id);
     if parked.launch_key != launch_key {
         drop_parked(parked);
         return None;
@@ -2035,6 +2036,7 @@ pub fn prewarm_thread(thread_id: &str) -> Result<bool, WsErr> {
                         launch_key: cwd,
                     },
                 );
+                crate::parked_lru::register(thread_id, "opencode");
             }
             Ok(true)
         }
@@ -2625,6 +2627,7 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                     launch_key,
                 },
             );
+            crate::parked_lru::register(thread_id, "opencode");
         }
     } else if let Ok(mut c) = child_shared.lock() {
         let _ = c.kill();

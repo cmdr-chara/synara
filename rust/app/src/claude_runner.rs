@@ -52,6 +52,7 @@ fn drop_parked(mut parked: ParkedClaude) {
 
 fn take_parked(thread_id: &str, launch_key: &str) -> Option<ParkedClaude> {
     let parked = PARKED.lock().ok()?.remove(thread_id)?;
+    crate::parked_lru::unregister(thread_id);
     if parked.launch_key != launch_key {
         drop_parked(parked);
         return None;
@@ -1111,6 +1112,7 @@ pub fn compact_thread(thread_id: &str) -> Result<bool, WsErr> {
         Ok(value) => {
             if let Ok(mut parked_map) = PARKED.lock() {
                 parked_map.insert(thread_id.to_string(), parked);
+                crate::parked_lru::register(thread_id, "claude");
             } else {
                 drop_parked(parked);
             }
@@ -1203,6 +1205,7 @@ pub fn prewarm_thread(thread_id: &str) -> Result<bool, WsErr> {
                         launch_key,
                     },
                 );
+                crate::parked_lru::register(thread_id, "claude");
             }
             Ok(true)
         }
@@ -1842,6 +1845,7 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                         launch_key,
                     },
                 );
+                crate::parked_lru::register(thread_id, "claude");
             }
         } else {
             let _ = child.kill();

@@ -2034,3 +2034,192 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
         }
     }
 }
+
+#[cfg(test)]
+mod subagent_tests {
+    /// End-to-end verification of claude subagent mirroring: a fake `claude`
+    /// CLI speaks just enough of the stream-json control protocol to emit a
+    /// Task tool_use plus task_progress/notification events; the runner must
+    /// mirror the subagent into a native child thread titled from the task
+    /// description and route the progress text there.
+    #[test]
+    fn mirrors_task_subagent_into_native_child_thread() {
+        if std::process::Command::new("python3")
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_err()
+        {
+            eprintln!("skipping: python3 unavailable");
+            return;
+        }
+        let unique = format!(
+            "synara-claude-subagent-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        );
+        let home = std::env::temp_dir().join(&unique);
+        std::fs::create_dir_all(home.join("userdata")).unwrap();
+        let fake = home.join("fake-claude.py");
+        std::fs::write(
+            &fake,
+            r#"#!/usr/bin/env python3
+import json, sys
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        msg = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    if msg.get("type") == "control_request":
+        emit({
+            "type": "control_response",
+            "response": {
+                "request_id": msg.get("request_id"),
+                "subtype": "success",
+                "response": {"commands": [], "models": []},
+            },
+        })
+        continue
+    if msg.get("type") == "user":
+        emit({"type": "system", "subtype": "init", "session_id": "claude-root-1"})
+        emit({
+            "type": "assistant",
+            "message": {"content": [
+                {"type": "text", "text": "Let me delegate that. "},
+                {"type": "tool_use", "id": "toolu_1", "name": "Task",
+                 "input": {"description": "Research the auth flow", "subagent_type": "explore", "prompt": "go"}},
+            ]},
+        })
+        emit({"type": "system", "subtype": "task_progress", "tool_use_id": "toolu_1",
+              "task_id": "task-1", "summary": "Reading the login module"})
+        emit({"type": "system", "subtype": "task_progress", "tool_use_id": "toolu_1",
+              "task_id": "task-1", "summary": "Checking token storage"})
+        emit({"type": "system", "subtype": "task_notification", "tool_use_id": "toolu_1",
+              "task_id": "task-1", "status": "completed", "summary": "Auth flow mapped"})
+        emit({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "The subagent finished."}]}})
+        emit({"type": "result", "subtype": "success", "session_id": "claude-root-1"})
+"#,
+        )
+        .unwrap();
+        let wrapper = home.join("claude");
+        std::fs::write(
+            &wrapper,
+            format!("#!/bin/sh\nexec python3 '{}' \"$@\"\n", fake.display()),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        unsafe {
+            std::env::set_var("SYNARA_HOME", &home);
+            std::env::set_var("SYNARA_CLAUDE_CLI", &wrapper);
+        }
+
+        let conn = crate::orchestration_engine::open_state_rw().unwrap();
+        crate::migrations::run_pending(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO projection_projects \
+             (project_id, kind, title, workspace_root, scripts_json, created_at, updated_at) \
+             VALUES ('proj-c', 'project', 'Test Project', '/tmp', '[]', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        let mut cmd = serde_json::Map::new();
+        cmd.insert("type".into(), serde_json::json!("thread.create"));
+        cmd.insert(
+            "commandId".into(),
+            serde_json::json!(crate::orchestration_engine::uuid_v4()),
+        );
+        cmd.insert("threadId".into(), serde_json::json!("claude-parent-1"));
+        cmd.insert("projectId".into(), serde_json::json!("proj-c"));
+        cmd.insert("title".into(), serde_json::json!("Claude parent"));
+        cmd.insert(
+            "createdAt".into(),
+            serde_json::json!("2026-01-01T00:00:01.000Z"),
+        );
+        crate::orchestration_engine::thread_create(&cmd).unwrap();
+
+        super::start_turn(
+            "claude-parent-1".to_string(),
+            crate::orchestration_engine::uuid_v4(),
+            "research auth".to_string(),
+            "/tmp".to_string(),
+        );
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut child_found = None;
+        while std::time::Instant::now() < deadline {
+            if let Ok(c) = crate::orchestration_engine::open_state_rw() {
+                let row: Option<(String, String)> = c
+                    .query_row(
+                        "SELECT thread_id, title FROM projection_threads \
+                         WHERE parent_thread_id = 'claude-parent-1'",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .ok();
+                if row.is_some() {
+                    child_found = row;
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        let (child_tid, child_title) = match child_found {
+            Some(row) => row,
+            None => panic!("claude subagent child thread never materialized"),
+        };
+        assert_eq!(child_title, "Research the auth flow");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut child_text = String::new();
+        while std::time::Instant::now() < deadline {
+            if let Ok(c) = crate::orchestration_engine::open_state_rw() {
+                let text: Option<String> = c
+                    .query_row(
+                        "SELECT text FROM projection_thread_messages \
+                         WHERE thread_id = ?1 AND role = 'assistant' ORDER BY created_at DESC LIMIT 1",
+                        rusqlite::params![child_tid],
+                        |r| r.get(0),
+                    )
+                    .ok();
+                if let Some(t) = text {
+                    if t.contains("token storage") {
+                        child_text = t;
+                        break;
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        assert!(
+            child_text.contains("Reading the login module"),
+            "missing first progress: {child_text:?}"
+        );
+        assert!(
+            child_text.contains("Checking token storage"),
+            "missing second progress: {child_text:?}"
+        );
+        unsafe {
+            std::env::remove_var("SYNARA_CLAUDE_CLI");
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}

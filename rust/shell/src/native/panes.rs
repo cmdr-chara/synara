@@ -4842,11 +4842,15 @@ impl Native {
                                 v_flex()
                                     .child(srow(
                                         "ASCII background",
-                                        "Show the animated ASCII field on empty chats. Reduced motion keeps the field still.",
-                                        div().id("ascii-bg-toggle").cursor_pointer()
-                                            .child(toggle(self.show_ascii_bg))
-                                            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_ascii_bg(cx)))
-                                            .into_any_element(),
+                                        "Choose the empty-chat backdrop. Reduced motion keeps the selected field still.",
+                                        Self::seg_pick(
+                                            cx,
+                                            "seg-empty-backdrop",
+                                            &["Off", "Temple", "Gradient"],
+                                            if self.show_ascii_bg { self.backdrop_style as usize } else { 0 },
+                                            &theme,
+                                            Self::set_empty_chat_backdrop,
+                                        ),
                                     ))
                                     .child(srow(
                                         "Full-window backdrop",

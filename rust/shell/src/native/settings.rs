@@ -767,6 +767,7 @@ impl Native {
             "uiDensity": dens,
             "chatWidth": width,
             "showAsciiBackground": self.show_ascii_bg,
+            "emptyChatBackdropStyle": if self.backdrop_style == 2 { "gradient" } else { "temple" },
             "atmosphereFullWindow": self.backdrop_full,
             "themePacks": self.theme_packs.clone(),
         });
@@ -1044,8 +1045,15 @@ impl Native {
         self.persist_appearance(cx);
     }
 
-    pub(super) fn toggle_ascii_bg(&mut self, cx: &mut Context<Self>) {
-        self.show_ascii_bg = !self.show_ascii_bg;
+    pub(super) fn set_empty_chat_backdrop(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.show_ascii_bg = ix != 0;
+        if ix != 0 {
+            self.backdrop_style = ix as u8;
+        }
+        self.backdrop_img = None;
+        self.backdrop_field = None;
+        self.backdrop_spec = None;
+        self.atmosphere_img = None;
         self.persist_appearance(cx);
     }
 

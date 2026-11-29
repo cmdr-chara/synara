@@ -34,6 +34,8 @@ mod composer;
 mod dialogs;
 mod explorer;
 mod git;
+#[cfg(test)]
+mod git_prompt_tests;
 mod keybindings;
 mod overlays;
 mod palette;

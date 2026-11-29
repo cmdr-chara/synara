@@ -1441,6 +1441,7 @@ pub struct Native {
     backdrop_spec: Option<crate::backdrop::BackdropSpec>,
     backdrop_key: (u32, u32, bool, u32),
     backdrop_started_at: std::time::Instant,
+    backdrop_input_at: std::time::Instant,
     /// Full-window atmosphere layer (upstream .app-shell-atmosphere):
     /// window-coordinated texture composited at 35%/80% opacity under the
     /// landing texture, exactly like the fork's two-canvas structure.
@@ -3494,6 +3495,7 @@ impl Native {
                 backdrop_spec: None,
                 backdrop_key: (0, 0, false, 0),
                 backdrop_started_at: std::time::Instant::now(),
+                backdrop_input_at: std::time::Instant::now(),
                 atmosphere_img: None,
                 atmosphere_key: (0, 0, false, 0, 0),
                 ascii_ripples: Vec::new(),
@@ -3817,20 +3819,23 @@ impl Native {
                 loop {
                     // Upstream cadence: 15fps ambient while ripples run, 5fps
                     // once the field is idle (IDLE_FRAME_INTERVAL_MS).
-                    let (ripples, gradient) = this
+                    let (ripples, gradient, input_active) = this
                         .update(cx, |this: &mut Self, _cx| {
                             let active = this.show_ascii_bg && this.landing_active();
                             (
                                 active && !this.ascii_ripples.is_empty(),
                                 active && this.backdrop_style == 2 && !_cx.reduce_motion(),
+                                this.backdrop_input_at.elapsed().as_millis() < 5000,
                             )
                         })
-                        .unwrap_or((false, false));
+                        .unwrap_or((false, false, false));
                     // Upstream cadence: ripples redraw at 15fps; the idle
                     // gradient drifts at 6fps. Temple remains a 1fps lifecycle
                     // refresh because only its click ripples move.
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(if ripples {
+                            66
+                        } else if gradient && input_active {
                             66
                         } else if gradient {
                             166
@@ -5961,9 +5966,11 @@ impl Render for Native {
             .track_focus(&self.focus_handle)
             .id("native-root")
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, w, cx| {
+                this.backdrop_input_at = std::time::Instant::now();
                 this.handle_chord(ev, w, cx);
             }))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _w, cx| {
+                this.backdrop_input_at = std::time::Instant::now();
                 if this.split_dragging {
                     // Split area starts after the 51px rail plus the 257px
                     // sidebar card (hidden when collapsed); the changes dock
@@ -5983,6 +5990,15 @@ impl Render for Native {
                     this.split_ratio = r.clamp(0.25, 0.75);
                     cx.notify();
                 }
+            }))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _ev, _w, _cx| {
+                    this.backdrop_input_at = std::time::Instant::now();
+                }),
+            )
+            .on_scroll(cx.listener(|this, _ev, _w, _cx| {
+                this.backdrop_input_at = std::time::Instant::now();
             }))
             .on_mouse_up(
                 gpui::MouseButton::Left,

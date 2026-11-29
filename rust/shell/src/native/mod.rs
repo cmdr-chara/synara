@@ -1431,7 +1431,6 @@ pub struct Native {
     /// 1=temple, 2=gradient. `show_ascii_bg=false` is upstream's Off option;
     /// the style remains stored so turning it back on restores the choice.
     backdrop_style: u8,
-    backdrop_full: bool,
     /// Click ripples feeding EmptyChatBackdrop (x, y, phaseA, phaseB, start).
     /// Dithered temple backdrop (upstream EmptyChatBackdrop): cached rendered
     /// dot field plus the (w,h,dark) key it was built at.
@@ -1439,14 +1438,9 @@ pub struct Native {
     backdrop_haze_img: Option<Arc<gpui::RenderImage>>,
     backdrop_field: Option<crate::backdrop::BackdropField>,
     backdrop_spec: Option<crate::backdrop::BackdropSpec>,
-    backdrop_key: (u32, u32, bool, u32),
+    backdrop_key: (u32, u32, bool, u32, u32, u32),
     backdrop_started_at: std::time::Instant,
     backdrop_input_at: std::time::Instant,
-    /// Full-window atmosphere layer (upstream .app-shell-atmosphere):
-    /// window-coordinated texture composited at 35%/80% opacity under the
-    /// landing texture, exactly like the fork's two-canvas structure.
-    atmosphere_img: Option<Arc<gpui::RenderImage>>,
-    atmosphere_key: (u32, u32, bool, u32, u32),
     ascii_ripples: Vec<(f32, f32, f32, f32, std::time::Instant)>,
     /// Set when the landing leaves the screen; the next landing clears the
     /// previous click ripples like a fresh upstream backdrop mount.
@@ -3488,16 +3482,13 @@ impl Native {
                 chat_width_mode: 0,
                 show_ascii_bg: true,
                 backdrop_style: 1,
-                backdrop_full: false,
                 backdrop_img: None,
                 backdrop_haze_img: None,
                 backdrop_field: None,
                 backdrop_spec: None,
-                backdrop_key: (0, 0, false, 0),
+                backdrop_key: (0, 0, false, 0, 0, 0),
                 backdrop_started_at: std::time::Instant::now(),
                 backdrop_input_at: std::time::Instant::now(),
-                atmosphere_img: None,
-                atmosphere_key: (0, 0, false, 0, 0),
                 ascii_ripples: Vec::new(),
                 ascii_fresh: true,
                 split_open: false,
@@ -4194,14 +4185,8 @@ impl Render for Native {
             self.browser_webview = None;
             self.browser_input = None;
         }
-        // The content surface is always opaque (Kartik's shell-atmosphere
-        // model): in full-window mode it is what hides the persistent texture
-        // behind an active thread — the atmosphere reads only through the
-        // transparent chrome. The landing paints its own texture instance on
-        // top of this surface, so empty chats are unaffected.
         // Upstream content card: inset 3px (--app-rail-inset-gap) from the
-        // right and bottom window edges, bottom corners rounded 13px — the
-        // shell atmosphere frame peeks through the gap.
+        // right and bottom window edges, bottom corners rounded 13px.
         let mut main = v_flex()
             .flex_1()
             .min_w_0()
@@ -4213,88 +4198,11 @@ impl Render for Native {
             .rounded_bl(px(13.))
             .overflow_hidden();
         if !show_landing || other_surface_active {
-            // The content surface is opaque over active threads and the
-            // utility surfaces (tasks/inbox/settings/...): it is what covers
-            // the persistent shell atmosphere, so the texture reads only
-            // through the chrome strips. The empty landing stays clear —
-            // its own texture instance shows through.
+            // The content surface is opaque over active threads and utility
+            // surfaces. The empty landing stays clear so its own backdrop
+            // texture shows through.
             main = main.bg(content_bg);
         }
-        // Full-window atmosphere (upstream .app-shell-atmosphere):
-        // window-coordinated texture, composited at 35% (light) / 80%
-        // (dark) under the landing texture — the fork's two-canvas
-        // structure. Never overwrites backdrop_img: the landing canvas
-        // keeps its own pane-sized geometry.
-        if self.show_ascii_bg {
-            let vpw = window.viewport_size().width.as_f32();
-            let vph = window.viewport_size().height.as_f32();
-            let dark = theme.is_dark();
-            let key = (
-                vpw as u32,
-                vph as u32,
-                dark,
-                self.backdrop_full as u32,
-                self.backdrop_style as u32,
-            );
-            if self.atmosphere_key != key || self.atmosphere_img.is_none() {
-                // Upstream .app-shell-atmosphere weight: 35% light in
-                // both window modes; 80% dark over the chrome, but in
-                // full-window mode it settles to 60% AND dims
-                // (brightness 0.75 saturate 0.6 — #f2612d becomes
-                // rgb(146,81,57)) so the spread texture does not
-                // drown the content.
-                let (accent, alpha_scale) = if dark {
-                    if self.backdrop_full {
-                        ([146, 81, 57], 0.6)
-                    } else {
-                        ([0xf2, 0x61, 0x2d], 0.8)
-                    }
-                } else {
-                    ([0xc7, 0x46, 0x14], 0.35)
-                };
-                self.atmosphere_img =
-                    crate::backdrop::build_backdrop_image_cached(&crate::backdrop::BackdropSpec {
-                        gradient: self.backdrop_style == 2,
-                        width: vpw,
-                        height: vph,
-                        dark,
-                        accent_rgb: accent,
-                        quiet: Vec::new(),
-                        scale: window.scale_factor(),
-                        alpha_scale,
-                        // Upstream .app-shell-atmosphere clip-path:
-                        // in normal window mode the texture prints
-                        // only in the top strip (44px), the rail
-                        // (51px) and the 3px outer gaps. Full-window
-                        // mode lifts the clip.
-                        chrome_clip: if self.backdrop_full {
-                            None
-                        } else {
-                            Some((51.0, 44.0, 3.0))
-                        },
-                    });
-                self.atmosphere_key = key;
-            }
-        }
-        let _atmosphere_img_c = if self.show_ascii_bg {
-            self.atmosphere_img.clone()
-        } else {
-            None
-        };
-        let mut atmosphere_layer = if self.show_ascii_bg {
-            self.atmosphere_img.clone().map(|img| {
-                let vpw = window.viewport_size().width.as_f32();
-                let vph = window.viewport_size().height.as_f32();
-                gpui::img(ImageSource::Render(img))
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .w(px(vpw))
-                    .h(px(vph))
-            })
-        } else {
-            None
-        };
         let mut landing_bd_main = if show_landing && !other_surface_active && self.show_ascii_bg {
             // Live ripple frames: while any click ripple is alive the
             // bitmap is re-rasterized per frame from the cached density
@@ -4353,19 +4261,19 @@ impl Render for Native {
             };
             let frame_img = frame_img.map(|img| (img, gradient_dots));
             frame_img.map(|(img, gradient_dots)| {
-                // Window-sized canvas mounted at the root: the scene
-                // continues under the floating sidebar (upstream
-                // data-sidebar-layout=rail empty-chat geometry).
+                // Pane-sized canvas mounted at the root; opaque chrome covers
+                // it outside the content pane.
                 let vpw = window.viewport_size().width.as_f32();
                 let vph = window.viewport_size().height.as_f32();
-                let mut field = div().size_full().overflow_hidden().relative();
-                // Window-coordinated atmosphere under the landing
-                // texture (upstream .app-shell-atmosphere at 35%/80%).
-                // In full-window mode the body-level layer already
-                // paints it at full strength — skip the dim copy.
-                // The body-level shell atmosphere (35%/80% frame
-                // weight) already reads through the transparent
-                // landing field — no separate dim copy needed.
+                let mut field = div().size_full().overflow_hidden().relative().child(
+                    div()
+                        .absolute()
+                        .top(px(44.))
+                        .left(px(308.))
+                        .w(px((vpw - 308.0).max(200.0)))
+                        .h(px((vph - 44.0).max(200.0)))
+                        .bg(content_bg),
+                );
                 if !theme.is_dark() {
                     field = field.child(
                         div()
@@ -5380,23 +5288,20 @@ impl Render for Native {
             || self.view_autom
             || self.view_pullreq
             || self.view_studio;
-        // 47px #f7f7f7 band, borderless, over rail+panel+content: sidebar
-        // toggle centered over the rail at left, Environment + dock toggles
-        // at right (Hugeicons panel-top-open / layout-right).
-        // Upstream top strip is transparent chrome over the shell atmosphere
-        // (part of the frame clip), not an opaque band.
+        // 44px shell band. On macOS the first 90px are reserved for the
+        // native traffic-light cluster, matching upstream's desktop gutter.
         let strip = h_flex()
             .w_full()
-            .h(px(47.))
+            .h(px(44.))
             .items_center()
             .relative()
             .pr(px(19.))
+            .bg(well_bg)
+            .child(div().w(px(90.)).flex_none())
             .child(
                 div()
-                    .w(px(51.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .w(px(36.))
+                    .flex_none()
                     .child(
                         rail_btn("nav-sidebartoggle", icons::SIDEBAR_LEFT, false, cx).on_click(
                             cx.listener(|this, _ev, _w, cx| {
@@ -5410,7 +5315,14 @@ impl Render for Native {
             // open-thread tabs start where the content pane starts.
             .child(
                 div()
-                    .w(if self.sidebar_collapsed { px(0.) } else { px(self.side_panel_w()) })
+                    .w(if self.sidebar_collapsed {
+                        px(0.)
+                    } else {
+                        // The leading control starts after the 90px traffic-light
+                        // gutter and is 36px wide; the rest of the left shell column
+                        // is rail (51px) + panel width.
+                        px((51.0 + self.side_panel_w() - 126.0).max(0.0))
+                    })
                     .flex_none(),
             )
             // Upstream rail routes have no thread tabs in the top bar.
@@ -5838,15 +5750,9 @@ impl Render for Native {
         // ---- left column: #f7f7f7 well holding the rail and the floating
         // white sidebar card (bordered right+bottom, rounded corners, ~4px
         // bottom inset) exactly like upstream's app-rail-panel.
-        let _well_bg = if self.backdrop_full && self.show_ascii_bg {
-            rgba(0x00000000)
-        } else {
-            well_bg
-        };
-        // Upstream rail strip is transparent over the shell atmosphere; the
-        // sidebar card paints its own fill, so the well itself stays clear.
         let mut left_well = h_flex()
             .h_full()
+            .bg(well_bg)
             .child(rail.border_r_1().border_color(hairline));
         if !self.sidebar_collapsed && !self.view_inbox && !self.view_tasks && !self.view_kanban {
             let side: gpui::AnyElement = if self.view_settings {
@@ -5865,16 +5771,7 @@ impl Render for Native {
                     .w(px(self.side_panel_w()))
                     .h_full()
                     .mb(px(4.))
-                    .bg(
-                        if (self.backdrop_full || self.landing_active()) && self.show_ascii_bg {
-                            // Empty-chat landing and full-window atmosphere: the
-                            // floating sidebar card goes clear so the texture runs
-                            // behind it (upstream sidebar over EmptyChatBackdrop).
-                            gpui::transparent_black()
-                        } else {
-                            sidebar_bg
-                        },
-                    )
+                    .bg(sidebar_bg)
                     .border_r_1()
                     .border_b_1()
                     .border_color(hairline)
@@ -5928,8 +5825,6 @@ impl Render for Native {
         }
 
         let mut body = h_flex().flex_1().min_h_0().relative();
-        // (atmosphere mounts at the root below, behind strip + body)
-
         body = body.child(left_well).child(main);
         if self.view_changes {
             body = body.child(changes_pane);
@@ -6021,29 +5916,8 @@ impl Render for Native {
             .on_action(cx.listener(|this, _: &ToggleComputer, w, cx| {
                 this.toggle_cua(w, cx);
             }))
-            .bg(content_bg)
+            .bg(well_bg)
             .text_color(theme.foreground)
-            // Upstream .app-shell-atmosphere: the texture always prints
-            // behind the window chrome. Default mode shows it in the frame
-            // strips (top strip, rail, thin bottom/right inset) at a third of
-            // the landing weight (35% light / 80% dark); data-atmosphere-full
-            // opens the clip to the whole window at full strength. Opaque
-            // content surfaces cover the center either way.
-            .children(atmosphere_layer.take().map(|atmo| {
-                let frame_op = if self.backdrop_full {
-                    1.0
-                } else if dark_ui {
-                    0.8
-                } else {
-                    0.35
-                };
-                div()
-                    .absolute()
-                    .inset_0()
-                    .overflow_hidden()
-                    .opacity(frame_op)
-                    .child(atmo)
-            }))
             .children(landing_bd_root)
             .child(strip)
             .child(body)
@@ -6118,10 +5992,6 @@ pub fn native_hydrate_settings(this: &mut Native, cx: &mut Context<Native>) {
             "gradient" => 2,
             _ => 1,
         };
-        this.backdrop_full = ap
-            .get("atmosphereFullWindow")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
         this.theme_packs = get(ap, "themePacks").clone();
     }
     this.keep_awake_mode = match str_at(app, "keepAwakeMode") {

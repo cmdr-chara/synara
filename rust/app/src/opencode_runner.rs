@@ -2867,6 +2867,9 @@ mod tests {
             eprintln!("skipping: python3 unavailable");
             return;
         }
+        let _env_guard = crate::subagent_threads::INTEGRATION_ENV_LOCK
+            .lock()
+            .unwrap();
         let unique = format!(
             "synara-subagent-test-{}-{}",
             std::process::id(),

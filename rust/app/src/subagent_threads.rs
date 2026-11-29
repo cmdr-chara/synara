@@ -9,6 +9,13 @@ use crate::orchestration_engine::uuid_v4;
 use crate::todo::iso_now_ms;
 use rusqlite::params;
 use serde_json::{Map, Value, json};
+use std::sync::Mutex;
+
+/// Integration tests mutate process-wide env (`SYNARA_HOME`, CLI override
+/// paths), so every fake-provider end-to-end test must hold this lock for its
+/// whole duration or parallel test threads cross-contaminate their homes.
+#[cfg(test)]
+pub(crate) static INTEGRATION_ENV_LOCK: Mutex<()> = Mutex::new(());
 
 /// Upstream #2349: opencode task subagents run as child sessions on the same
 /// server; their SSE events carry the child sessionID. The first event seen

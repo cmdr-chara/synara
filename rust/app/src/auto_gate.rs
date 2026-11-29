@@ -251,8 +251,14 @@ pub fn ensure_ready() -> Result<(), WsErr> {
     let dir = model_dir();
     std::fs::create_dir_all(&dir).map_err(|e| err(format!("model dir failed: {e}")))?;
     let files = ["model.onnx", "tokenizer.json", "labels.json"];
-    let missing = files.iter().any(|f| !dir.join(f).exists());
-    if missing {
+    let needs_download = files.iter().any(|file| {
+        let path = dir.join(file);
+        !path.exists()
+            || expected_sha256(file)
+                .map(|expected| sha256_file(&path).ok().as_deref() != Some(expected))
+                .unwrap_or(false)
+    });
+    if needs_download {
         if let Ok(mut state) = backend().state.lock() {
             *state = ModelState::Downloading { bytes_done: 0 };
         }

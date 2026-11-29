@@ -2050,6 +2050,79 @@ fn approval_request_kind(acp_kind: &str) -> &'static str {
     }
 }
 
+fn merge_acp_tool_call_update(tracked: &mut Value, update: &Value) {
+    let (Some(tracked_obj), Some(update_obj)) = (tracked.as_object_mut(), update.as_object())
+    else {
+        return;
+    };
+    for (key, value) in update_obj {
+        if key == "sessionUpdate" || value.is_null() {
+            continue;
+        }
+        tracked_obj.insert(key.clone(), value.clone());
+    }
+}
+
+fn permission_outcome(decision: Option<&str>, options: &[Value], cancelled: bool) -> Value {
+    if cancelled {
+        return json!({"outcome": "cancelled"});
+    }
+    match decision {
+        Some("accept") | Some("acceptForSession") => {
+            let want = if decision == Some("acceptForSession") {
+                "allow_always"
+            } else {
+                "allow_once"
+            };
+            options
+                .iter()
+                .find(|o| {
+                    o.get("kind")
+                        .and_then(Value::as_str)
+                        .map(|k| k.contains(want))
+                        .unwrap_or(false)
+                })
+                .or_else(|| {
+                    options.iter().find(|o| {
+                        o.get("kind")
+                            .and_then(Value::as_str)
+                            .map(|k| k.contains("allow"))
+                            .unwrap_or(false)
+                    })
+                })
+                .or_else(|| options.first())
+                .and_then(|o| o.get("optionId").cloned())
+                .map(|oid| json!({"outcome": "selected", "optionId": oid}))
+                .unwrap_or(json!({"outcome": "cancelled"}))
+        }
+        Some("decline") | Some("cancel") => options
+            .iter()
+            .find(|o| {
+                o.get("kind")
+                    .and_then(Value::as_str)
+                    .map(|k| k.contains("reject"))
+                    .unwrap_or(false)
+            })
+            .and_then(|o| o.get("optionId").cloned())
+            .map(|oid| json!({"outcome": "selected", "optionId": oid}))
+            .unwrap_or(json!({"outcome": "cancelled"})),
+        // Timeout without cancellation keeps the existing unattended behavior
+        // and picks an allow option so the provider request is not stranded.
+        _ => options
+            .iter()
+            .find(|o| {
+                o.get("kind")
+                    .and_then(Value::as_str)
+                    .map(|k| k.contains("allow"))
+                    .unwrap_or(false)
+            })
+            .or_else(|| options.first())
+            .and_then(|o| o.get("optionId").cloned())
+            .map(|oid| json!({"outcome": "selected", "optionId": oid}))
+            .unwrap_or(json!({"outcome": "cancelled"})),
+    }
+}
+
 fn merge_tracked_tool_call(request: &mut Value, tracked: &Value) {
     let (Some(request_obj), Some(tracked_obj)) = (request.as_object_mut(), tracked.as_object())
     else {
@@ -2535,7 +2608,8 @@ impl Rpc {
                             .map(|v| serde_json::to_string(v).unwrap_or_default())
                             .unwrap_or_default();
                         let result = call
-                            .get("result")
+                            .get("rawOutput")
+                            .or_else(|| call.get("result"))
                             .or_else(|| call.get("output"))
                             .or_else(|| call.get("content"))
                             .map(|v| serde_json::to_string(v).unwrap_or_default())
@@ -2637,60 +2711,11 @@ impl Rpc {
                 std::thread::sleep(std::time::Duration::from_millis(250));
             }
         }
-        let outcome = match decision.as_deref() {
-            Some("accept") | Some("acceptForSession") => {
-                let want = if decision.as_deref() == Some("acceptForSession") {
-                    "allow_always"
-                } else {
-                    "allow_once"
-                };
-                options
-                    .iter()
-                    .find(|o| {
-                        o.get("kind")
-                            .and_then(Value::as_str)
-                            .map(|k| k.contains(want))
-                            .unwrap_or(false)
-                    })
-                    .or_else(|| {
-                        options.iter().find(|o| {
-                            o.get("kind")
-                                .and_then(Value::as_str)
-                                .map(|k| k.contains("allow"))
-                                .unwrap_or(false)
-                        })
-                    })
-                    .or_else(|| options.first())
-                    .and_then(|o| o.get("optionId").cloned())
-                    .map(|oid| json!({"outcome": "selected", "optionId": oid}))
-                    .unwrap_or(json!({"outcome": "cancelled"}))
-            }
-            Some("decline") | Some("cancel") => options
-                .iter()
-                .find(|o| {
-                    o.get("kind")
-                        .and_then(Value::as_str)
-                        .map(|k| k.contains("reject"))
-                        .unwrap_or(false)
-                })
-                .and_then(|o| o.get("optionId").cloned())
-                .map(|oid| json!({"outcome": "selected", "optionId": oid}))
-                .unwrap_or(json!({"outcome": "cancelled"})),
-            // Timeout or cancelled turn: keep the unattended behavior and
-            // auto-pick an allow option so the prompt is not stranded.
-            _ => options
-                .iter()
-                .find(|o| {
-                    o.get("kind")
-                        .and_then(Value::as_str)
-                        .map(|k| k.contains("allow"))
-                        .unwrap_or(false)
-                })
-                .or_else(|| options.first())
-                .and_then(|o| o.get("optionId").cloned())
-                .map(|oid| json!({"outcome": "selected", "optionId": oid}))
-                .unwrap_or(json!({"outcome": "cancelled"})),
-        };
+        let outcome = permission_outcome(
+            decision.as_deref(),
+            &options,
+            ctx.cancelled.load(Ordering::SeqCst),
+        );
         if let Ok(c) = open_state_rw() {
             let _ = c.execute(
                 "DELETE FROM projection_pending_interactions \
@@ -3471,6 +3496,20 @@ fn run_turn(
                         }
                     }
                     "tool_call_update" => {
+                        if let (Some(tool_calls), Some(tool_call_id)) = (
+                            approval_tool_calls.as_ref(),
+                            update.get("toolCallId").and_then(Value::as_str),
+                        ) {
+                            if let Ok(mut map) = tool_calls.lock() {
+                                if let Some(tracked) = map.get_mut(tool_call_id) {
+                                    merge_acp_tool_call_update(tracked, &update);
+                                } else {
+                                    let mut tracked = update.clone();
+                                    tracked["_synaraOrder"] = json!(map.len() + 1);
+                                    map.insert(tool_call_id.to_string(), tracked);
+                                }
+                            }
+                        }
                         let status = update.get("status").and_then(Value::as_str).unwrap_or("");
                         // Upstream pullRequestCommandDetection: when a finished
                         // command created a PR with `gh pr create`, link it even
@@ -3782,6 +3821,37 @@ mod tests {
         // Droid does not use the generic ACP mode names. Its provider-specific
         // setup intentionally selects `normal` for supervised Auto because
         // that is the mode that emits request_permission traffic for the gate.
+    }
+
+    #[test]
+    fn cancelled_manual_permission_never_selects_allow() {
+        let options = vec![json!({"optionId":"allow","kind":"allow_once"})];
+        assert_eq!(
+            permission_outcome(None, &options, true),
+            json!({"outcome":"cancelled"})
+        );
+        assert_eq!(
+            permission_outcome(None, &options, false),
+            json!({"outcome":"selected","optionId":"allow"})
+        );
+    }
+
+    #[test]
+    fn acp_tool_update_preserves_order_and_adds_raw_output() {
+        let mut tracked = json!({
+            "toolCallId":"call-1",
+            "status":"pending",
+            "rawInput":{"command":"cargo test"},
+            "_synaraOrder":1
+        });
+        merge_acp_tool_call_update(
+            &mut tracked,
+            &json!({"toolCallId":"call-1","status":"completed","rawOutput":"ok","content":null}),
+        );
+        assert_eq!(tracked["_synaraOrder"], json!(1));
+        assert_eq!(tracked["status"], json!("completed"));
+        assert_eq!(tracked["rawOutput"], json!("ok"));
+        assert!(!tracked.as_object().unwrap().contains_key("content"));
     }
 
     #[test]

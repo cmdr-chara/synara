@@ -1103,6 +1103,9 @@ async fn intercept_todo(
         let tx = native_tx.clone();
         let rid = request_id.clone();
         let task = tokio::spawn(async move {
+            static DOWNLOAD_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+                std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+            let _download_permit = DOWNLOAD_LOCK.lock().await;
             let result = tokio::task::spawn_blocking(crate::auto_gate::download_and_status).await;
             let exit = match result {
                 Ok(Ok(value)) => serde_json::json!({"_tag": "Success", "value": value}),

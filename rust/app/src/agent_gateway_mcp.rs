@@ -646,6 +646,18 @@ async fn call_tool(name: &str, args: &Value, thread: Option<&str>) -> Result<Val
         if !authorize_computer_task(thread_id, approval_name).await {
             return Err("Computer action was denied or cancelled; no input was sent.".into());
         }
+        if computer_tool_requires_foreground(approval_name, args)
+            && !authorize_foreground_activation(
+                thread_id,
+                approval_name,
+                "Use the computer in the foreground for this action",
+            )
+            .await
+        {
+            return Err(
+                "Foreground computer use was denied or cancelled; no input was sent.".into(),
+            );
+        }
     }
     if name == "computer_run" || name == "computer_batch" {
         return computer_batch(args, thread).await;
@@ -707,6 +719,33 @@ fn user_requested_visible_use(thread_id: &str) -> bool {
     ]
     .iter()
     .any(|needle| text.contains(needle))
+}
+
+fn computer_tool_requires_foreground(name: &str, args: &Value) -> bool {
+    if matches!(
+        name,
+        "computer_activate_window"
+            | "computer_invoke_menu"
+            | "computer_set_window_frame"
+            | "computer_set_window_minimized"
+            | "computer_set_app_visibility"
+            | "computer_kill_app"
+    ) {
+        return true;
+    }
+    if name == "computer_launch_app" {
+        return !args.get("hidden").and_then(Value::as_bool).unwrap_or(false);
+    }
+    matches!(
+        name,
+        "computer_click"
+            | "computer_move_cursor"
+            | "computer_drag"
+            | "computer_scroll"
+            | "computer_type_text"
+            | "computer_press_key"
+            | "computer_paste"
+    ) && args.get("window_id").and_then(Value::as_str).is_none()
 }
 
 fn computer_tool_requires_approval(name: &str) -> bool {
@@ -1361,6 +1400,45 @@ async fn computer_batch(args: &Value, thread: Option<&str>) -> Result<Value, Str
         .get("continue_on_error")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    if let Some(thread_id) = thread {
+        let needs_foreground = steps.iter().any(|step| {
+            let step_type = step.get("type").and_then(Value::as_str).unwrap_or("");
+            let tool_name = match step_type {
+                "set_app_visibility" => "computer_set_app_visibility",
+                "write_clipboard" => "computer_write_clipboard",
+                "paste" => "computer_paste",
+                "activate_window" => "computer_activate_window",
+                "zoom" => "computer_zoom",
+                "get_accessibility_tree" => "computer_get_accessibility_tree",
+                "invoke_menu" => "computer_invoke_menu",
+                "set_window_minimized" => "computer_set_window_minimized",
+                "set_window_frame" => "computer_set_window_frame",
+                "kill_app" => "computer_kill_app",
+                "verify_state" => "computer_verify_state",
+                "get_state" => "computer_get_state",
+                "move_cursor" => "computer_move_cursor",
+                "drag" => "computer_drag",
+                "click" => "computer_click",
+                "type_text" => "computer_type_text",
+                "press_key" => "computer_press_key",
+                "scroll" => "computer_scroll",
+                _ => return false,
+            };
+            computer_tool_requires_foreground(tool_name, step)
+        });
+        if needs_foreground
+            && !authorize_foreground_activation(
+                thread_id,
+                "computer_batch",
+                "Use the computer in the foreground for this batch",
+            )
+            .await
+        {
+            return Err(
+                "Foreground computer use was denied or cancelled; no input was sent.".into(),
+            );
+        }
+    }
     let mut results = Vec::new();
     let mut stopped = false;
     let mut stopped_reason: Option<&str> = None;
@@ -1892,5 +1970,46 @@ mod tests {
             readiness_failure(&json!({"settled":false})),
             Some("surface_not_settled")
         );
+    }
+}
+
+#[cfg(test)]
+mod computer_scope_tests {
+    use super::*;
+
+    #[test]
+    fn foreground_classifier_covers_visible_effects() {
+        assert!(computer_tool_requires_foreground(
+            "computer_activate_window",
+            &json!({})
+        ));
+        assert!(computer_tool_requires_foreground(
+            "computer_set_window_frame",
+            &json!({})
+        ));
+        assert!(computer_tool_requires_foreground(
+            "computer_kill_app",
+            &json!({})
+        ));
+        assert!(computer_tool_requires_foreground(
+            "computer_launch_app",
+            &json!({})
+        ));
+        assert!(!computer_tool_requires_foreground(
+            "computer_launch_app",
+            &json!({"hidden": true})
+        ));
+        assert!(computer_tool_requires_foreground(
+            "computer_click",
+            &json!({"x": 1, "y": 2})
+        ));
+        assert!(!computer_tool_requires_foreground(
+            "computer_click",
+            &json!({"x": 1, "y": 2, "window_id": "w"})
+        ));
+        assert!(!computer_tool_requires_foreground(
+            "computer_write_clipboard",
+            &json!({})
+        ));
     }
 }

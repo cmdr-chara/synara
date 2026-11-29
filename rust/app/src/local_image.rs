@@ -353,6 +353,9 @@ fn query_param<'a>(query: &'a str, key: &str) -> Option<String> {
 }
 
 pub async fn local_image(RawQuery(query): RawQuery, headers: axum::http::HeaderMap) -> Response {
+    if let Err(response) = crate::http_security::authorize_http_request(&headers) {
+        return response;
+    }
     let query = query.unwrap_or_default();
     let path_param = query_param(&query, "path");
     let cwd_param = query_param(&query, "cwd");

@@ -75,7 +75,7 @@ fn http_json(
             .spawn(move || {
                 let client = reqwest::blocking::Client::builder()
                     .timeout(std::time::Duration::from_secs(20))
-                    .redirect(reqwest::redirect::Policy::limited(3))
+                    .redirect(reqwest::redirect::Policy::none())
                     .build()
                     .map_err(|e| err(format!("OAuth http client: {e}")))?;
                 let mut req = match method.as_str() {
@@ -104,17 +104,38 @@ fn http_json(
 }
 
 fn endpoint_origin(url: &str) -> Result<String, WsErr> {
-    let parts: Vec<&str> = url.splitn(4, '/').collect();
-    if parts.len() < 3
-        || !url.starts_with("https://")
-            && !url.starts_with("http://127.0.0.1")
-            && !url.starts_with("http://localhost")
-    {
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|_| err("Connector URL must be an absolute http(s) URL."))?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| err("Connector URL must include a host."))?
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let loopback_http = parsed.scheme() == "http"
+        && (host == "localhost"
+            || host.ends_with(".localhost")
+            || host
+                .parse::<std::net::Ipv4Addr>()
+                .map(|ip| ip.octets()[0] == 127)
+                .unwrap_or(false)
+            || host == "::1");
+    if parsed.scheme() != "https" && !loopback_http {
         return Err(err(
             "Connector URL must be an https URL (loopback http allowed).",
         ));
     }
-    Ok(format!("{}//{}", parts[0], parts[2]))
+    Ok(parsed.origin().ascii_serialization())
+}
+
+fn require_same_origin(endpoint: &str, origin: &str, field: &str) -> Result<String, WsErr> {
+    let parsed = reqwest::Url::parse(endpoint)
+        .map_err(|_| err(format!("OAuth metadata has an invalid {field}")))?;
+    if parsed.origin().ascii_serialization() != origin {
+        return Err(err(format!(
+            "OAuth metadata {field} must stay on the connector origin."
+        )));
+    }
+    Ok(endpoint.to_string())
 }
 
 /// Begin the OAuth sign-in for one HTTP connector input. Returns the
@@ -136,16 +157,22 @@ pub fn begin_sign_in(connector_input: &Value, redirect_url: &str) -> Result<Stri
             "The connector server does not publish OAuth metadata (status {status})."
         )));
     }
-    let authorization_endpoint = metadata
-        .get("authorization_endpoint")
-        .and_then(Value::as_str)
-        .ok_or_else(|| err("OAuth metadata is missing authorization_endpoint"))?
-        .to_string();
-    let token_endpoint = metadata
-        .get("token_endpoint")
-        .and_then(Value::as_str)
-        .ok_or_else(|| err("OAuth metadata is missing token_endpoint"))?
-        .to_string();
+    let authorization_endpoint = require_same_origin(
+        metadata
+            .get("authorization_endpoint")
+            .and_then(Value::as_str)
+            .ok_or_else(|| err("OAuth metadata is missing authorization_endpoint"))?,
+        &origin,
+        "authorization_endpoint",
+    )?;
+    let token_endpoint = require_same_origin(
+        metadata
+            .get("token_endpoint")
+            .and_then(Value::as_str)
+            .ok_or_else(|| err("OAuth metadata is missing token_endpoint"))?,
+        &origin,
+        "token_endpoint",
+    )?;
 
     // Dynamic client registration (RFC 7591) when the server offers it;
     // metadata without a registration endpoint means the user must register
@@ -162,7 +189,8 @@ pub fn begin_sign_in(connector_input: &Value, redirect_url: &str) -> Result<Stri
         .get("registration_endpoint")
         .and_then(Value::as_str);
     let client_id = if let Some(reg) = registration_endpoint {
-        let (reg_status, reg_body) = http_json("POST", reg, Some(client_metadata), None)?;
+        let reg = require_same_origin(reg, &origin, "registration_endpoint")?;
+        let (reg_status, reg_body) = http_json("POST", &reg, Some(client_metadata), None)?;
         if !(200..300).contains(&reg_status) {
             return Err(err(format!(
                 "OAuth client registration failed (status {reg_status})."
@@ -292,4 +320,47 @@ fn urldecode(v: &str) -> String {
         i += 1;
     }
     out
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn endpoint_origin_rejects_loopback_prefix_confusion() {
+        assert!(endpoint_origin("http://127.0.0.1.evil.example/mcp").is_err());
+        assert!(endpoint_origin("http://localhost.evil.example/mcp").is_err());
+        assert!(endpoint_origin("https://connector.example/mcp").is_ok());
+        assert!(endpoint_origin("http://127.0.0.1:8123/mcp").is_ok());
+        assert!(endpoint_origin("http://localhost:8123/mcp").is_ok());
+    }
+
+    #[test]
+    fn oauth_endpoints_must_stay_on_connector_origin() {
+        let origin = endpoint_origin("https://connector.example/mcp").unwrap();
+        assert!(
+            require_same_origin(
+                "https://connector.example/oauth/authorize",
+                &origin,
+                "authorization_endpoint"
+            )
+            .is_ok()
+        );
+        assert!(
+            require_same_origin(
+                "https://evil.example/oauth/authorize",
+                &origin,
+                "authorization_endpoint"
+            )
+            .is_err()
+        );
+        assert!(
+            require_same_origin(
+                "https://connector.example.evil/oauth/authorize",
+                &origin,
+                "authorization_endpoint"
+            )
+            .is_err()
+        );
+    }
 }

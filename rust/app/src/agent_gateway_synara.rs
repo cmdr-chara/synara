@@ -4085,11 +4085,149 @@ fn project_write_document(args: &Value, caller_thread: Option<&str>) -> Result<V
     }))
 }
 
+fn project_id_is_safe(project_id: &str) -> bool {
+    !project_id.is_empty()
+        && project_id.len() <= 128
+        && project_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn project_exists(conn: &rusqlite::Connection, project_id: &str) -> bool {
+    conn.query_row(
+        "SELECT 1 FROM projection_projects WHERE project_id = ?1 AND deleted_at IS NULL",
+        [project_id],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
+fn validate_project_reference(conn: &rusqlite::Connection, project_id: &str) -> Result<(), String> {
+    if !project_id_is_safe(project_id) {
+        return Err("projectId has an invalid shape.".into());
+    }
+    if !project_exists(conn, project_id) {
+        return Err(format!("Project \"{project_id}\" was not found."));
+    }
+    Ok(())
+}
+
+fn thread_project(conn: &rusqlite::Connection, thread_id: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT project_id FROM projection_threads WHERE thread_id = ?1 AND deleted_at IS NULL",
+        [thread_id],
+        |row| row.get(0),
+    )
+    .ok()
+}
+
+fn automation_project(conn: &rusqlite::Connection, automation_id: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT project_id FROM automation_definitions WHERE automation_id = ?1",
+        [automation_id],
+        |row| row.get(0),
+    )
+    .ok()
+}
+
+fn work_item_project(conn: &rusqlite::Connection, work_item_id: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT project_id FROM project_agent_work_items WHERE work_item_id = ?1",
+        [work_item_id],
+        |row| row.get(0),
+    )
+    .ok()
+}
+
+fn validate_project_inputs(value: &Value, conn: &rusqlite::Connection) -> Result<(), String> {
+    for key in ["projectId", "linkedProjectId"] {
+        if let Some(project_id) = value.get(key).and_then(Value::as_str) {
+            validate_project_reference(conn, project_id)?;
+        }
+    }
+    if let Some(items) = value.get("items").and_then(Value::as_array) {
+        for item in items {
+            if let Some(project_id) = item.get("projectId").and_then(Value::as_str) {
+                validate_project_reference(conn, project_id)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Project boundary for thread-scoped gateway credentials. The master token
+/// remains server-internal and unscoped; provider-issued thread tokens may
+/// coordinate work only inside the caller thread's project. Project ids are
+/// always validated before use because several project tools also use them as
+/// filesystem path components.
+fn enforce_thread_scope(args: &Value, caller_thread: Option<&str>) -> Result<(), String> {
+    let conn = state_conn()?;
+    validate_project_inputs(args, &conn)?;
+    let Some(caller_thread) = caller_thread else {
+        return Ok(());
+    };
+    let caller_project = caller_project_id(&conn, caller_thread)
+        .ok_or_else(|| "The calling thread is no longer available.".to_string())?;
+    let check_project = |project_id: &str, field: &str| -> Result<(), String> {
+        validate_project_reference(&conn, project_id)?;
+        if project_id != caller_project {
+            return Err(format!("{field} is outside the calling thread's project."));
+        }
+        Ok(())
+    };
+    for key in ["projectId", "linkedProjectId"] {
+        if let Some(project_id) = args.get(key).and_then(Value::as_str) {
+            check_project(project_id, key)?;
+        }
+    }
+    if let Some(items) = args.get("items").and_then(Value::as_array) {
+        for item in items {
+            if let Some(project_id) = item.get("projectId").and_then(Value::as_str) {
+                check_project(project_id, "items[].projectId")?;
+            }
+        }
+    }
+    let check_thread = |thread_id: &str, field: &str| -> Result<(), String> {
+        let project = thread_project(&conn, thread_id)
+            .ok_or_else(|| format!("Thread referenced by {field} was not found."))?;
+        if project != caller_project {
+            return Err(format!("{field} is outside the calling thread's project."));
+        }
+        Ok(())
+    };
+    for key in ["threadId", "targetThreadId"] {
+        if let Some(thread_id) = args.get(key).and_then(Value::as_str) {
+            check_thread(thread_id, key)?;
+        }
+    }
+    if let Some(thread_ids) = args.get("threadIds").and_then(Value::as_array) {
+        for thread_id in thread_ids.iter().filter_map(Value::as_str) {
+            check_thread(thread_id, "threadIds[]")?;
+        }
+    }
+    if let Some(automation_id) = args.get("automationId").and_then(Value::as_str) {
+        let project = automation_project(&conn, automation_id)
+            .ok_or_else(|| format!("Automation \"{automation_id}\" was not found."))?;
+        if project != caller_project {
+            return Err("automationId is outside the calling thread's project.".into());
+        }
+    }
+    if let Some(work_item_id) = args.get("workItemId").and_then(Value::as_str) {
+        let project = work_item_project(&conn, work_item_id)
+            .ok_or_else(|| format!("Hub work item \"{work_item_id}\" was not found."))?;
+        if project != caller_project {
+            return Err("workItemId is outside the calling thread's project.".into());
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn call_synara_tool(
     name: &str,
     args: &Value,
     caller_thread: Option<&str>,
 ) -> Result<Value, String> {
+    enforce_thread_scope(args, caller_thread)?;
     match name {
         "synara_list_todos" => list_todos(args),
         "synara_create_todo" => create_todo(args),
@@ -4199,5 +4337,20 @@ mod tests {
             "release-schedule"
         );
         assert_eq!(sanitize_memory_title("a\n\tb"), "a b");
+    }
+}
+
+#[cfg(test)]
+mod gateway_scope_tests {
+    use super::*;
+
+    #[test]
+    fn project_id_shape_rejects_path_components() {
+        assert!(project_id_is_safe("550e8400-e29b-41d4-a716-446655440000"));
+        assert!(!project_id_is_safe("../outside"));
+        assert!(!project_id_is_safe(".."));
+        assert!(!project_id_is_safe("project/../other"));
+        assert!(!project_id_is_safe("project\\..\\other"));
+        assert!(!project_id_is_safe(""));
     }
 }

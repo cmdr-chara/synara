@@ -57,6 +57,7 @@ mod host_identity;
 mod host_secrets;
 mod host_usage_snapshot;
 mod hosts;
+mod http_security;
 mod hub_outputs;
 mod hub_work;
 mod input_monitor;

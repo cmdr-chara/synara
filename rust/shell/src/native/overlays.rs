@@ -248,9 +248,7 @@ impl Native {
                     )
                     .child(div().text_color(theme.muted_foreground).child("›"))
                     .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
-                        if *hovered
-                            && this.ctx_sub.as_ref().map(|s| s.0.as_str()) != Some(sub)
-                        {
+                        if *hovered && this.ctx_sub.as_ref().map(|s| s.0.as_str()) != Some(sub) {
                             this.ctx_sub = Some((sub.to_string(), top));
                             cx.notify();
                         }
@@ -549,11 +547,8 @@ impl Native {
                                 {
                                     for thread in threads {
                                         if str_at(thread, "id") == tid_done {
-                                            thread["settledAt"] = if is_settled {
-                                                Value::Null
-                                            } else {
-                                                json!(now)
-                                            };
+                                            thread["settledAt"] =
+                                                if is_settled { Value::Null } else { json!(now) };
                                         }
                                     }
                                 }
@@ -1804,9 +1799,11 @@ impl Native {
                         ("swe-1.7".into(), "SWE 1.7".into(), "devin".into()),
                         ("devin-small".into(), "Devin Small".into(), "devin".into()),
                     ],
-                    "devinCloud" => vec![
-                        ("account-default".into(), "Account default".into(), "devinCloud".into()),
-                    ],
+                    "devinCloud" => vec![(
+                        "account-default".into(),
+                        "Account default".into(),
+                        "devinCloud".into(),
+                    )],
                     "claudeAgent" => vec![
                         (
                             "claude-opus-5-5".into(),

@@ -1500,6 +1500,10 @@ pub struct Native {
     pr_comments_closed: std::collections::HashSet<String>,
     /// Per-file diff stats of the loaded pull request patch (Code tab stat line).
     pr_diff_files: Vec<Value>,
+    /// Paths the reader marked as viewed in the Code tab file list.
+    pr_viewed_files: std::collections::HashSet<String>,
+    /// Whether the Code tab file list strip is expanded.
+    pr_files_open: bool,
     pr_summary_scroll: ScrollHandle,
     issue_scroll: ScrollHandle,
     pr_timeline_scroll: ScrollHandle,
@@ -2702,6 +2706,29 @@ fn rel_time(iso: &str) -> String {
 }
 
 /// Upstream describePullRequestState (pullRequestDetail.logic).
+/// Devin-style state chip: colored pill instead of plain text.
+fn pr_state_chip(state: &str, is_draft: bool, theme: &Theme) -> AnyElement {
+    let (label, fg, bg) = if state == "merged" {
+        ("Merged", theme.primary_foreground, theme.primary)
+    } else if state == "closed" {
+        ("Closed", theme.primary_foreground, theme.danger)
+    } else if is_draft {
+        ("Draft", theme.muted_foreground, theme.secondary)
+    } else {
+        ("Open", theme.primary_foreground, theme.success)
+    };
+    div()
+        .px_2()
+        .py_px()
+        .rounded(px(10.))
+        .bg(bg)
+        .text_size(px(11.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
+        .child(label)
+        .into_any_element()
+}
+
 fn pr_state_label(state: &str, is_draft: bool) -> &'static str {
     if is_draft && state == "open" {
         "Draft"
@@ -3544,6 +3571,8 @@ impl Native {
                 pr_merge_method: "merge".to_string(),
                 pr_comments_closed: std::collections::HashSet::new(),
                 pr_diff_files: Vec::new(),
+                pr_viewed_files: std::collections::HashSet::new(),
+                pr_files_open: true,
                 pr_summary_scroll: ScrollHandle::new(),
                 issue_scroll: ScrollHandle::new(),
                 pr_timeline_scroll: ScrollHandle::new(),

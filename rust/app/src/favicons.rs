@@ -363,22 +363,22 @@ fn is_public_http_host(host: &str) -> bool {
     true
 }
 
-async fn resolves_public(host: &str) -> bool {
+async fn resolves_public(host: &str) -> Option<std::net::SocketAddr> {
     let Ok(addrs) = tokio::net::lookup_host((host, 443)).await else {
-        return false;
+        return None;
     };
-    let mut any = false;
+    let mut first = None;
     for addr in addrs {
-        any = true;
         let public = match addr.ip() {
             std::net::IpAddr::V4(ip) => ipv4_public(ip),
             std::net::IpAddr::V6(ip) => ipv6_public(ip),
         };
         if !public {
-            return false;
+            return None;
         }
+        first.get_or_insert(addr);
     }
-    any
+    first
 }
 
 async fn fetch_image(
@@ -433,15 +433,22 @@ async fn fetch_favicon_for_host(host: &str) -> Option<(Vec<u8>, String)> {
     {
         return Some(hit);
     }
-    if is_public_http_host(host) && resolves_public(host).await {
-        if let Some(hit) = fetch_image(
-            &client,
-            &format!("https://{host}/favicon.ico"),
-            Duration::from_secs(3),
-        )
-        .await
-        {
-            return Some(hit);
+    if is_public_http_host(host) {
+        if let Some(addr) = resolves_public(host).await {
+            let pinned = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .resolve(host, addr)
+                .build()
+                .ok()?;
+            if let Some(hit) = fetch_image(
+                &pinned,
+                &format!("https://{host}/favicon.ico"),
+                Duration::from_secs(3),
+            )
+            .await
+            {
+                return Some(hit);
+            }
         }
     }
     None

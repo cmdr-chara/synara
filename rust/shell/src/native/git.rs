@@ -345,6 +345,7 @@ impl Native {
         self.pr_diff_error = None;
         self.pr_diff_truncated = false;
         self.pr_diff_files = Vec::new();
+        self.pr_viewed_files = std::collections::HashSet::new();
         self.pr_actions_menu = None;
         self.pr_stack_menu = None;
         self.pr_confirm = None;
@@ -1700,8 +1701,10 @@ impl Native {
                     .mt_1p5()
                     .gap_2()
                     .flex_wrap()
+                    .items_center()
                     .text_size(px(13.))
                     .text_color(muted)
+                    .child(pr_state_chip(&state, is_draft, theme))
                     .child(
                         div()
                             .font_weight(FontWeight::MEDIUM)
@@ -1711,7 +1714,16 @@ impl Native {
                     .child("·")
                     .child(format!("updated {}", rel_time(str_at(detail, "updatedAt"))))
                     .child("·")
-                    .child(pr_state_label(&state, is_draft)),
+                    .child({
+                        let files_n = get(detail, "changedFiles").as_i64().unwrap_or(0);
+                        let adds = get(detail, "additions").as_i64().unwrap_or(0);
+                        let dels = get(detail, "deletions").as_i64().unwrap_or(0);
+                        h_flex()
+                            .gap_1()
+                            .child(plural(files_n as f64, "file", "files"))
+                            .child(div().text_color(theme.success).child(format!("+{adds}")))
+                            .child(div().text_color(theme.danger).child(format!("-{dels}")))
+                    }),
             );
 
         // ---- meta rows ----
@@ -2301,7 +2313,7 @@ impl Native {
         &mut self,
         detail: &Value,
         theme: &Theme,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let muted = theme.muted_foreground;
         let mut pane = v_flex().flex_1().min_h_0().w_full();
@@ -2315,7 +2327,7 @@ impl Native {
                     .child("The diff exceeded 8 MiB and was truncated."),
             );
         }
-        let files = &self.pr_diff_files;
+        let files = self.pr_diff_files.clone();
         if !files.is_empty() {
             let n = files.len();
             let ins: i64 = files
@@ -2326,19 +2338,95 @@ impl Native {
                 .iter()
                 .map(|f| get(f, "deletions").as_i64().unwrap_or(0))
                 .sum();
-            pane = pane.child(
+            let viewed = self
+                .pr_viewed_files
+                .iter()
+                .filter(|p| files.iter().any(|f| str_at(f, "path") == p.as_str()))
+                .count();
+            let open = self.pr_files_open;
+            let chevron = if open { "\u{25be}" } else { "\u{25b8}" };
+            let mut strip = v_flex().border_b_1().border_color(theme.border);
+            strip = strip.child(
                 h_flex()
-                    .border_b_1()
-                    .border_color(theme.border)
+                    .id("pr-files-strip-toggle")
                     .px_3()
                     .py_2()
                     .gap_2()
+                    .items_center()
                     .text_size(px(12.))
                     .text_color(muted)
+                    .cursor_pointer()
+                    .hover(|d| d.bg(theme.secondary_hover))
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.pr_files_open = !this.pr_files_open;
+                        cx.notify();
+                    }))
+                    .child(div().w(px(12.)).child(chevron))
                     .child(plural(n as f64, "file", "files"))
                     .child(div().text_color(theme.success).child(format!("+{ins}")))
-                    .child(div().text_color(theme.danger).child(format!("-{del}"))),
+                    .child(div().text_color(theme.danger).child(format!("-{del}")))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_color(if viewed == n { theme.success } else { muted })
+                            .child(format!("{viewed}/{n} viewed")),
+                    ),
             );
+            if open {
+                for f in &files {
+                    let path = str_at(f, "path").to_string();
+                    let fins = get(f, "insertions").as_i64().unwrap_or(0);
+                    let fdel = get(f, "deletions").as_i64().unwrap_or(0);
+                    let is_viewed = self.pr_viewed_files.contains(&path);
+                    let path_c = path.clone();
+                    strip = strip.child(
+                        h_flex()
+                            .id(ElementId::Name(format!("pr-file-viewed-{path}").into()))
+                            .px_3()
+                            .py(px(3.))
+                            .gap_2()
+                            .items_center()
+                            .cursor_pointer()
+                            .hover(|d| d.bg(theme.secondary_hover))
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                if !this.pr_viewed_files.remove(&path_c) {
+                                    this.pr_viewed_files.insert(path_c.clone());
+                                }
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .w(px(12.))
+                                    .text_size(px(11.))
+                                    .text_color(if is_viewed { theme.success } else { muted })
+                                    .child(if is_viewed { "\u{2713}" } else { "\u{25cb}" }),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .text_size(px(12.))
+                                    .text_color(if is_viewed { muted } else { theme.foreground })
+                                    .child(path),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme.success)
+                                    .child(format!("+{fins}")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme.danger)
+                                    .child(format!("-{fdel}")),
+                            ),
+                    );
+                }
+            }
+            pane = pane.child(strip);
         }
         let content: AnyElement = if self.pr_diff_loading {
             div()

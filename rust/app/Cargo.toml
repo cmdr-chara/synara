@@ -60,5 +60,7 @@ tokio-rustls = { version = "0.26", features = ["ring"] }
 rustls-pemfile = "2"
 synara-shellenv = { path = "../shellenv" }
 tidy = { version = "2.1.0", features = ["config"] }
+ort = "2.0.0-rc.15"
+tokenizers = "0.21.1"
 
 [workspace]

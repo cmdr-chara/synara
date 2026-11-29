@@ -1269,9 +1269,16 @@ pub fn prewarm_thread(provider: &str, thread_id: &str) -> Result<bool, WsErr> {
             }
             Err(e) => return Err(e),
         };
-        if let Ok(Some(mode_id)) =
-            resolve_acp_mode(provider, &mode_state, &turn_runtime_mode, &interaction_mode)
-        {
+        if let Ok(Some(mode_id)) = resolve_acp_mode(
+            provider,
+            &mode_state,
+            &turn_runtime_mode,
+            &interaction_mode,
+            crate::server_settings::current()
+                .get("autoEngine")
+                .and_then(Value::as_str)
+                .unwrap_or("native"),
+        ) {
             let _ = rpc.call(
                 "session/set_mode",
                 json!({"sessionId":session_id,"modeId":mode_id}),
@@ -2029,6 +2036,8 @@ struct ApprovalCtx {
     cancelled: Arc<AtomicBool>,
     runtime_mode: String,
     interaction_mode: String,
+    provider: String,
+    user_request: String,
     tool_calls: Arc<Mutex<HashMap<String, Value>>>,
 }
 
@@ -2489,6 +2498,23 @@ impl Rpc {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        if let Some(outcome) = crate::auto_gate::decide_permission(
+            &ctx.provider,
+            &ctx.runtime_mode,
+            Some(&title),
+            tool_call.get("rawInput"),
+            &options,
+            &ctx.user_request,
+        ) {
+            if let Some(rid) = v.get("id").cloned() {
+                let _ = self.write_raw(&json!({
+                    "jsonrpc": "2.0",
+                    "id": rid,
+                    "result": {"outcome": outcome},
+                }));
+            }
+            return;
+        }
         if let Ok(c) = open_state_rw() {
             let _ = c.execute_batch("PRAGMA busy_timeout = 5000;");
             let now = iso_now_ms();
@@ -2702,13 +2728,22 @@ fn acp_mode_matches<'a>(
     })
 }
 
+fn local_auto_gate_provider(provider: &str) -> bool {
+    matches!(
+        provider,
+        "devin" | "cursor" | "antigravity" | "grok" | "droid" | "omp"
+    )
+}
+
 fn resolve_acp_mode(
     provider: &str,
     mode_state: &Value,
     runtime_mode: &str,
     interaction_mode: &str,
+    auto_engine: &str,
 ) -> Result<Option<String>, String> {
-    if runtime_mode == "auto" && provider != "devin" {
+    let local_auto = auto_engine == "local" && local_auto_gate_provider(provider);
+    if runtime_mode == "auto" && provider != "devin" && !local_auto {
         return Err(format!(
             "Provider \"{provider}\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code and Devin."
         ));
@@ -2723,8 +2758,8 @@ fn resolve_acp_mode(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let supervised =
-        runtime_mode == "approval-required" || (provider == "devin" && runtime_mode == "auto");
+    let supervised = runtime_mode == "approval-required"
+        || (provider == "devin" && runtime_mode == "auto" && !local_auto);
     let required_by = if interaction_mode == "plan" {
         Some("plan interaction mode")
     } else if supervised {
@@ -2746,6 +2781,13 @@ fn resolve_acp_mode(
     }
     let target = if interaction_mode == "plan" {
         acp_mode_matches(&modes, &["plan", "architect"], false)
+    } else if runtime_mode == "auto" && local_auto {
+        // The local gate needs permission traffic. Devin Ask is read-only and
+        // starves it, so prefer the most permissive mode that still surfaces
+        // non-edit actions, then Smart; never widen to bypass.
+        acp_mode_matches(&modes, &["accept-edits", "code"], false)
+            .or_else(|| acp_mode_matches(&modes, &["smart"], false))
+            .or_else(|| acp_mode_matches(&modes, &["accept-edits", "code"], true))
     } else if supervised {
         // Devin's Smart mode is its native reviewer. Falling back to Accept
         // Edits or Ask Everytime only adds prompts; never fall through to bypass.
@@ -2962,6 +3004,8 @@ fn run_turn(
                 cancelled: cancelled.clone(),
                 runtime_mode: turn_runtime_mode.clone(),
                 interaction_mode: interaction_mode.clone(),
+                provider: provider.to_string(),
+                user_request: text.to_string(),
                 tool_calls: Arc::new(Mutex::new(HashMap::new())),
             });
             let session_id = p.session_id.clone();
@@ -3007,6 +3051,8 @@ fn run_turn(
                     cancelled: cancelled.clone(),
                     runtime_mode: turn_runtime_mode.clone(),
                     interaction_mode: interaction_mode.clone(),
+                    provider: provider.to_string(),
+                    user_request: text.to_string(),
                     tool_calls: Arc::new(Mutex::new(HashMap::new())),
                 }),
             };
@@ -3124,7 +3170,16 @@ fn run_turn(
                 .as_ref()
                 .map(|c| (c.runtime_mode.clone(), c.interaction_mode.clone()))
                 .unwrap_or_default();
-            match resolve_acp_mode(provider, &mode_state, &ctx_mode.0, &ctx_mode.1) {
+            match resolve_acp_mode(
+                provider,
+                &mode_state,
+                &ctx_mode.0,
+                &ctx_mode.1,
+                crate::server_settings::current()
+                    .get("autoEngine")
+                    .and_then(Value::as_str)
+                    .unwrap_or("native"),
+            ) {
                 Ok(Some(mode_id)) => {
                     if provider == "devin"
                         && matches!(ctx_mode.0.as_str(), "approval-required" | "auto")
@@ -3583,7 +3638,7 @@ mod tests {
         });
         for runtime_mode in ["approval-required", "auto"] {
             assert_eq!(
-                resolve_acp_mode("devin", &modes, runtime_mode, "").unwrap(),
+                resolve_acp_mode("devin", &modes, runtime_mode, "", "native").unwrap(),
                 Some("smart".to_string())
             );
         }
@@ -3596,7 +3651,7 @@ mod tests {
             "currentModeId": "bypass",
         });
         assert_eq!(
-            resolve_acp_mode("devin", &without_smart, "auto", "").unwrap(),
+            resolve_acp_mode("devin", &without_smart, "auto", "", "native").unwrap(),
             Some("accept-edits".to_string())
         );
 
@@ -3604,8 +3659,39 @@ mod tests {
             "availableModes": [{"id": "bypass", "name": "Bypass"}],
             "currentModeId": "ask",
         });
-        let err = resolve_acp_mode("devin", &bypass_only, "auto", "").unwrap_err();
+        let err = resolve_acp_mode("devin", &bypass_only, "auto", "", "native").unwrap_err();
         assert!(err.contains("does not match any available ACP mode"));
+    }
+
+    #[test]
+    fn local_auto_gate_modes_narrow_without_using_ask() {
+        let modes = json!({
+            "availableModes": [
+                {"id": "bypass", "name": "Full Access"},
+                {"id": "ask", "name": "Ask"},
+                {"id": "smart", "name": "Smart"},
+                {"id": "accept-edits", "name": "Accept Edits"},
+            ],
+            "currentModeId": "bypass",
+        });
+        for provider in ["devin", "omp", "cursor", "grok", "droid", "antigravity"] {
+            assert_eq!(
+                resolve_acp_mode(provider, &modes, "auto", "", "local").unwrap(),
+                Some("accept-edits".to_string())
+            );
+        }
+        let without_accept = json!({
+            "availableModes": [
+                {"id": "bypass", "name": "Full Access"},
+                {"id": "ask", "name": "Ask"},
+                {"id": "smart", "name": "Smart"},
+            ],
+            "currentModeId": "bypass",
+        });
+        assert_eq!(
+            resolve_acp_mode("devin", &without_accept, "auto", "", "local").unwrap(),
+            Some("smart".to_string())
+        );
     }
 
     #[test]
@@ -3614,7 +3700,7 @@ mod tests {
             "availableModes": [{"id": "smart", "name": "Smart"}],
             "currentModeId": "ask",
         });
-        let err = resolve_acp_mode("omp", &modes, "auto", "").unwrap_err();
+        let err = resolve_acp_mode("omp", &modes, "auto", "", "native").unwrap_err();
         assert_eq!(
             err,
             "Provider \"omp\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code and Devin."
@@ -3801,7 +3887,7 @@ mod tests {
             "currentModeId": "code",
         });
         assert_eq!(
-            resolve_acp_mode("devin", &modes, "full-access", "").unwrap(),
+            resolve_acp_mode("devin", &modes, "full-access", "", "native").unwrap(),
             Some("bypass".to_string())
         );
     }

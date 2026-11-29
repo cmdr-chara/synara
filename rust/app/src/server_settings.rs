@@ -23,6 +23,8 @@ fn secrets_dir() -> PathBuf {
 
 fn default_settings() -> Value {
     json!({
+        "autoEngine": "native",
+        "autoGateThresholdPreset": "balanced",
         "autoResumeAfterUsageLimits": false,
         "usageLimitRecoveryEpoch": 0,
         "enableAssistantStreaming": true,
@@ -115,6 +117,8 @@ fn persist(doc: &SettingsDoc) {
 }
 
 const PATCH_KEYS: &[&str] = &[
+    "autoEngine",
+    "autoGateThresholdPreset",
     "autoResumeAfterUsageLimits",
     "enableAssistantStreaming",
     "enableProviderUpdateChecks",

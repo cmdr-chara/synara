@@ -7,6 +7,7 @@ mod attachments_http;
 mod auth_connections;
 mod auth_http;
 mod auth_sessions;
+mod auto_gate;
 mod automation;
 mod automation_executor;
 mod automation_schedule;

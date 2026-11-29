@@ -5695,7 +5695,18 @@ fn auto_runtime_issue(runtime_mode: &str, model_sel: &Value) -> Option<String> {
         .get("provider")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let supported = provider == "codex" || provider == "claudeAgent" || provider == "devin";
+    let settings = crate::server_settings::current();
+    let auto_engine = settings
+        .get("autoEngine")
+        .and_then(Value::as_str)
+        .unwrap_or("native");
+    let local_gate = auto_engine == "local"
+        && matches!(
+            provider,
+            "devin" | "cursor" | "antigravity" | "grok" | "droid" | "omp"
+        );
+    let supported =
+        provider == "codex" || provider == "claudeAgent" || provider == "devin" || local_gate;
     if !supported {
         return Some(format!(
             "Provider \"{provider}\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code and Devin."

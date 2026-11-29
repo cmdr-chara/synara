@@ -214,6 +214,17 @@ impl Native {
                 .unwrap_or(Value::Null);
             let is_snoozed = !get(&menu_thread, "snoozedUntil").is_null();
             let session = get(&menu_thread, "session");
+            let cloud_session_id = if str_at(session, "providerName") == "devinCloud" {
+                str_at(session, "providerSessionId")
+                    .strip_prefix("devin-")
+                    .unwrap_or(str_at(session, "providerSessionId"))
+                    .to_string()
+            } else {
+                String::new()
+            };
+            let cloud_session_url = (!cloud_session_id.is_empty())
+                .then(|| format!("https://app.devin.ai/sessions/{cloud_session_id}"));
+            let is_settled = !str_at(&menu_thread, "settledAt").is_empty();
             let can_stop_agent = get(&menu_thread, "parentThreadId").is_null()
                 && matches!(
                     str_at(session, "status"),
@@ -418,6 +429,46 @@ impl Native {
                             }),
                         ))
                     })
+                    .child({
+                        let tid_done = menu_tid.clone();
+                        row(
+                            "ctx-markdone",
+                            if is_settled {
+                                "Mark not done".to_string()
+                            } else {
+                                "Mark done".to_string()
+                            },
+                            Box::new(move |this, _w, cx| {
+                                let now = chrono::Utc::now()
+                                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                                if let Some(threads) = this
+                                    .snapshot
+                                    .as_mut()
+                                    .and_then(|snapshot| snapshot.get_mut("threads"))
+                                    .and_then(Value::as_array_mut)
+                                {
+                                    for thread in threads {
+                                        if str_at(thread, "id") == tid_done {
+                                            thread["settledAt"] = if is_settled {
+                                                Value::Null
+                                            } else {
+                                                json!(now)
+                                            };
+                                        }
+                                    }
+                                }
+                                this.dispatch_cmd(
+                                    json!({
+                                        "type": "thread.meta.update",
+                                        "commandId": uuid(),
+                                        "threadId": tid_done,
+                                        "isSettled": !is_settled,
+                                    }),
+                                    cx,
+                                );
+                            }),
+                        )
+                    })
                     .when(is_snoozed, |m| {
                         let tid_sc = menu_tid.clone();
                         m.child(row(
@@ -442,7 +493,7 @@ impl Native {
                         if is_snoozed { "Reschedule" } else { "Snooze" },
                         {
                             let mut yy = y;
-                            yy += 90.0
+                            yy += 120.0
                                 + if clear.is_some() { 30.0 } else { 0.0 }
                                 + if unread_stamp.is_some() { 30.0 } else { 0.0 }
                                 + if is_snoozed { 30.0 } else { 0.0 };
@@ -481,7 +532,7 @@ impl Native {
                             }),
                         ))
                     });
-                y += 93.0
+                y += 123.0
                     + if clear.is_some() { 30.0 } else { 0.0 }
                     + if unread_stamp.is_some() { 30.0 } else { 0.0 }
                     + 30.0
@@ -495,6 +546,15 @@ impl Native {
                         "ctx-open-term",
                         "Open Path in Terminal".to_string(),
                         Box::new(move |this, w, cx| this.open_terminal_at(path.clone(), w, cx)),
+                    ));
+                }
+                if let Some(url) = cloud_session_url.clone() {
+                    menu = menu.child(row(
+                        "ctx-open-cloud",
+                        "Open in Devin Cloud".to_string(),
+                        Box::new(move |_this, _w, cx| {
+                            cx.open_url(&url);
+                        }),
                     ));
                 }
                 menu = menu
@@ -679,6 +739,17 @@ impl Native {
                                         .text_color(theme.muted_foreground)
                                         .child("Path"),
                                 );
+                            }
+                            if let Some(url) = cloud_session_url.clone() {
+                                fly = fly.child(row(
+                                    "ctx-copy-cloud-link",
+                                    "Session link".to_string(),
+                                    Box::new(move |_this, _w, cx| {
+                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                            url.clone(),
+                                        ));
+                                    }),
+                                ));
                             }
                             let t_id = menu_tid.clone();
                             fly = fly.child(row(

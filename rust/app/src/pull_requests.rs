@@ -499,7 +499,10 @@ fn normalize_commits(commits: &Value) -> Vec<Value> {
     // gh flattens `commits` to a plain array of commit objects; the GraphQL
     // shape nests them one level deeper under `commit`. Accept both.
     let raw: Vec<&Value> = if commits.is_array() {
-        commits.as_array().map(|a| a.iter().collect()).unwrap_or_default()
+        commits
+            .as_array()
+            .map(|a| a.iter().collect())
+            .unwrap_or_default()
     } else {
         nodes(commits, "nodes")
     };
@@ -1893,6 +1896,60 @@ fn extract_json_array(text: &str) -> Option<Value> {
     None
 }
 
+/// Try local provider CLIs in order (or the one forced via
+/// SYNARA_REVIEW_PROVIDER). Returns the raw text when one produces
+/// parseable findings; `None` means fall back to Devin Cloud.
+fn cli_review_text(prompt: &str) -> Option<String> {
+    let forced = std::env::var("SYNARA_REVIEW_PROVIDER")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let candidates: [(&str, &str); 3] = [("claude", "-p"), ("codex", "exec"), ("gemini", "-p")];
+    for (bin, flag) in candidates {
+        if let Some(f) = &forced {
+            if f.trim() != bin {
+                continue;
+            }
+        }
+        let out = std::process::Command::new(bin)
+            .arg(flag)
+            .arg(prompt)
+            .output();
+        match out {
+            Ok(o) if o.status.success() => {
+                let text = String::from_utf8_lossy(&o.stdout).to_string();
+                if extract_json_array(&text).is_some() {
+                    return Some(text);
+                }
+                if forced.is_some() {
+                    return None;
+                }
+            }
+            _ => {
+                if forced.is_some() {
+                    return None;
+                }
+            }
+        }
+    }
+    None
+}
+
+fn review_finish_findings(key: &str, text: &str) -> bool {
+    let Some(findings) = extract_json_array(text) else {
+        return false;
+    };
+    let cleaned: Vec<Value> = findings
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|f| f.get("title").and_then(Value::as_str).is_some())
+        .take(40)
+        .collect();
+    review_store(key, json!({"status": "done", "findings": cleaned}));
+    true
+}
+
 fn run_review(cwd: String, sel: String, number: i64, key: String) {
     let args = [
         "pr".into(),
@@ -1924,6 +1981,18 @@ real bugs, \"informational\" for minor notes), \"path\" (file path), \"start_lin
 \"end_line\" (number), \"body\" (one paragraph explanation). If there are no defects, respond \
 with exactly [].\n\nDiff:\n{bounded}"
     );
+    if let Some(text) = cli_review_text(&prompt) {
+        if review_finish_findings(&key, &text) {
+            return;
+        }
+    }
+    let forced_cli = std::env::var("SYNARA_REVIEW_PROVIDER")
+        .ok()
+        .filter(|v| !v.trim().is_empty() && v.trim() != "devin");
+    if forced_cli.is_some() {
+        review_fail(&key, "The configured review provider produced no findings.");
+        return;
+    }
     let Some(api_key) = std::env::var("DEVIN_API_KEY")
         .ok()
         .or_else(|| std::env::var("DEVIN_API_TOKEN").ok())
@@ -1931,7 +2000,7 @@ with exactly [].\n\nDiff:\n{bounded}"
     else {
         review_fail(
             &key,
-            "AI review requires DEVIN_API_KEY in the backend environment.",
+            "AI review needs a local provider CLI (claude, codex or gemini) or DEVIN_API_KEY for Devin Cloud.",
         );
         return;
     };
@@ -2014,16 +2083,7 @@ with exactly [].\n\nDiff:\n{bounded}"
             })
             .collect::<Vec<_>>()
             .join("\n");
-        if let Some(findings) = extract_json_array(&devin_text) {
-            let cleaned: Vec<Value> = findings
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|f| f.get("title").and_then(Value::as_str).is_some())
-                .take(40)
-                .collect();
-            review_store(&key, json!({"status": "done", "findings": cleaned}));
+        if extract_json_array(&devin_text).is_some() && review_finish_findings(&key, &devin_text) {
             // best-effort cleanup of the cloud session
             let _ = client
                 .post(format!(

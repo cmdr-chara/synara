@@ -348,7 +348,7 @@ impl Native {
         self.pr_viewed_files = std::collections::HashSet::new();
         self.pr_file_states = Vec::new();
         self.pr_review = Value::Null;
-        self.pr_review_open = [true, true];
+        self.pr_review_open = [true, true, false];
         self.pr_actions_menu = None;
         self.pr_stack_menu = None;
         self.pr_confirm = None;
@@ -2484,14 +2484,8 @@ impl Native {
                 )
                 .into_any_element();
         }
-        let investigate: Vec<&Value> = findings
-            .iter()
-            .filter(|f| str_at(f, "severity") != "informational")
-            .collect();
-        let informational: Vec<&Value> = findings
-            .iter()
-            .filter(|f| str_at(f, "severity") == "informational")
-            .collect();
+        let investigate: Vec<&Value> = findings.iter().collect();
+        let informational: Vec<&Value> = Vec::new();
         let group = |label: &str,
                      tone: Hsla,
                      entries: Vec<&Value>,
@@ -2503,6 +2497,20 @@ impl Native {
                 .border_1()
                 .border_color(theme.border)
                 .rounded(px(8.));
+            let group_copy: String = entries
+                .iter()
+                .map(|f| {
+                    format!(
+                        "{} ({}:{}-{})",
+                        str_at(f, "title"),
+                        str_at(f, "path"),
+                        get(f, "start_line").as_i64().unwrap_or(0),
+                        get(f, "end_line").as_i64().unwrap_or(0)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let chevron = if open { "\u{25be}" } else { "\u{25b8}" };
             card = card.child(
                 h_flex()
                     .id(ElementId::Name(format!("pr-bugs-group-{slot}").into()))
@@ -2516,12 +2524,27 @@ impl Native {
                         this.pr_review_open[slot] = !this.pr_review_open[slot];
                         cx.notify();
                     }))
+                    .child(div().w(px(10.)).text_color(tone).child(chevron))
                     .child(
                         div()
                             .text_size(px(13.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(tone)
                             .child(format!("{} · {}", label, entries.len())),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id(ElementId::Name(format!("pr-bugs-copy-{slot}").into()))
+                            .cursor_pointer()
+                            .text_color(theme.muted_foreground)
+                            .on_click(cx.listener(move |_this, _e, _w, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    group_copy.clone(),
+                                ));
+                                cx.notify();
+                            }))
+                            .child(svg_icon(icons::COPY).size(px(13.))),
                     ),
             );
             if open {
@@ -2541,10 +2564,24 @@ impl Native {
                             .py_2()
                             .gap_1()
                             .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(str_at(f, "title").to_string()),
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(
+                                        svg_icon(if str_at(f, "severity") == "informational" {
+                                            icons::S_CIRCLE_INFO
+                                        } else {
+                                            icons::FLAG
+                                        })
+                                        .size(px(13.))
+                                        .text_color(theme.warning),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(str_at(f, "title").to_string()),
+                                    ),
                             )
                             .child(
                                 h_flex()
@@ -2590,6 +2627,10 @@ impl Native {
                 1,
                 cx,
             ));
+        }
+        for (label, slot) in [("Fixed", 1usize), ("Invalidated", 2usize)] {
+            let empty: Vec<&Value> = Vec::new();
+            page = page.child(group(label, muted, empty, false, slot, cx));
         }
         page.into_any_element()
     }
@@ -2642,11 +2683,10 @@ impl Native {
             page = page.child(
                 h_flex()
                     .w_full()
-                    .border_1()
+                    .border_b_1()
                     .border_color(theme.border)
-                    .rounded(px(8.))
-                    .px_3()
-                    .py_2()
+                    .px_2()
+                    .py_2p5()
                     .gap_2()
                     .items_center()
                     .child(

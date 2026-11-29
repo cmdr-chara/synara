@@ -363,11 +363,11 @@ fn is_public_http_host(host: &str) -> bool {
     true
 }
 
-async fn resolves_public(host: &str) -> Option<std::net::SocketAddr> {
+async fn resolves_public(host: &str) -> Option<Vec<std::net::SocketAddr>> {
     let Ok(addrs) = tokio::net::lookup_host((host, 443)).await else {
         return None;
     };
-    let mut first = None;
+    let mut pinned = Vec::new();
     for addr in addrs {
         let public = match addr.ip() {
             std::net::IpAddr::V4(ip) => ipv4_public(ip),
@@ -376,9 +376,9 @@ async fn resolves_public(host: &str) -> Option<std::net::SocketAddr> {
         if !public {
             return None;
         }
-        first.get_or_insert(addr);
+        pinned.push(addr);
     }
-    first
+    (!pinned.is_empty()).then_some(pinned)
 }
 
 async fn fetch_image(
@@ -434,20 +434,25 @@ async fn fetch_favicon_for_host(host: &str) -> Option<(Vec<u8>, String)> {
         return Some(hit);
     }
     if is_public_http_host(host) {
-        if let Some(addr) = resolves_public(host).await {
-            let pinned = reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .resolve(host, addr)
-                .build()
-                .ok()?;
-            if let Some(hit) = fetch_image(
-                &pinned,
-                &format!("https://{host}/favicon.ico"),
-                Duration::from_secs(3),
-            )
-            .await
-            {
-                return Some(hit);
+        if let Some(addrs) = resolves_public(host).await {
+            for addr in addrs {
+                let Some(pinned) = reqwest::Client::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .resolve(host, addr)
+                    .build()
+                    .ok()
+                else {
+                    continue;
+                };
+                if let Some(hit) = fetch_image(
+                    &pinned,
+                    &format!("https://{host}/favicon.ico"),
+                    Duration::from_secs(3),
+                )
+                .await
+                {
+                    return Some(hit);
+                }
             }
         }
     }

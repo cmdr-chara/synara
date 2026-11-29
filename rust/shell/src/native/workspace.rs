@@ -1290,7 +1290,9 @@ impl Native {
                         },
                         quiet,
                         scale: window.scale_factor(),
-                        alpha_scale: 1.0,
+                        // Light mode uses the same upstream field with a lighter touch:
+                        // full-strength orange ink overwhelms the foreground content.
+                        alpha_scale: if dark { 1.0 } else { 0.78 },
                     };
                     self.backdrop_img = crate::backdrop::build_backdrop_image_cached(&spec);
                     self.backdrop_haze_img = None;

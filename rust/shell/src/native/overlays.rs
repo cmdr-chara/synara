@@ -4730,14 +4730,14 @@ impl Native {
 
             let cbox = |state: u8| {
                 div()
-                    .size(px(14.))
+                    .size(px(16.))
                     .flex_none()
-                    .rounded(px(3.))
+                    .rounded(px(4.))
                     .border_1()
                     .border_color(if state > 0 {
                         theme.accent
                     } else {
-                        theme.border
+                        theme.muted_foreground.opacity(0.45)
                     })
                     .bg(if state > 0 {
                         theme.accent
@@ -4759,12 +4759,12 @@ impl Native {
             };
 
             let mut card = v_flex()
-                .w(px(520.))
-                .max_h(px(640.))
+                .w(px(640.))
+                .max_h(px(680.))
                 .bg(theme.popover)
                 .border_1()
                 .border_color(theme.border)
-                .rounded_lg()
+                .rounded_xl()
                 .shadow_lg()
                 .overflow_hidden()
                 .on_mouse_down(
@@ -4773,8 +4773,9 @@ impl Native {
                 )
                 .child(
                     h_flex()
-                        .px(px(20.))
+                        .px(px(24.))
                         .pt(px(20.))
+                        .pb(px(16.))
                         .items_start()
                         .child(
                             v_flex()
@@ -4782,13 +4783,12 @@ impl Native {
                                 .flex_1()
                                 .child(
                                     div()
-                                        .text_size(px(16.))
+                                        .text_size(px(17.))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .child("Import projects"),
+                                        .child("Import conversations"),
                                 )
                                 .child(div().text_sm().text_color(theme.muted_foreground).child(
-                                    "Continue your Codex, Claude Code and Devin Cloud \
-                                             conversations in Synara.",
+                                    "Bring existing Codex, Claude Code and Devin Cloud work into Synara.",
                                 )),
                         )
                         .child(
@@ -4814,9 +4814,16 @@ impl Native {
                         ),
                 );
 
-            let mut body = v_flex().px(px(20.)).pt(px(14.)).pb(px(12.)).gap(px(12.));
+            let mut body = v_flex().px(px(24.)).pt(px(16.)).pb(px(16.)).gap(px(14.));
+            body = body.child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.muted_foreground)
+                    .child("Sources"),
+            );
             // provider chips + scan button
-            let mut chips = h_flex().gap(px(6.)).items_center();
+            let mut chips = h_flex().gap(px(8.)).items_center();
             for (pid, plabel) in [
                 ("codex", "Codex"),
                 ("claudeAgent", "Claude Code"),
@@ -4827,14 +4834,29 @@ impl Native {
                 chips = chips.child(
                     h_flex()
                         .id(ElementId::Name(format!("imp-prov-{pid}").into()))
-                        .h(px(30.))
-                        .px(px(10.))
-                        .gap(px(7.))
+                        .h(px(32.))
+                        .px(px(11.))
+                        .gap(px(8.))
                         .items_center()
-                        .rounded(px(8.))
+                        .rounded(px(9.))
                         .border_1()
-                        .border_color(theme.border)
-                        .when(on, |s| s.bg(theme.secondary))
+                        .border_color(if on {
+                            theme.accent.opacity(0.45)
+                        } else {
+                            theme.border
+                        })
+                        .bg(if on {
+                            theme.accent.opacity(0.08)
+                        } else {
+                            rgba(0x00000000).into()
+                        })
+                        .hover(|s| {
+                            if on {
+                                s.bg(theme.accent.opacity(0.12))
+                            } else {
+                                s.bg(theme.secondary)
+                            }
+                        })
                         .text_color(if on {
                             theme.foreground
                         } else {
@@ -4862,7 +4884,7 @@ impl Native {
             chips = chips.child(div().flex_1());
             chips = chips.child(
                 Button::new("imp-scan")
-                    .ghost()
+                    .outline()
                     .label(if dlg.scanning {
                         "Finding projects\u{2026}"
                     } else if dlg.catalog.is_some() {
@@ -4882,10 +4904,6 @@ impl Native {
                     })),
             );
             body = body.child(chips);
-            body = body.child(div().text_sm().text_color(theme.muted_foreground).child(
-                "Projects keep their existing folders and conversations \
-                         are copied into Synara.",
-            ));
             if let Some(err) = dlg.error.clone() {
                 body = body.child(div().text_sm().text_color(theme.danger).child(err));
             }
@@ -4918,9 +4936,9 @@ impl Native {
                                 .min_w(px(140.))
                                 .border_1()
                                 .border_color(theme.border)
-                                .rounded(px(6.))
-                                .px_2()
-                                .h(px(28.))
+                                .rounded(px(8.))
+                                .px(px(10.))
+                                .h(px(32.))
                                 .child(Input::new(&dlg.search).appearance(false)),
                         )
                         .child(
@@ -4972,11 +4990,11 @@ impl Native {
                 let mut list = v_flex()
                     .id("imp-list")
                     .min_h_0()
-                    .max_h(px(300.))
+                    .max_h(px(320.))
                     .overflow_y_scroll()
                     .border_1()
                     .border_color(theme.border)
-                    .rounded_lg();
+                    .rounded_xl();
                 if visible.is_empty() {
                     list = list.child(
                         div()
@@ -5025,12 +5043,20 @@ impl Native {
                     let pk_t = pk.clone();
                     let mut row = h_flex()
                         .id(ElementId::Name(format!("imp-proj-{pi}").into()))
-                        .px(px(12.))
-                        .py(px(9.))
-                        .gap(px(10.))
+                        .px(px(14.))
+                        .py(px(11.))
+                        .gap(px(12.))
                         .items_center()
                         .cursor_pointer()
                         .hover(|s| s.bg(theme.secondary))
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            if let Some(d) = this.import_dlg.as_mut() {
+                                if !d.expanded.remove(&pk_t) {
+                                    d.expanded.insert(pk_t.clone());
+                                }
+                            }
+                            cx.notify();
+                        }))
                         .child(
                             div()
                                 .id(ElementId::Name(format!("imp-pcb-{pi}").into()))
@@ -5058,24 +5084,33 @@ impl Native {
                                 .id(ElementId::Name(format!("imp-ptl-{pi}").into()))
                                 .flex_1()
                                 .gap(px(1.))
-                                .child(div().text_sm().child(pt))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_ellipsis()
+                                        .child(pt),
+                                )
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(theme.muted_foreground)
+                                        .text_ellipsis()
                                         .child(root),
-                                )
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    if let Some(d) = this.import_dlg.as_mut() {
-                                        if !d.expanded.remove(&pk_t) {
-                                            d.expanded.insert(pk_t.clone());
-                                        }
-                                    }
-                                    cx.notify();
-                                })),
+                                ),
                         )
                         .child(
                             div()
+                                .h(px(22.))
+                                .px(px(8.))
+                                .rounded_full()
+                                .bg(if dir_ok {
+                                    theme.secondary
+                                } else {
+                                    theme.danger.opacity(0.10)
+                                })
+                                .flex()
+                                .items_center()
                                 .text_xs()
                                 .text_color(if dir_ok {
                                     theme.muted_foreground
@@ -5112,9 +5147,11 @@ impl Native {
                         .flex_none(),
                     );
 
-                    let mut card_el = v_flex().child(row);
+                    let mut card_el = v_flex()
+                        .when(pi > 0, |s| s.border_t_1().border_color(theme.border))
+                        .child(row);
                     if expanded {
-                        let mut tl = v_flex().pb(px(8.)).pl(px(36.)).pr(px(12.)).gap(px(2.));
+                        let mut tl = v_flex().pb(px(10.)).pl(px(40.)).pr(px(14.)).gap(px(3.));
                         for (ti, t) in threads.iter().enumerate() {
                             let tk = str_at(t, "key");
                             let key = import_item_key(&pk, Some(tk));
@@ -5124,11 +5161,26 @@ impl Native {
                             let done = matches!(dlg.outcomes.get(&key), Some(None));
                             let sel = dlg.selected.contains(&key);
                             let key_c = key.clone();
+                            let key_row = key.clone();
                             let mut trow = h_flex()
                                 .id(ElementId::Name(format!("imp-th-{pi}-{ti}").into()))
-                                .py(px(4.))
-                                .gap(px(8.))
-                                .items_center();
+                                .py(px(5.))
+                                .gap(px(9.))
+                                .items_center()
+                                .rounded_md()
+                                .when(selectable && !done, |s| {
+                                    s.cursor_pointer().hover(|s| s.bg(theme.secondary))
+                                })
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    if selectable && !done {
+                                        if let Some(d) = this.import_dlg.as_mut() {
+                                            if !d.selected.remove(&key_row) {
+                                                d.selected.insert(key_row.clone());
+                                            }
+                                        }
+                                        cx.notify();
+                                    }
+                                }));
                             if selectable && !done {
                                 trow = trow.child(
                                     div()
@@ -5156,6 +5208,7 @@ impl Native {
                                 div()
                                     .flex_1()
                                     .text_sm()
+                                    .text_ellipsis()
                                     .when(done || imported, |s| {
                                         s.text_color(theme.muted_foreground)
                                     })
@@ -5250,23 +5303,33 @@ impl Native {
                 body = body.child(list);
 
                 // footer: counts, progress, failures, action buttons
-                let mut footer = v_flex().gap(px(8.)).pt(px(4.));
-                footer = footer.child(div().text_sm().text_color(theme.muted_foreground).child(
-                    format!(
-                        "{conv_n} conversation{} in {proj_n} project{} \
-                             selected · History shows text messages; tool \
-                             details may be incomplete.",
-                        if conv_n == 1 { "" } else { "s" },
-                        if proj_n == 1 { "" } else { "s" },
-                    ),
-                ));
+                let mut footer = v_flex()
+                    .gap(px(9.))
+                    .pt(px(12.))
+                    .border_t_1()
+                    .border_color(theme.border);
+                footer = footer.child(
+                    v_flex()
+                        .gap(px(2.))
+                        .child(div().text_sm().child(format!(
+                            "{conv_n} conversation{} in {proj_n} project{} selected",
+                            if conv_n == 1 { "" } else { "s" },
+                            if proj_n == 1 { "" } else { "s" },
+                        )))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("Imported history includes text messages; tool details may be incomplete."),
+                        ),
+                );
                 if let Some((i, total, title)) = dlg.progress.clone() {
                     footer =
                         footer.child(div().text_sm().text_color(theme.muted_foreground).child(
                             if dlg.running {
                                 format!("Importing {i} of {total}: {title}")
                             } else {
-                                format!("\u{2713} {total} imported or already present.")
+                                format!("\u{2713} {total} imported or already present")
                             },
                         ));
                 }
@@ -5323,9 +5386,14 @@ impl Native {
                         Button::new("imp-run")
                             .primary()
                             .label(if dlg.progress.is_some() {
-                                "Import remaining"
+                                "Import remaining".to_string()
+                            } else if conv_n > 0 {
+                                format!(
+                                    "Import {conv_n} conversation{}",
+                                    if conv_n == 1 { "" } else { "s" }
+                                )
                             } else {
-                                "Import selected"
+                                "Import selected".to_string()
                             })
                             .on_click(cx.listener(|this, _ev, _w, cx| this.import_run(false, cx))),
                     );
@@ -5334,15 +5402,68 @@ impl Native {
                 body = body.child(footer);
             } else if dlg.scanning {
                 body = body.child(
-                    div()
-                        .py(px(24.))
-                        .flex()
+                    v_flex()
+                        .py(px(32.))
+                        .gap(px(8.))
                         .items_center()
                         .justify_center()
-                        .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .child("Scanning for projects\u{2026}"),
+                        .child(
+                            div()
+                                .size(px(36.))
+                                .rounded_full()
+                                .bg(theme.accent.opacity(0.08))
+                                .text_color(theme.accent)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(svg_icon(icons::IMPORT).size(px(17.))),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child("Scanning for projects\u{2026}"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("Looking through the selected sources."),
+                        ),
                 );
+            } else {
+                body =
+                    body.child(
+                        v_flex()
+                            .py(px(30.))
+                            .px(px(20.))
+                            .gap(px(8.))
+                            .items_center()
+                            .justify_center()
+                            .border_1()
+                            .border_color(theme.border)
+                            .rounded_xl()
+                            .child(
+                                div()
+                                    .size(px(38.))
+                                    .rounded_full()
+                                    .bg(theme.accent.opacity(0.08))
+                                    .text_color(theme.accent)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(svg_icon(icons::IMPORT).size(px(18.))),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child("Choose sources, then scan"),
+                            )
+                            .child(div().text_xs().text_color(theme.muted_foreground).child(
+                                "Synara will list projects and conversations you can copy.",
+                            )),
+                    );
             }
 
             card = card.child(body);

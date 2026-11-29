@@ -1900,9 +1900,21 @@ fn extract_json_array(text: &str) -> Option<Value> {
 /// SYNARA_REVIEW_PROVIDER). Returns the raw text when one produces
 /// parseable findings; `None` means fall back to Devin Cloud.
 fn cli_review_text(prompt: &str) -> Option<String> {
+    let setting = crate::server_settings::current()
+        .get("reviewProvider")
+        .and_then(Value::as_str)
+        .unwrap_or("auto")
+        .to_string();
     let forced = std::env::var("SYNARA_REVIEW_PROVIDER")
         .ok()
-        .filter(|v| !v.trim().is_empty());
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| {
+            if setting == "auto" || setting.trim().is_empty() {
+                None
+            } else {
+                Some(setting)
+            }
+        });
     let candidates: [(&str, &str); 3] = [("claude", "-p"), ("codex", "exec"), ("gemini", "-p")];
     for (bin, flag) in candidates {
         if let Some(f) = &forced {

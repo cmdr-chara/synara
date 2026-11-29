@@ -1578,6 +1578,7 @@ pub struct Native {
     visited_threads: std::collections::HashMap<String, String>,
     /// Upstream keepAwakeMode setting: 0 on, 1 agent, 2 off.
     keep_awake_mode: usize,
+    review_provider: usize,
     notification_primed: bool,
     notification_states: std::collections::HashMap<String, (bool, bool)>,
     notification_keys: std::collections::HashSet<String>,
@@ -3636,6 +3637,7 @@ impl Native {
                 dismissed_status: std::collections::HashMap::new(),
                 visited_threads: std::collections::HashMap::new(),
                 keep_awake_mode: 2,
+                review_provider: 0,
                 notification_primed: false,
                 notification_states: std::collections::HashMap::new(),
                 notification_keys: std::collections::HashSet::new(),
@@ -6044,6 +6046,13 @@ pub fn native_hydrate_settings(this: &mut Native, cx: &mut Context<Native>) {
         "always" | "on" => 0,
         "agent" => 1,
         _ => 2,
+    };
+    this.review_provider = match str_at(app, "reviewProvider") {
+        "claude" => 1,
+        "codex" => 2,
+        "gemini" => 3,
+        "devin" => 4,
+        _ => 0,
     };
     // Sidebar UI state (upstream localStorage mirrors): dismissed
     // status keys + last-visited stamps drive pill suppression.

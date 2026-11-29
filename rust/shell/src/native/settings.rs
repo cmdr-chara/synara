@@ -952,6 +952,30 @@ impl Native {
         .detach();
     }
 
+    /// AI review provider picker: writes settings.reviewProvider
+    /// ("auto" | "claude" | "codex" | "gemini" | "devin").
+    pub(super) fn set_review_provider(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.review_provider = i;
+        let mode = ["auto", "claude", "codex", "gemini", "devin"][i.min(4)];
+        if let Some(obj) =
+            get_mut(&mut self.settings_data, "settings").and_then(|s| s.as_object_mut())
+        {
+            obj.insert("reviewProvider".to_string(), json!(mode));
+        }
+        cx.notify();
+        let cell = self.client.clone();
+        let payload = json!({"reviewProvider": mode});
+        cx.spawn(async move |_this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor()
+                .spawn(async move {
+                    let _ =
+                        ensure_client(&cell).and_then(|c| c.call("server.updateSettings", payload));
+                })
+                .await;
+        })
+        .detach();
+    }
+
     /// Upstream keepAwakeStatusLabel: "<Mode> · <Active|Idle>".
     pub(super) fn keep_awake_status(&self) -> String {
         let active = self.keep_awake_mode == 0

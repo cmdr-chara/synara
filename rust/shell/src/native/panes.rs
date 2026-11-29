@@ -2185,6 +2185,8 @@ impl Native {
                             .child(srow("Add Synara attribution", "Adds a \"Created with Synara\" link to the end of pull request descriptions that Synara creates. Commits and branch names are never changed.", toggle(true)))
                             .child(divider())
                             .child(srow("Git writing model", "Used for generated commit messages, PR titles, and branch names.", select_pill("GPT-6 Luna".into(), None)))
+                            .child(divider())
+                            .child(srow("Review provider", "Agent used for pull request AI reviews. Auto tries local CLI providers first and falls back to Devin Cloud.", Self::seg_pick(window, cx, "seg-reviewprovider", "Review provider", &["Auto", "Claude", "Codex", "Gemini", "Devin"], self.review_provider, &theme, Self::set_review_provider)))
                             .into_any_element(),
                     )))
                     .child(lgroup("Custom models", card(

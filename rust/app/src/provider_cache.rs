@@ -1625,6 +1625,86 @@ fn prewarm_thread(payload: &Value) -> Result<Value, WsErr> {
     Ok(json!({"started": started}))
 }
 
+/// Upstream #2341: SYNARA_PROVIDER_SESSION_REAPER_MS — milliseconds a
+/// provider session may sit inactive before the five-minute sweep stops it.
+/// Unset or invalid values use the 30-minute default; zero or negative
+/// disables the sweep entirely.
+fn reaper_threshold_ms() -> Option<i64> {
+    const DEFAULT: i64 = 1_800_000;
+    match std::env::var("SYNARA_PROVIDER_SESSION_REAPER_MS") {
+        Ok(raw) => match raw.trim().parse::<i64>() {
+            Ok(n) if n <= 0 => None,
+            Ok(n) => Some(n),
+            Err(_) => Some(DEFAULT),
+        },
+        Err(_) => Some(DEFAULT),
+    }
+}
+
+/// One sweep: stop every idle runtime session whose projection row has been
+/// untouched past the threshold. Threads with an active turn anywhere are
+/// skipped exactly like the on-demand stop command.
+fn run_session_reaper_sweep() {
+    let Some(threshold_ms) = reaper_threshold_ms() else {
+        return;
+    };
+    let Ok(conn) = crate::orchestration_engine::open_state_rw() else {
+        return;
+    };
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let cutoff = crate::projects_fileops::iso8601(
+        now_secs.saturating_sub((threshold_ms / 1000).max(0) as u64),
+    );
+    let mut stmt = match conn.prepare(
+        "SELECT s.thread_id, s.provider_name FROM projection_thread_sessions s              JOIN projection_threads t ON t.thread_id = s.thread_id              WHERE s.status IN ('ready','running','connecting')                AND s.active_turn_id IS NULL                AND s.updated_at < ?1                AND t.parent_thread_id IS NULL                AND t.deleted_at IS NULL",
+    ) {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let rows: Vec<(String, String)> = stmt
+        .query_map(rusqlite::params![cutoff], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+            ))
+        })
+        .map(|q| q.filter_map(|r| r.ok()).collect())
+        .unwrap_or_default();
+    for (thread_id, provider) in rows {
+        if crate::claude_runner::has_running_turn(&thread_id)
+            || crate::acp_runner::has_running_turn(&thread_id)
+            || crate::opencode_runner::has_running_turn(&thread_id)
+            || crate::pi_runner::has_running_turn(&thread_id)
+            || crate::codex_runner::has_running_turn(&thread_id)
+        {
+            continue;
+        }
+        match provider.as_str() {
+            "opencode" => crate::opencode_runner::drop_thread_resources(&thread_id),
+            "pi" => crate::pi_runner::drop_thread_resources(&thread_id),
+            "codex" => crate::codex_runner::drop_thread_resources(&thread_id),
+            "claudeAgent" => crate::claude_runner::drop_thread_resources(&thread_id),
+            "devin" | "devinCloud" | "omp" | "cursor" | "grok" | "droid" | "antigravity" => {
+                crate::acp_runner::drop_thread_resources(&thread_id)
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Starts the five-minute reaper loop alongside the attachment cleanup worker.
+pub fn start_session_reaper() {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+            run_session_reaper_sweep();
+        }
+    });
+}
+
 fn stop_idle_runtime_session(payload: &Value) -> Result<Value, WsErr> {
     let thread_id = payload
         .get("threadId")

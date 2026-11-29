@@ -332,6 +332,7 @@ async fn main() {
         auth_http::seed_bootstrap_credential();
         hosts::restore_desired_connections();
         attachments_http::start_cleanup_worker();
+        provider_cache::start_session_reaper();
         automation_executor::start();
         let resumed = orchestration_engine::consume_quit_resume_record();
         if resumed > 0 {

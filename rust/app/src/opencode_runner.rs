@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use rusqlite::params;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::acp_runner::{
     append_activity, append_assistant_text, err, session_set_event, set_session, set_turn_state,
@@ -55,6 +55,52 @@ fn drop_parked(parked: ParkedOpenCode) {
         let _ = child.kill();
         let _ = child.wait();
     }
+}
+
+
+/// Upstream #2349: opencode task subagents run as child sessions on the same
+/// server; their SSE events carry the child sessionID. The first event seen
+/// for an unknown child session materializes a real native child thread under
+/// the parent so it appears in the Subagents pane, and its text is routed
+/// there instead of the parent transcript.
+fn ensure_subagent_thread(
+    parent_thread_id: &str,
+    child_session_id: &str,
+) -> Option<(String, String)> {
+    let conn = open_state_rw().ok()?;
+    let (project_id, model_sel, runtime_mode, working_dir): (String, String, String, String) = conn
+        .query_row(
+            "SELECT project_id, model_selection_json, runtime_mode, working_directory              FROM projection_threads WHERE thread_id = ?1",
+            params![parent_thread_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .ok()?;
+    drop(conn);
+    let child_thread_id = uuid_v4();
+    let short: String = child_session_id.chars().take(8).collect();
+    let now = iso_now_ms();
+    let model_selection: Value =
+        serde_json::from_str(&model_sel).unwrap_or_else(|_| crate::orchestration_engine::default_model_selection());
+    let mut command = Map::new();
+    command.insert("type".into(), json!("thread.create"));
+    command.insert("commandId".into(), json!(uuid_v4()));
+    command.insert("threadId".into(), json!(child_thread_id));
+    command.insert("projectId".into(), json!(project_id));
+    command.insert("title".into(), json!(format!("Subagent {short}")));
+    command.insert("createdAt".into(), json!(now));
+    command.insert("parentThreadId".into(), json!(parent_thread_id));
+    command.insert("creationSource".into(), json!("subagent"));
+    command.insert("sourceThreadId".into(), json!(parent_thread_id));
+    command.insert("subagentNickname".into(), json!(format!("Subagent {short}")));
+    command.insert("subagentAgentId".into(), json!("opencode"));
+    command.insert("modelSelection".into(), model_selection);
+    command.insert("runtimeMode".into(), json!(if runtime_mode.is_empty() { "full-access".to_string() } else { runtime_mode }));
+    command.insert("interactionMode".into(), json!("default"));
+    if !working_dir.is_empty() {
+        command.insert("workingDirectory".into(), json!(working_dir));
+    }
+    crate::orchestration_engine::thread_create(&command).ok()?;
+    Some((child_thread_id.clone(), uuid_v4()))
 }
 
 fn take_parked(thread_id: &str, launch_key: &str) -> Option<ParkedOpenCode> {
@@ -2485,6 +2531,9 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
 
         let mut text_buf = String::new();
         let mut last_flush = std::time::Instant::now();
+        // child session id -> (child thread id, child message id, buffered text)
+        let mut subagents: std::collections::HashMap<String, (String, String, String)> =
+            std::collections::HashMap::new();
         let mut reader = BufReader::new(sse);
         // Skip HTTP headers.
         let mut header_line = String::new();
@@ -2522,6 +2571,15 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                 .and_then(Value::as_str)
                 .or_else(|| v.pointer("/properties/type").and_then(Value::as_str))
                 .unwrap_or("");
+            let ev_session = v
+                .pointer("/properties/sessionID")
+                .and_then(Value::as_str)
+                .or_else(|| v.pointer("/properties/info/sessionID").and_then(Value::as_str))
+                .or_else(|| v.pointer("/properties/part/sessionID").and_then(Value::as_str))
+                .or_else(|| v.pointer("/data/sessionID").and_then(Value::as_str))
+                .unwrap_or("");
+            let child_of = (!ev_session.is_empty() && ev_session != session_id.as_str())
+                .then_some(ev_session);
             match event_type {
                 "message.part.delta" | "session.text.delta" => {
                     if let Some(d) = v
@@ -2530,7 +2588,23 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                         .or_else(|| v.pointer("/properties/part/text").and_then(Value::as_str))
                         .or_else(|| v.pointer("/data/delta").and_then(Value::as_str))
                     {
-                        text_buf.push_str(d);
+                        if let Some(child_session) = child_of {
+                            if !subagents.contains_key(child_session) {
+                                if let Some(ids) =
+                                    ensure_subagent_thread(thread_id, child_session)
+                                {
+                                    subagents.insert(
+                                        child_session.to_string(),
+                                        (ids.0, ids.1, String::new()),
+                                    );
+                                }
+                            }
+                            if let Some(entry) = subagents.get_mut(child_session) {
+                                entry.2.push_str(d);
+                            }
+                        } else {
+                            text_buf.push_str(d);
+                        }
                     }
                 }
                 "permission.asked" if protocol == OpenCodeProtocol::V2 => {
@@ -2571,16 +2645,28 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                 }
                 _ => {}
             }
-            if !text_buf.is_empty() && last_flush.elapsed().as_millis() >= 200 {
+            let dirty_child = subagents.values().any(|e| !e.2.is_empty());
+            if (!text_buf.is_empty() || dirty_child) && last_flush.elapsed().as_millis() >= 200 {
                 if let Ok(c) = open_state_rw() {
-                    let _ = append_assistant_text(
-                        &c,
-                        thread_id,
-                        &assistant_msg_id,
-                        &turn_id,
-                        &text_buf,
-                        true,
-                    );
+                    if !text_buf.is_empty() {
+                        let _ = append_assistant_text(
+                            &c,
+                            thread_id,
+                            &assistant_msg_id,
+                            &turn_id,
+                            &text_buf,
+                            true,
+                        );
+                    }
+                    for entry in subagents.values_mut() {
+                        if !entry.2.is_empty() {
+                            let child_turn = format!("subagent-{}", entry.0);
+                            let _ = append_assistant_text(
+                                &c, &entry.0, &entry.1, &child_turn, &entry.2, true,
+                            );
+                            entry.2.clear();
+                        }
+                    }
                 }
                 text_buf.clear();
                 last_flush = std::time::Instant::now();
@@ -2598,6 +2684,16 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                 );
             }
             let _ = append_assistant_text(&c, thread_id, &assistant_msg_id, &turn_id, "", false);
+            for entry in subagents.values_mut() {
+                let child_turn = format!("subagent-{}", entry.0);
+                if !entry.2.is_empty() {
+                    let _ = append_assistant_text(
+                        &c, &entry.0, &entry.1, &child_turn, &entry.2, true,
+                    );
+                    entry.2.clear();
+                }
+                let _ = append_assistant_text(&c, &entry.0, &entry.1, &child_turn, "", false);
+            }
         }
         Ok(terminal.to_string())
     })();

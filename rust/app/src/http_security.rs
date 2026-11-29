@@ -67,6 +67,15 @@ pub(crate) fn request_host_is_loopback(headers: &HeaderMap) -> bool {
     loopback_host_name(&host)
 }
 
+pub(crate) fn remote_resource_token() -> &'static str {
+    static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TOKEN.get_or_init(|| {
+        let mut bytes = [0u8; 32];
+        rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut bytes);
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    })
+}
+
 fn json_unauthorized() -> Response {
     (
         StatusCode::UNAUTHORIZED,
@@ -103,6 +112,19 @@ pub(crate) fn authorize_http_request(
         return Err(forbidden());
     }
     if request_host_is_loopback(headers) && !crate::ws_relay::websocket_auth_required() {
+        return Ok(None);
+    }
+    if request_host_is_loopback(headers)
+        && headers
+            .get("x-synara-remote-resource-token")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|token| {
+                crate::auth_sessions::timing_safe_equal(
+                    token.as_bytes(),
+                    remote_resource_token().as_bytes(),
+                )
+            })
+    {
         return Ok(None);
     }
     crate::auth_http::authenticate(headers)

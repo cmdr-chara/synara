@@ -5695,10 +5695,10 @@ fn auto_runtime_issue(runtime_mode: &str, model_sel: &Value) -> Option<String> {
         .get("provider")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let supported = provider == "codex" || provider == "claudeAgent";
+    let supported = provider == "codex" || provider == "claudeAgent" || provider == "devin";
     if !supported {
         return Some(format!(
-            "Provider \"{provider}\" does not support Auto runtime mode. Auto is available only for Codex and Claude Code."
+            "Provider \"{provider}\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code and Devin."
         ));
     }
     if provider == "claudeAgent"
@@ -10084,5 +10084,26 @@ mod import_finalization_tests {
         ]);
         assert_eq!(rows[0].2.as_deref(), Some("2026-01-01T00:00:00.000Z"));
         assert_eq!(rows[1].2.as_deref(), Some("2026-01-01T00:00:01.000Z"));
+    }
+}
+
+#[cfg(test)]
+mod runtime_mode_tests {
+    use super::*;
+
+    #[test]
+    fn devin_auto_is_supported_but_other_acp_providers_fail_closed() {
+        for (provider, expected) in [
+            ("devin", false),
+            ("codex", false),
+            ("claudeAgent", false),
+            ("omp", true),
+        ] {
+            let issue = auto_runtime_issue(
+                "auto",
+                &json!({"provider": provider, "supportsAutoMode": true}),
+            );
+            assert_eq!(issue.is_some(), expected, "{provider}: {issue:?}");
+        }
     }
 }

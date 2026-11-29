@@ -2670,10 +2670,10 @@ fn auto_pick_option(v: &Value) -> Option<Value> {
 
 // Port of upstream resolveRequestedModeId (DevinAdapter): pick the ACP
 // session mode matching the thread's runtime/interaction mode.
-// plan -> ["plan", "architect"], approval-required -> ["accept-edits",
-// "code"] with an "ask everytime" fallback, otherwise -> ["bypass",
-// "full access"]. Exact normalized match first, then whole-token;
-// plan only ever takes the exact match (fail-closed).
+// plan -> ["plan", "architect"], approval-required/Devin auto -> smart
+// with accept-edits/code and "ask everytime" fallbacks, otherwise ->
+// ["bypass", "full access"]. Exact normalized match first, then
+// whole-token; plan only ever takes the exact match (fail-closed).
 fn acp_mode_norm(s: &str) -> String {
     s.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
@@ -2708,9 +2708,9 @@ fn resolve_acp_mode(
     runtime_mode: &str,
     interaction_mode: &str,
 ) -> Result<Option<String>, String> {
-    if runtime_mode == "auto" {
+    if runtime_mode == "auto" && provider != "devin" {
         return Err(format!(
-            "Provider \"{provider}\" does not support Auto runtime mode. Auto is available only for Codex and Claude Code."
+            "Provider \"{provider}\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code and Devin."
         ));
     }
     let modes = mode_state
@@ -2723,10 +2723,16 @@ fn resolve_acp_mode(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    let supervised =
+        runtime_mode == "approval-required" || (provider == "devin" && runtime_mode == "auto");
     let required_by = if interaction_mode == "plan" {
         Some("plan interaction mode")
-    } else if runtime_mode == "approval-required" {
-        Some("runtime mode \"approval-required\"")
+    } else if supervised {
+        Some(if runtime_mode == "auto" {
+            "runtime mode \"auto\""
+        } else {
+            "runtime mode \"approval-required\""
+        })
     } else {
         None
     };
@@ -2740,9 +2746,13 @@ fn resolve_acp_mode(
     }
     let target = if interaction_mode == "plan" {
         acp_mode_matches(&modes, &["plan", "architect"], false)
-    } else if runtime_mode == "approval-required" {
-        acp_mode_matches(&modes, &["accept-edits", "code"], true)
-            .or_else(|| acp_mode_matches(&modes, &["ask everytime", "ask every time"], true))
+    } else if supervised {
+        // Devin's Smart mode is its native reviewer. Falling back to Accept
+        // Edits or Ask Everytime only adds prompts; never fall through to bypass.
+        acp_mode_matches(&modes, &["smart"], false)
+            .or_else(|| acp_mode_matches(&modes, &["accept-edits", "code"], false))
+            .or_else(|| acp_mode_matches(&modes, &["ask everytime", "ask every time"], false))
+            .or_else(|| acp_mode_matches(&modes, &["accept-edits", "code"], true))
     } else {
         acp_mode_matches(&modes, &["bypass", "full access"], true)
     };
@@ -3116,6 +3126,23 @@ fn run_turn(
                 .unwrap_or_default();
             match resolve_acp_mode(provider, &mode_state, &ctx_mode.0, &ctx_mode.1) {
                 Ok(Some(mode_id)) => {
+                    if provider == "devin"
+                        && matches!(ctx_mode.0.as_str(), "approval-required" | "auto")
+                        && acp_mode_norm(&mode_id) != "smart"
+                    {
+                        let summary = format!(
+                            "Devin Smart mode is not available in this session (running in \"{mode_id}\" instead), so approval prompts may be more frequent. Update the Devin CLI to get Smart approvals."
+                        );
+                        let _ = append_activity(
+                            &conn,
+                            thread_id,
+                            &turn_id,
+                            "warning",
+                            "runtime",
+                            &summary,
+                            &json!({"provider": provider, "mode": mode_id}),
+                        );
+                    }
                     if let Err(e) = rpc.call(
                         "session/set_mode",
                         json!({"sessionId": session_id, "modeId": mode_id}),
@@ -3545,18 +3572,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn devin_auto_runtime_mode_fails_closed() {
+    fn devin_supervised_modes_prefer_smart_and_fail_closed() {
         let modes = json!({
             "availableModes": [
                 {"id": "bypass", "name": "Bypass"},
-                {"id": "plan", "name": "Plan"},
+                {"id": "smart", "name": "Smart"},
+                {"id": "accept-edits", "name": "Accept Edits"},
             ],
             "currentModeId": "bypass",
         });
-        let err = resolve_acp_mode("devin", &modes, "auto", "").unwrap_err();
+        for runtime_mode in ["approval-required", "auto"] {
+            assert_eq!(
+                resolve_acp_mode("devin", &modes, runtime_mode, "").unwrap(),
+                Some("smart".to_string())
+            );
+        }
+
+        let without_smart = json!({
+            "availableModes": [
+                {"id": "bypass", "name": "Bypass"},
+                {"id": "accept-edits", "name": "Accept Edits"},
+            ],
+            "currentModeId": "bypass",
+        });
+        assert_eq!(
+            resolve_acp_mode("devin", &without_smart, "auto", "").unwrap(),
+            Some("accept-edits".to_string())
+        );
+
+        let bypass_only = json!({
+            "availableModes": [{"id": "bypass", "name": "Bypass"}],
+            "currentModeId": "ask",
+        });
+        let err = resolve_acp_mode("devin", &bypass_only, "auto", "").unwrap_err();
+        assert!(err.contains("does not match any available ACP mode"));
+    }
+
+    #[test]
+    fn non_devin_auto_runtime_mode_fails_closed() {
+        let modes = json!({
+            "availableModes": [{"id": "smart", "name": "Smart"}],
+            "currentModeId": "ask",
+        });
+        let err = resolve_acp_mode("omp", &modes, "auto", "").unwrap_err();
         assert_eq!(
             err,
-            "Provider \"devin\" does not support Auto runtime mode. Auto is available only for Codex and Claude Code."
+            "Provider \"omp\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code and Devin."
         );
     }
 

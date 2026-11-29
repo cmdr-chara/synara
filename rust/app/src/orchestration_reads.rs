@@ -8,6 +8,34 @@ use serde_json::{Value, json};
 use crate::orchestration_snapshot::open_state_copy;
 use crate::todo::WsErr;
 
+/// Shared upstream `THREAD_DETAIL_EVENT_TYPES` boundary. Thread replay and
+/// thread subscription catch-up intentionally omit lifecycle/queue commands
+/// that are not part of the detail projection.
+const THREAD_DETAIL_EVENT_TYPES: &[&str] = &[
+    "thread.message-sent",
+    "thread.turn-start-requested",
+    "thread.claude-cache-set",
+    "thread.claude-cache-response-requested",
+    "thread.session-stop-requested",
+    "thread.turn-interrupt-requested",
+    "thread.async-user-input-answered",
+    "thread.proposed-plan-upserted",
+    "thread.activity-appended",
+    "thread.turn-diff-completed",
+    "thread.reverted",
+    "thread.conversation-rolled-back",
+    "thread.session-set",
+    "thread.meta-updated",
+    "thread.pinned-message-added",
+    "thread.pinned-message-removed",
+    "thread.pinned-message-done-set",
+    "thread.pinned-message-label-set",
+    "thread.archived",
+    "thread.unarchived",
+    "thread.sidechat-activity-recorded",
+    "thread.sidechat-expired",
+];
+
 fn err(msg: impl Into<String>) -> WsErr {
     WsErr(msg.into(), Some("ORCHESTRATION"))
 }
@@ -93,6 +121,10 @@ fn events_after(
     let mut out = Vec::new();
     while let Some(row) = rows.next().map_err(|e| err(e.to_string()))? {
         let seq = row.get::<_, i64>(0).unwrap_or(0);
+        let event_type = row.get::<_, String>(4).unwrap_or_default();
+        if thread_id.is_some() && !THREAD_DETAIL_EVENT_TYPES.contains(&event_type.as_str()) {
+            continue;
+        }
         out.push((
             seq,
             event_row(
@@ -100,7 +132,7 @@ fn events_after(
                 row.get::<_, String>(1).unwrap_or_default(),
                 row.get::<_, String>(2).unwrap_or_default(),
                 row.get::<_, String>(3).unwrap_or_default(),
-                row.get::<_, String>(4).unwrap_or_default(),
+                event_type,
                 row.get::<_, String>(5).unwrap_or_default(),
                 row.get::<_, Option<String>>(6).unwrap_or(None),
                 row.get::<_, Option<String>>(7).unwrap_or(None),
@@ -159,6 +191,20 @@ fn normalized_payload(event_type: &str, payload_json: &str, metadata_json: &str)
         &parsed,
         metadata_json,
     );
+    // Defense-in-depth for pre-hardening durable rows: replay must never hand
+    // provider launch credentials back to renderers, exactly like upstream's
+    // sanitizeOrchestrationEventProviderOptions.
+    if matches!(
+        event_type,
+        "thread.turn-queued"
+            | "thread.turn-start-requested"
+            | "thread.message-edit-resend-requested"
+    ) && p.get("providerOptions").is_some()
+    {
+        let sanitized =
+            crate::orchestration_engine::sanitize_provider_options(&p["providerOptions"]);
+        p["providerOptions"] = sanitized;
+    }
     // Legacy gateway rows predate the contract literal set
     // (user|automation|agent); normalize so the wire decodes.
     if p.get("dispatchOrigin").and_then(Value::as_str) == Some("agentGateway") {
@@ -569,4 +615,96 @@ fn inline_visual(payload: &Value) -> Result<Value, WsErr> {
     let html =
         std::fs::read_to_string(&path).map_err(|_| err("This visual is no longer available."))?;
     Ok(json!({"visualId": visual_id, "html": html}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE orchestration_events (
+                sequence INTEGER PRIMARY KEY,
+                event_id TEXT,
+                aggregate_kind TEXT,
+                stream_id TEXT,
+                event_type TEXT,
+                occurred_at TEXT,
+                command_id TEXT,
+                causation_event_id TEXT,
+                correlation_id TEXT,
+                payload_json TEXT,
+                metadata_json TEXT
+            );",
+        )
+        .unwrap();
+        conn
+    }
+
+    fn insert_event(conn: &rusqlite::Connection, sequence: i64, event_type: &str, payload: &str) {
+        conn.execute(
+            "INSERT INTO orchestration_events (sequence, event_id, aggregate_kind, stream_id, event_type, occurred_at, command_id, causation_event_id, correlation_id, payload_json, metadata_json)
+             VALUES (?1, 'event', 'thread', 'thread-1', ?2, '2026-01-01T00:00:00.000Z', NULL, NULL, NULL, ?3, '{}')",
+            params![sequence, event_type, payload],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn thread_replay_uses_upstream_detail_event_boundary() {
+        let conn = fixture();
+        insert_event(
+            &conn,
+            1,
+            "thread.message-sent",
+            r#"{"threadId":"thread-1"}"#,
+        );
+        insert_event(&conn, 2, "thread.turn-queued", r#"{"threadId":"thread-1"}"#);
+        insert_event(
+            &conn,
+            3,
+            "thread.turn-start-requested",
+            r#"{"threadId":"thread-1"}"#,
+        );
+
+        let events = events_after(&conn, Some("thread-1"), 0).unwrap();
+        let types: Vec<&str> = events
+            .iter()
+            .filter_map(|(_, event)| event.get("type").and_then(Value::as_str))
+            .collect();
+        assert_eq!(
+            types,
+            vec!["thread.message-sent", "thread.turn-start-requested"]
+        );
+    }
+
+    #[test]
+    fn replay_sanitizes_legacy_provider_credentials() {
+        let payload = r#"{
+            "threadId":"thread-1",
+            "providerOptions":{
+                "codex":{"environment":{"OPENAI_API_KEY":"secret"},"model":"gpt"},
+                "opencode":{"serverPassword":"secret","baseUrl":"http://localhost"}
+            }
+        }"#;
+        let normalized = normalized_payload("thread.turn-start-requested", payload, "{}");
+        assert_eq!(
+            normalized["providerOptions"]["codex"]["environment"],
+            json!({})
+        );
+        assert_eq!(
+            normalized["providerOptions"]["codex"]["model"],
+            json!("gpt")
+        );
+        assert!(
+            normalized["providerOptions"]["opencode"]
+                .get("serverPassword")
+                .is_none()
+        );
+        assert_eq!(
+            normalized["providerOptions"]["opencode"]["baseUrl"],
+            json!("http://localhost")
+        );
+    }
 }

@@ -498,6 +498,123 @@ fn validate_project_meta_updated(
     require_string(sequence, event_type, payload, "updatedAt")
 }
 
+fn require_nonnegative_int(
+    sequence: i64,
+    event_type: &str,
+    object: &Value,
+    key: &str,
+) -> Result<(), String> {
+    let value = object.get(key);
+    if value
+        .and_then(Value::as_i64)
+        .is_some_and(|number| number >= 0)
+    {
+        Ok(())
+    } else {
+        Err(invalid(
+            sequence,
+            event_type,
+            key,
+            "non-negative integer",
+            value,
+        ))
+    }
+}
+
+fn validate_space_created(sequence: i64, event_type: &str, payload: &Value) -> Result<(), String> {
+    require_string(sequence, event_type, payload, "spaceId")?;
+    require_string(sequence, event_type, payload, "name")?;
+    require_string(sequence, event_type, payload, "icon")?;
+    require_nonnegative_int(sequence, event_type, payload, "sortOrder")?;
+    require_string(sequence, event_type, payload, "createdAt")?;
+    require_string(sequence, event_type, payload, "updatedAt")
+}
+
+fn validate_space_meta_updated(
+    sequence: i64,
+    event_type: &str,
+    payload: &Value,
+) -> Result<(), String> {
+    require_string(sequence, event_type, payload, "spaceId")?;
+    optional_string(sequence, event_type, payload, "name")?;
+    optional_string(sequence, event_type, payload, "icon")?;
+    require_string(sequence, event_type, payload, "updatedAt")
+}
+
+fn validate_space_order_updated(
+    sequence: i64,
+    event_type: &str,
+    payload: &Value,
+) -> Result<(), String> {
+    require_string(sequence, event_type, payload, "spaceId")?;
+    require_array(sequence, event_type, payload, "orderedSpaceIds")?;
+    require_string(sequence, event_type, payload, "updatedAt")
+}
+
+fn validate_id_timestamp(
+    sequence: i64,
+    event_type: &str,
+    payload: &Value,
+    id_key: &str,
+    timestamp_key: &str,
+) -> Result<(), String> {
+    require_string(sequence, event_type, payload, id_key)?;
+    require_string(sequence, event_type, payload, timestamp_key)
+}
+
+fn validate_thread_archive_state(
+    sequence: i64,
+    event_type: &str,
+    payload: &Value,
+) -> Result<(), String> {
+    require_string(sequence, event_type, payload, "threadId")?;
+    optional_string(sequence, event_type, payload, "archivedAt")?;
+    optional_string(sequence, event_type, payload, "unarchivedAt")?;
+    optional_string(sequence, event_type, payload, "updatedAt")
+}
+
+fn validate_message_sent(sequence: i64, event_type: &str, payload: &Value) -> Result<(), String> {
+    require_string(sequence, event_type, payload, "threadId")?;
+    require_string(sequence, event_type, payload, "messageId")?;
+    require_enum_at(
+        sequence,
+        event_type,
+        payload,
+        "role",
+        "role",
+        &["user", "assistant", "system"],
+    )?;
+    if payload.get("text").and_then(Value::as_str).is_none() {
+        return Err(invalid(
+            sequence,
+            event_type,
+            "text",
+            "string",
+            payload.get("text"),
+        ));
+    }
+    optional_enum(
+        sequence,
+        event_type,
+        payload,
+        "dispatchMode",
+        &["queue", "steer"],
+    )?;
+    optional_bool(sequence, event_type, payload, "startsNewTurn")?;
+    require_string(sequence, event_type, payload, "createdAt")?;
+    require_string(sequence, event_type, payload, "updatedAt")
+}
+
+fn validate_activity_appended(
+    sequence: i64,
+    event_type: &str,
+    payload: &Value,
+) -> Result<(), String> {
+    require_string(sequence, event_type, payload, "threadId")?;
+    require_object(sequence, event_type, "activity", payload.get("activity"))?;
+    Ok(())
+}
+
 fn validate_event_envelope(
     sequence: i64,
     event_type: &str,
@@ -569,11 +686,28 @@ fn validate_event_metadata(
 fn validate_event_payload(sequence: i64, event_type: &str, payload: &Value) -> Result<(), String> {
     require_object(sequence, event_type, "payload", Some(payload))?;
     match event_type {
+        "space.created" => validate_space_created(sequence, event_type, payload),
+        "space.meta-updated" => validate_space_meta_updated(sequence, event_type, payload),
+        "space.order-updated" => validate_space_order_updated(sequence, event_type, payload),
+        "space.deleted" => {
+            validate_id_timestamp(sequence, event_type, payload, "spaceId", "deletedAt")
+        }
+        "project.deleted" => {
+            validate_id_timestamp(sequence, event_type, payload, "projectId", "deletedAt")
+        }
+        "thread.deleted" => {
+            validate_id_timestamp(sequence, event_type, payload, "threadId", "deletedAt")
+        }
+        "thread.archived" | "thread.unarchived" => {
+            validate_thread_archive_state(sequence, event_type, payload)
+        }
         "thread.created" => validate_thread_created(sequence, event_type, payload),
+        "thread.message-sent" => validate_message_sent(sequence, event_type, payload),
         "thread.turn-start-requested" | "thread.turn-queued" => {
             validate_turn_start(sequence, event_type, payload)
         }
         "thread.session-set" => validate_session_set(sequence, event_type, payload),
+        "thread.activity-appended" => validate_activity_appended(sequence, event_type, payload),
         "project.created" => validate_project_created(sequence, event_type, payload),
         "thread.meta-updated" => validate_thread_meta_updated(sequence, event_type, payload),
         "project.meta-updated" => validate_project_meta_updated(sequence, event_type, payload),

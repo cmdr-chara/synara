@@ -2500,8 +2500,41 @@ impl Native {
                 )
                 .into_any_element();
         }
-        let investigate: Vec<&Value> = findings.iter().collect();
-        let informational: Vec<&Value> = Vec::new();
+        if job.get("autoApproved").and_then(Value::as_bool) == Some(true) {
+            page = page.child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        svg_icon(icons::CHECK)
+                            .size(px(13.))
+                            .text_color(theme.success),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.success)
+                            .child("Auto-approved on GitHub: no bug-severity findings."),
+                    ),
+            );
+        } else if let Some(err) = job.get("approveError").and_then(Value::as_str) {
+            if !err.is_empty() {
+                page = page.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(muted)
+                        .child(format!("Auto-approve failed: {err}")),
+                );
+            }
+        }
+        let investigate: Vec<&Value> = findings
+            .iter()
+            .filter(|f| matches!(str_at(f, "severity"), "bug" | "flag" | "investigate"))
+            .collect();
+        let informational: Vec<&Value> = findings
+            .iter()
+            .filter(|f| !matches!(str_at(f, "severity"), "bug" | "flag" | "investigate"))
+            .collect();
         let group = |label: &str,
                      tone: Hsla,
                      entries: Vec<&Value>,
@@ -2571,55 +2604,65 @@ impl Native {
                         get(f, "start_line").as_i64().unwrap_or(0),
                         get(f, "end_line").as_i64().unwrap_or(0)
                     );
-                    card = card.child(
-                        v_flex()
-                            .w_full()
-                            .border_t_1()
-                            .border_color(theme.border)
-                            .px_3()
-                            .py_2()
-                            .gap_1()
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(
-                                        svg_icon(if str_at(f, "severity") == "informational" {
-                                            icons::S_CIRCLE_INFO
-                                        } else {
-                                            icons::FLAG
-                                        })
-                                        .size(px(13.))
-                                        .text_color(theme.warning),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(str_at(f, "title").to_string()),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap_1()
-                                    .text_size(px(12.))
-                                    .child(div().text_color(theme.warning).child(
-                                        if str_at(f, "severity") == "informational" {
-                                            "Informational"
-                                        } else {
-                                            "Investigate"
-                                        },
-                                    ))
-                                    .child(div().text_color(muted).child("·"))
-                                    .child(div().text_color(muted).child(loc)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(muted)
-                                    .child(str_at(f, "body").to_string()),
-                            ),
-                    );
+                    card =
+                        card.child(
+                            v_flex()
+                                .w_full()
+                                .border_t_1()
+                                .border_color(theme.border)
+                                .px_3()
+                                .py_2()
+                                .gap_1()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            svg_icon(match str_at(f, "severity") {
+                                                "note" | "informational" => icons::S_CIRCLE_INFO,
+                                                _ => icons::FLAG,
+                                            })
+                                            .size(px(13.))
+                                            .text_color(match str_at(f, "severity") {
+                                                "bug" | "investigate" => theme.danger,
+                                                "flag" => theme.warning,
+                                                _ => muted,
+                                            }),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(13.))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(str_at(f, "title").to_string()),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1()
+                                        .text_size(px(12.))
+                                        .child(
+                                            div()
+                                                .text_color(match str_at(f, "severity") {
+                                                    "bug" | "investigate" => theme.danger,
+                                                    "flag" => theme.warning,
+                                                    _ => muted,
+                                                })
+                                                .child(match str_at(f, "severity") {
+                                                    "bug" | "investigate" => "Bug",
+                                                    "flag" => "Flag",
+                                                    _ => "Note",
+                                                }),
+                                        )
+                                        .child(div().text_color(muted).child("·"))
+                                        .child(div().text_color(muted).child(loc)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(muted)
+                                        .child(str_at(f, "body").to_string()),
+                                ),
+                        );
                 }
             }
             card
@@ -2636,7 +2679,7 @@ impl Native {
         }
         if !informational.is_empty() {
             page = page.child(group(
-                "Informational",
+                "Notes",
                 muted,
                 informational,
                 self.pr_review_open[1],

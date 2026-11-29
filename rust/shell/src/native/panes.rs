@@ -2225,6 +2225,14 @@ impl Native {
                                     })
                                     .into_any_element()
                             }))
+                            .child(divider())
+                            .child(srow("Report bugs", "Show bug-severity review findings: likely errors or incorrect behavior in the code.", Self::setting_switch(cx, "reviewShowBugs", self.setting_bool("reviewShowBugs", true), accent_c)))
+                            .child(divider())
+                            .child(srow("Report flags", "Show flag-severity review findings: potential issues worth a closer look before merging.", Self::setting_switch(cx, "reviewShowFlags", self.setting_bool("reviewShowFlags", true), accent_c)))
+                            .child(divider())
+                            .child(srow("Report notes", "Show note-severity review findings: informational observations that may not require action.", Self::setting_switch(cx, "reviewShowNotes", self.setting_bool("reviewShowNotes", true), accent_c)))
+                            .child(divider())
+                            .child(srow("Auto-approve", "Automatically approve the pull request on GitHub when a review finishes with no bug-severity findings.", Self::setting_switch(cx, "reviewAutoApprove", self.setting_bool("reviewAutoApprove", false), accent_c)))
                             .into_any_element(),
                     )))
                     .child(lgroup("Custom models", card(

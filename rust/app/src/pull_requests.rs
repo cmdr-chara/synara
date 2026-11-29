@@ -1853,7 +1853,7 @@ fn review(payload: &Value) -> Result<Value, WsErr> {
         if let Some(job) = jobs.get(&key) {
             let status = str_field(job, "status").unwrap_or_default();
             if status == "running" || status == "done" {
-                return Ok(job.clone());
+                return Ok(review_apply_severity_filter(job.clone()));
             }
         }
     }
@@ -1863,6 +1863,89 @@ fn review(payload: &Value) -> Result<Value, WsErr> {
         .insert(key.clone(), json!({"status": "running", "findings": []}));
     std::thread::spawn(move || run_review(cwd, sel, number, key));
     Ok(json!({"status": "running", "findings": []}))
+}
+
+fn review_setting_bool(key: &str, default: bool) -> bool {
+    crate::server_settings::current()
+        .get(key)
+        .and_then(Value::as_bool)
+        .unwrap_or(default)
+}
+
+/// Normalize legacy or provider-invented severity strings onto the
+/// bug/flag/note ladder used by the review UI.
+fn review_normalize_severity(raw: &str) -> &'static str {
+    match raw {
+        "bug" | "investigate" | "error" | "critical" => "bug",
+        "flag" | "warning" | "warn" => "flag",
+        _ => "note",
+    }
+}
+
+fn review_apply_severity_filter(mut job: Value) -> Value {
+    let show_bugs = review_setting_bool("reviewShowBugs", true);
+    let show_flags = review_setting_bool("reviewShowFlags", true);
+    let show_notes = review_setting_bool("reviewShowNotes", true);
+    if let Some(findings) = job.get_mut("findings").and_then(Value::as_array_mut) {
+        findings.retain(|f| {
+            let sev = review_normalize_severity(
+                f.get("severity").and_then(Value::as_str).unwrap_or("note"),
+            );
+            match sev {
+                "bug" => show_bugs,
+                "flag" => show_flags,
+                _ => show_notes,
+            }
+        });
+    }
+    job
+}
+
+/// Devin-style autoapprover: when enabled and a review finishes without
+/// bug-severity findings, approve the pull request on GitHub. Best effort;
+/// the outcome is recorded on the review entry.
+fn review_maybe_autoapprove(key: &str, cwd: &str, sel: &str, number: i64, findings: &[Value]) {
+    if !review_setting_bool("reviewAutoApprove", false) {
+        return;
+    }
+    let bugs = findings
+        .iter()
+        .filter(|f| {
+            review_normalize_severity(f.get("severity").and_then(Value::as_str).unwrap_or("note"))
+                == "bug"
+        })
+        .count();
+    if bugs > 0 {
+        return;
+    }
+    let out = gh_run(
+        &[
+            "pr".into(),
+            "review".into(),
+            number.to_string(),
+            "--repo".into(),
+            sel.to_string(),
+            "--approve".into(),
+            "--body".into(),
+            "Approved automatically by Synara AI review: no blocking findings.".into(),
+        ],
+        cwd,
+    );
+    REVIEWS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(key.to_string())
+        .and_modify(|job| match out {
+            Ok(o) if o.code == 0 => {
+                job["autoApproved"] = json!(true);
+            }
+            Ok(o) => {
+                job["approveError"] = json!(o.stderr.trim().to_string());
+            }
+            Err(_) => {
+                job["approveError"] = json!("could not run gh");
+            }
+        });
 }
 
 fn review_store(key: &str, value: Value) {
@@ -1967,7 +2050,7 @@ fn cli_review_text(prompt: &str) -> Option<String> {
     None
 }
 
-fn review_finish_findings(key: &str, text: &str) -> bool {
+fn review_finish_findings(key: &str, text: &str, cwd: &str, sel: &str, number: i64) -> bool {
     let Some(findings) = extract_json_array(text) else {
         return false;
     };
@@ -1978,8 +2061,18 @@ fn review_finish_findings(key: &str, text: &str) -> bool {
         .into_iter()
         .filter(|f| f.get("title").and_then(Value::as_str).is_some())
         .take(40)
+        .map(|mut f| {
+            let raw = f
+                .get("severity")
+                .and_then(Value::as_str)
+                .unwrap_or("note")
+                .to_string();
+            f["severity"] = json!(review_normalize_severity(&raw));
+            f
+        })
         .collect();
     review_store(key, json!({"status": "done", "findings": cleaned}));
+    review_maybe_autoapprove(key, cwd, sel, number, &cleaned);
     true
 }
 
@@ -2009,13 +2102,14 @@ fn run_review(cwd: String, sel: String, number: i64, key: String) {
         "You are reviewing pull request {sel}#{number}. Read this diff carefully and report only \
 real defects: correctness bugs, race conditions, security issues, broken logic. Do not report \
 style nits.\n\nRespond with ONLY a JSON array (no prose, no markdown fence) of findings. Each \
-finding is an object with keys: \"title\" (short imperative), \"severity\" (\"investigate\" for \
-real bugs, \"informational\" for minor notes), \"path\" (file path), \"start_line\" (number), \
-\"end_line\" (number), \"body\" (one paragraph explanation). If there are no defects, respond \
-with exactly [].\n\nDiff:\n{bounded}"
+finding is an object with keys: \"title\" (short imperative), \"severity\" (\"bug\" for a \
+likely error or incorrect behavior, \"flag\" for a potential issue worth a closer look before \
+merging, \"note\" for an informational observation that may not require action), \"path\" (file \
+path), \"start_line\" (number), \"end_line\" (number), \"body\" (one paragraph explanation). \
+If there are no defects, respond with exactly [].\n\nDiff:\n{bounded}"
     );
     if let Some(text) = cli_review_text(&prompt) {
-        if review_finish_findings(&key, &text) {
+        if review_finish_findings(&key, &text, &cwd, &sel, number) {
             return;
         }
     }
@@ -2128,7 +2222,9 @@ with exactly [].\n\nDiff:\n{bounded}"
             })
             .collect::<Vec<_>>()
             .join("\n");
-        if extract_json_array(&devin_text).is_some() && review_finish_findings(&key, &devin_text) {
+        if extract_json_array(&devin_text).is_some()
+            && review_finish_findings(&key, &devin_text, &cwd, &sel, number)
+        {
             // best-effort cleanup of the cloud session
             let _ = client
                 .post(format!(

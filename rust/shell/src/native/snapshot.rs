@@ -975,6 +975,9 @@ impl Native {
                             .unwrap_or(Value::Null),
                         _ => Value::Null,
                     };
+                    let catalog = c
+                        .call("pullRequests.modelCatalog", json!({}))
+                        .unwrap_or(Value::Null);
                     let comp = c
                         .call("computer.getStatus", json!({}))
                         .unwrap_or(Value::Null);
@@ -985,6 +988,7 @@ impl Native {
                     json!({"skills":skills,
                            "connectors":conns,"proposals":props,"external":exts,
                            "worktrees":wts,"profile":prof,"tokens":toks,"analytics":ana,
+                           "catalog":catalog,
                            "computer":comp,"snapshot":snap,"account":acct})
                 })
                 .await;

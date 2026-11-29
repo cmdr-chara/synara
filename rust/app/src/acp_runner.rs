@@ -1183,6 +1183,59 @@ pub fn devin_cloud_oneshot(
     result
 }
 
+/// The `devin_version` model catalog exactly as the cloud ACP transport
+/// advertises it (`session/new` configOptions), so the shell's review model
+/// menu mirrors whatever Devin ships without a hardcoded list. Probed once
+/// per process; an empty list means the CLI was unavailable or offline.
+pub fn devin_cloud_model_catalog() -> Vec<(String, String)> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<Vec<(String, String)>>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Some(cached) = cache.lock().unwrap().as_ref() {
+        return cached.clone();
+    }
+    let probe = (|| -> Result<Vec<(String, String)>, WsErr> {
+        let (mut child, mut rpc) = spawn_devin_cloud_acp()?;
+        let result = (|| -> Result<Vec<(String, String)>, WsErr> {
+            let setup = rpc.call("session/new", json!({"cwd": ".", "mcpServers": []}))?;
+            let mut out = Vec::new();
+            for opt in setup
+                .get("configOptions")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+            {
+                if opt.get("id").and_then(Value::as_str) != Some("devin_version") {
+                    continue;
+                }
+                for entry in opt
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+                {
+                    let value = entry.get("value").and_then(Value::as_str).unwrap_or("");
+                    let name = entry.get("name").and_then(Value::as_str).unwrap_or("");
+                    if !value.is_empty() && !name.is_empty() {
+                        out.push((value.to_string(), name.to_string()));
+                    }
+                }
+            }
+            Ok(out)
+        })();
+        let _ = child.kill();
+        let _ = child.wait();
+        result
+    })();
+    let catalog = probe.unwrap_or_default();
+    // The probe consumed a throwaway cloud session; an empty catalog must not
+    // be cached forever, or a transient offline start would hide every model.
+    if !catalog.is_empty() {
+        *cache.lock().unwrap() = Some(catalog.clone());
+    }
+    catalog
+}
+
 pub fn list_devin_cloud_sessions(limit: usize) -> Result<Vec<Value>, WsErr> {
     let (mut child, mut rpc) = spawn_devin_cloud_acp()?;
     let result = (|| {

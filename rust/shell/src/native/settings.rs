@@ -952,27 +952,11 @@ impl Native {
         .detach();
     }
 
-    /// AI review provider picker: writes settings.reviewProvider
-    /// ("auto" | "claude" | "codex" | "gemini" | "devin").
-    pub(super) fn set_review_provider(&mut self, i: usize, cx: &mut Context<Self>) {
-        self.review_provider = i;
-        let mode = [
-            "auto",
-            "claude:sonnet",
-            "claude:opus",
-            "codex:gpt-6-luna",
-            "gemini:gemini-2.5-pro",
-            "gemini:gemini-2.5-flash",
-            "devin:swe21",
-            "devin:swe2flash",
-            "devin:gpt62sol",
-            "devin:gpt62astra",
-            "devin:gemini4neon",
-            "devin:fusion",
-            "devin:ultra",
-            "devin:normal",
-            "devin:lite",
-        ][i.min(14)];
+    /// AI review model picker: writes settings.reviewModel with the entry's
+    /// value ("auto", "<cli>:<model>", "devin:<family>", or the catalog
+    /// passthrough "devin:version:<value>").
+    pub(super) fn set_review_provider(&mut self, mode: &str, cx: &mut Context<Self>) {
+        self.review_model = mode.to_string();
         if let Some(obj) =
             get_mut(&mut self.settings_data, "settings").and_then(|s| s.as_object_mut())
         {
@@ -992,8 +976,6 @@ impl Native {
         .detach();
     }
 
-    /// AI review reasoning picker: writes settings.reviewReasoning
-    /// ("adaptive" | "low" | "medium" | "high" | "max").
     pub(super) fn set_review_reasoning(&mut self, i: usize, cx: &mut Context<Self>) {
         self.review_reasoning = i;
         let mode = ["adaptive", "low", "medium", "high", "max"][i.min(4)];

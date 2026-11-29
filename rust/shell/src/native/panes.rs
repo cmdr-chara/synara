@@ -23,6 +23,85 @@ use gpui_kit::*;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
+/// Review model menu entries as (label, value): the local CLI agents are
+/// static, the Devin Cloud section mirrors the live ACP `devin_version`
+/// catalog fetched into settings_data.catalog — models Devin ships later
+/// appear without a shell update. SWE families collapse to one entry each
+/// because their variants are the reasoning levels the user picks in the
+/// Review reasoning dropdown; everything else passes the catalog value
+/// straight through as `devin:version:<value>`.
+pub(super) fn review_model_entries(catalog: &Value) -> Vec<(String, String)> {
+    let mut entries: Vec<(String, String)> = vec![
+        ("Auto".into(), "auto".into()),
+        ("Claude Sonnet".into(), "claude:sonnet".into()),
+        ("Claude Opus".into(), "claude:opus".into()),
+        ("GPT-6 Luna".into(), "codex:gpt-6-luna".into()),
+        ("Gemini 2.5 Pro".into(), "gemini:gemini-2.5-pro".into()),
+        ("Gemini 2.5 Flash".into(), "gemini:gemini-2.5-flash".into()),
+    ];
+    let clean = |name: &str| {
+        name.replace(" (Preview)", "")
+            .replace(" (Ultrafast)", "")
+            .trim()
+            .to_string()
+    };
+    let options = catalog
+        .get("options")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if options.is_empty() {
+        // Offline or probe failed: last known catalog so the menu never
+        // hides Devin entries the user may already have selected.
+        for (label, value) in [
+            ("Devin Fusion", "devin:version:devin-auto"),
+            ("Devin Ultra", "devin:version:devin-ultra"),
+            ("Devin Ultra Fast", "devin:version:devin-fast-ultra"),
+            ("Devin Normal", "devin:version:devin-2-5"),
+            ("Devin Fast", "devin:version:devin-fast-opus"),
+            ("Devin Lite", "devin:version:devin_lite"),
+            ("Devin SWE-2.1", "devin:swe21"),
+            ("Devin SWE-2 Flash", "devin:swe2flash"),
+            ("Devin GPT-6.2 Sol", "devin:version:devin-gpt-6-2-sol"),
+            ("Devin GPT-6.2 Astra", "devin:version:devin-gpt-6-2-astra"),
+            ("Devin Gemini 4 Neon", "devin:version:devin-gemini-4-neon"),
+        ] {
+            entries.push((label.into(), value.into()));
+        }
+        return entries;
+    }
+    let mut swe21_done = false;
+    let mut flash_done = false;
+    for opt in &options {
+        let value = opt.get("value").and_then(Value::as_str).unwrap_or("");
+        let name = opt.get("name").and_then(Value::as_str).unwrap_or("");
+        if value.is_empty() || name.is_empty() || value.contains("-lightning-") {
+            continue;
+        }
+        if value.starts_with("devin-swe21-") {
+            if swe21_done {
+                continue;
+            }
+            swe21_done = true;
+            entries.push(("Devin SWE-2.1".into(), "devin:swe21".into()));
+            continue;
+        }
+        if value.starts_with("devin-swe-2-flash-") {
+            if flash_done {
+                continue;
+            }
+            flash_done = true;
+            entries.push(("Devin SWE-2 Flash".into(), "devin:swe2flash".into()));
+            continue;
+        }
+        entries.push((
+            format!("Devin {}", clean(name)),
+            format!("devin:version:{value}"),
+        ));
+    }
+    entries
+}
+
 pub(super) struct NativePanes {
     pub(super) settings_pane: gpui::AnyElement,
     pub(super) tasks_pane: gpui::AnyElement,
@@ -2190,41 +2269,47 @@ impl Native {
                             .child(divider())
                             .child(srow("Review provider", "Agent used for pull request AI reviews. Auto tries local CLI providers first and falls back to Devin Cloud.", {
                                 let weak = cx.weak_entity();
-                                const REVIEW_MODELS: [&str; 15] = [
-                                    "Auto",
-                                    "Claude Sonnet",
-                                    "Claude Opus",
-                                    "GPT-6 Luna",
-                                    "Gemini 2.5 Pro",
-                                    "Gemini 2.5 Flash",
-                                    "Devin SWE-2.1",
-                                    "Devin SWE-2 Flash",
-                                    "Devin GPT-6.2 Sol",
-                                    "Devin GPT-6.2 Astra",
-                                    "Devin Gemini 4 Neon",
-                                    "Devin Fusion",
-                                    "Devin Ultra",
-                                    "Devin Normal",
-                                    "Devin Lite",
-                                ];
-                                let cur_index = self.review_provider.min(14);
-                                let cur = REVIEW_MODELS[cur_index];
+                                let cur_value = self.review_model.clone();
+                                let entries = review_model_entries(get(&self.settings_data, "catalog"));
+                                let cur_label = entries
+                                    .iter()
+                                    .find(|(_, v)| *v == self.review_model)
+                                    .map(|(l, _)| l.clone())
+                                    .unwrap_or_else(|| "Auto".to_string());
                                 Button::new("sel-reviewprovider")
                                     .outline()
                                     .compact()
                                     .icon(svg_icon(icons::CHEVRON_DOWN).size(px(12.)))
-                                    .label(cur)
+                                    .label(cur_label)
                                     .dropdown_menu(move |menu, _, _| {
-                                        let mut m = menu;
-                                        for (i, opt) in REVIEW_MODELS.iter().enumerate() {
+                                        let mut m = menu.item(PopupMenuItem::label("Local agents"));
+                                        for (label, value) in entries.iter().take(6) {
                                             let weak2 = weak.clone();
-                                            let active = i == cur_index;
+                                            let active = *value == cur_value;
+                                            let value = value.clone();
                                             m = m.item(
-                                                PopupMenuItem::new(*opt)
+                                                PopupMenuItem::new(label.clone())
                                                     .checked(active)
                                                     .on_click(move |_, _w, cx| {
+                                                        let value = value.clone();
                                                         let _ = weak2.update(cx, |this, cx| {
-                                                            this.set_review_provider(i, cx);
+                                                            this.set_review_provider(&value, cx);
+                                                        });
+                                                    }),
+                                            );
+                                        }
+                                        m = m.item(PopupMenuItem::label("Devin Cloud"));
+                                        for (label, value) in entries.iter().skip(6) {
+                                            let weak2 = weak.clone();
+                                            let active = *value == cur_value;
+                                            let value = value.clone();
+                                            m = m.item(
+                                                PopupMenuItem::new(label.clone())
+                                                    .checked(active)
+                                                    .on_click(move |_, _w, cx| {
+                                                        let value = value.clone();
+                                                        let _ = weak2.update(cx, |this, cx| {
+                                                            this.set_review_provider(&value, cx);
                                                         });
                                                     }),
                                             );

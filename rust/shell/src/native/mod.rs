@@ -1579,7 +1579,7 @@ pub struct Native {
     visited_threads: std::collections::HashMap<String, String>,
     /// Upstream keepAwakeMode setting: 0 on, 1 agent, 2 off.
     keep_awake_mode: usize,
-    review_provider: usize,
+    review_model: String,
     review_reasoning: usize,
     notification_primed: bool,
     notification_states: std::collections::HashMap<String, (bool, bool)>,
@@ -3640,7 +3640,7 @@ impl Native {
                 dismissed_status: std::collections::HashMap::new(),
                 visited_threads: std::collections::HashMap::new(),
                 keep_awake_mode: 2,
-                review_provider: 0,
+                review_model: String::new(),
                 review_reasoning: 0,
                 notification_primed: false,
                 notification_states: std::collections::HashMap::new(),
@@ -6051,27 +6051,22 @@ pub fn native_hydrate_settings(this: &mut Native, cx: &mut Context<Native>) {
         "agent" => 1,
         _ => 2,
     };
-    this.review_provider = match str_at(app, "reviewModel") {
-        "claude:sonnet" => 1,
-        "claude:opus" => 2,
-        "codex:gpt-6-luna" => 3,
-        "gemini:gemini-2.5-pro" => 4,
-        "gemini:gemini-2.5-flash" => 5,
-        "devin:swe21" => 6,
-        "devin:swe2flash" => 7,
-        "devin:gpt62sol" => 8,
-        "devin:gpt62astra" => 9,
-        "devin:gemini4neon" => 10,
-        "devin:fusion" => 11,
-        "devin:ultra" => 12,
-        "devin:normal" | "devin:2-5" => 13,
-        "devin:lite" => 14,
-        // migrate the short-lived provider-only values
-        "claude" => 1,
-        "codex" => 3,
-        "gemini" => 4,
-        "devin" => 6,
-        _ => 0,
+    // Stored as the provider/model value directly; short-lived index-era
+    // values normalize to the catalog passthrough form.
+    this.review_model = match str_at(app, "reviewModel") {
+        "claude" => "claude:sonnet".to_string(),
+        "codex" => "codex:gpt-6-luna".to_string(),
+        "gemini" => "gemini:gemini-2.5-pro".to_string(),
+        "devin" => "devin:swe21".to_string(),
+        "devin:gpt62sol" => "devin:version:devin-gpt-6-2-sol".to_string(),
+        "devin:gpt62astra" => "devin:version:devin-gpt-6-2-astra".to_string(),
+        "devin:gemini4neon" => "devin:version:devin-gemini-4-neon".to_string(),
+        "devin:fusion" => "devin:version:devin-auto".to_string(),
+        "devin:ultra" => "devin:version:devin-ultra".to_string(),
+        "devin:normal" | "devin:2-5" => "devin:version:devin-2-5".to_string(),
+        "devin:lite" => "devin:version:devin_lite".to_string(),
+        other if !other.is_empty() => other.to_string(),
+        _ => "auto".to_string(),
     };
     this.review_reasoning = match str_at(app, "reviewReasoning") {
         "low" => 1,

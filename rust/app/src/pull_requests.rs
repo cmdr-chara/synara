@@ -44,6 +44,12 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
         "pullRequests.getAutoFix" => get_auto_fix(payload),
         "pullRequests.setAutoFix" => set_auto_fix(payload),
         "pullRequests.review" => review(payload),
+        "pullRequests.modelCatalog" => Ok(json!({
+            "options": crate::acp_runner::devin_cloud_model_catalog()
+                .iter()
+                .map(|(value, name)| json!({"value": value, "name": name}))
+                .collect::<Vec<_>>(),
+        })),
         _ => Err(err(format!("unhandled native tag {tag}"))),
     }
 }
@@ -2202,40 +2208,50 @@ If there are no defects, respond with exactly [].\n\nDiff:\n{bounded}"
     // select), never prompt hints. Adaptive with an explicit Devin model
     // uses the medium SWE 2.1 variant; adaptive otherwise leaves the
     // cloud session default.
-    let devin_version: Option<String> = match chosen.as_str() {
-        "devin" | "devin:swe21" => Some(
-            match reasoning.as_str() {
-                "low" => "devin-swe21-low",
-                "medium" => "devin-swe21-medium",
-                "high" => "devin-swe21-high",
-                "max" => "devin-swe21-max",
-                _ => "devin-swe21-medium",
-            }
-            .to_string(),
-        ),
-        // SWE-2 Flash exposes only medium/high/max variants.
-        "devin:swe2flash" => Some(
-            match reasoning.as_str() {
-                "high" => "devin-swe-2-flash-high",
-                "max" => "devin-swe-2-flash-max",
-                _ => "devin-swe-2-flash-medium",
-            }
-            .to_string(),
-        ),
-        "devin:gpt62sol" => Some("devin-gpt-6-2-sol".to_string()),
-        "devin:gpt62astra" => Some("devin-gpt-6-2-astra".to_string()),
-        "devin:gemini4neon" => Some("devin-gemini-4-neon".to_string()),
-        "devin:fusion" => Some("devin-auto".to_string()),
-        "devin:ultra" => Some("devin-ultra".to_string()),
-        "devin:normal" | "devin:2-5" => Some("devin-2-5".to_string()),
-        "devin:lite" => Some("devin_lite".to_string()),
-        _ => match reasoning.as_str() {
-            "low" => Some("devin-swe21-low".to_string()),
-            "medium" => Some("devin-swe21-medium".to_string()),
-            "high" => Some("devin-swe21-high".to_string()),
-            "max" => Some("devin-swe21-max".to_string()),
-            _ => None,
-        },
+    // `devin:version:<value>` passes the catalog value straight through, so
+    // models Devin adds later need no mapping table update here.
+    let versioned = chosen
+        .strip_prefix("devin:version:")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let devin_version: Option<String> = if versioned.is_some() {
+        versioned
+    } else {
+        match chosen.as_str() {
+            "devin" | "devin:swe21" => Some(
+                match reasoning.as_str() {
+                    "low" => "devin-swe21-low",
+                    "medium" => "devin-swe21-medium",
+                    "high" => "devin-swe21-high",
+                    "max" => "devin-swe21-max",
+                    _ => "devin-swe21-medium",
+                }
+                .to_string(),
+            ),
+            // SWE-2 Flash exposes only medium/high/max variants.
+            "devin:swe2flash" => Some(
+                match reasoning.as_str() {
+                    "high" => "devin-swe-2-flash-high",
+                    "max" => "devin-swe-2-flash-max",
+                    _ => "devin-swe-2-flash-medium",
+                }
+                .to_string(),
+            ),
+            "devin:gpt62sol" => Some("devin-gpt-6-2-sol".to_string()),
+            "devin:gpt62astra" => Some("devin-gpt-6-2-astra".to_string()),
+            "devin:gemini4neon" => Some("devin-gemini-4-neon".to_string()),
+            "devin:fusion" => Some("devin-auto".to_string()),
+            "devin:ultra" => Some("devin-ultra".to_string()),
+            "devin:normal" | "devin:2-5" => Some("devin-2-5".to_string()),
+            "devin:lite" => Some("devin_lite".to_string()),
+            _ => match reasoning.as_str() {
+                "low" => Some("devin-swe21-low".to_string()),
+                "medium" => Some("devin-swe21-medium".to_string()),
+                "high" => Some("devin-swe21-high".to_string()),
+                "max" => Some("devin-swe21-max".to_string()),
+                _ => None,
+            },
+        }
     };
     match crate::acp_runner::devin_cloud_oneshot(&cwd, &prompt, devin_version.as_deref()) {
         Ok(text) => {

@@ -825,7 +825,7 @@ fn state_conn() -> Result<rusqlite::Connection, String> {
     crate::orchestration_engine::open_state_rw().map_err(|e| e.0)
 }
 
-fn list_threads(args: &Value) -> Result<Value, String> {
+fn list_threads(args: &Value, caller_thread: Option<&str>) -> Result<Value, String> {
     let conn = state_conn()?;
     conn.execute_batch("PRAGMA busy_timeout = 5000;")
         .map_err(|e| e.to_string())?;
@@ -838,7 +838,8 @@ fn list_threads(args: &Value) -> Result<Value, String> {
         .and_then(Value::as_i64)
         .unwrap_or(50)
         .clamp(1, MAX_LISTED_THREADS as i64);
-    let project_filter = arg_str(args, "projectId");
+    let project_filter = arg_str(args, "projectId")
+        .or_else(|| caller_thread.and_then(|thread| caller_project_id(&conn, thread)));
     let sql = format!(
         "SELECT thread_id, project_id, title, branch, created_at, updated_at, archived_at \
          FROM projection_threads \
@@ -4145,10 +4146,12 @@ fn validate_project_inputs(value: &Value, conn: &rusqlite::Connection) -> Result
             validate_project_reference(conn, project_id)?;
         }
     }
-    if let Some(items) = value.get("items").and_then(Value::as_array) {
-        for item in items {
-            if let Some(project_id) = item.get("projectId").and_then(Value::as_str) {
-                validate_project_reference(conn, project_id)?;
+    for key in ["items", "threads"] {
+        if let Some(items) = value.get(key).and_then(Value::as_array) {
+            for item in items {
+                if let Some(project_id) = item.get("projectId").and_then(Value::as_str) {
+                    validate_project_reference(conn, project_id)?;
+                }
             }
         }
     }
@@ -4180,10 +4183,12 @@ fn enforce_thread_scope(args: &Value, caller_thread: Option<&str>) -> Result<(),
             check_project(project_id, key)?;
         }
     }
-    if let Some(items) = args.get("items").and_then(Value::as_array) {
-        for item in items {
-            if let Some(project_id) = item.get("projectId").and_then(Value::as_str) {
-                check_project(project_id, "items[].projectId")?;
+    for key in ["items", "threads"] {
+        if let Some(items) = args.get(key).and_then(Value::as_array) {
+            for item in items {
+                if let Some(project_id) = item.get("projectId").and_then(Value::as_str) {
+                    check_project(project_id, "threads[].projectId")?;
+                }
             }
         }
     }
@@ -4232,7 +4237,7 @@ pub(crate) fn call_synara_tool(
         "synara_list_todos" => list_todos(args),
         "synara_create_todo" => create_todo(args),
         "synara_update_todo" => update_todo(args),
-        "synara_list_threads" => list_threads(args),
+        "synara_list_threads" => list_threads(args, caller_thread),
         "synara_read_thread" => read_thread(args),
         "synara_read_thread_activity" => read_thread_activity(args),
         "synara_read_thread_events" => read_thread_events(args),

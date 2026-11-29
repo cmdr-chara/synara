@@ -361,6 +361,13 @@ impl TodoStore {
                     ));
                 }
             }
+            if let Some(expected) = obj.get("expectedProjectId") {
+                if current.get("projectId") != Some(expected) {
+                    return Err(err(
+                        "This task was reassigned to another project in the meantime.",
+                    ));
+                }
+            }
             let updated_at = next_todo_updated_at(
                 current
                     .get("updatedAt")

@@ -1436,9 +1436,11 @@ pub struct Native {
     /// Dithered temple backdrop (upstream EmptyChatBackdrop): cached rendered
     /// dot field plus the (w,h,dark) key it was built at.
     backdrop_img: Option<Arc<gpui::RenderImage>>,
+    backdrop_haze_img: Option<Arc<gpui::RenderImage>>,
     backdrop_field: Option<crate::backdrop::BackdropField>,
     backdrop_spec: Option<crate::backdrop::BackdropSpec>,
     backdrop_key: (u32, u32, bool, u32),
+    backdrop_started_at: std::time::Instant,
     /// Full-window atmosphere layer (upstream .app-shell-atmosphere):
     /// window-coordinated texture composited at 35%/80% opacity under the
     /// landing texture, exactly like the fork's two-canvas structure.
@@ -3487,9 +3489,11 @@ impl Native {
                 backdrop_style: 1,
                 backdrop_full: false,
                 backdrop_img: None,
+                backdrop_haze_img: None,
                 backdrop_field: None,
                 backdrop_spec: None,
                 backdrop_key: (0, 0, false, 0),
+                backdrop_started_at: std::time::Instant::now(),
                 atmosphere_img: None,
                 atmosphere_key: (0, 0, false, 0, 0),
                 ascii_ripples: Vec::new(),
@@ -3813,16 +3817,23 @@ impl Native {
                 loop {
                     // Upstream cadence: 15fps ambient while ripples run, 5fps
                     // once the field is idle (IDLE_FRAME_INTERVAL_MS).
-                    let ripples = this
+                    let (ripples, gradient) = this
                         .update(cx, |this: &mut Self, _cx| {
-                            this.show_ascii_bg
-                                && this.landing_active()
-                                && !this.ascii_ripples.is_empty()
+                            let active = this.show_ascii_bg && this.landing_active();
+                            (
+                                active && !this.ascii_ripples.is_empty(),
+                                active && this.backdrop_style == 2 && !_cx.reduce_motion(),
+                            )
                         })
-                        .unwrap_or(false);
+                        .unwrap_or((false, false));
+                    // Upstream cadence: ripples redraw at 15fps; the idle
+                    // gradient drifts at 6fps. Temple remains a 1fps lifecycle
+                    // refresh because only its click ripples move.
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(if ripples {
                             66
+                        } else if gradient {
+                            166
                         } else {
                             1000
                         }))
@@ -4298,12 +4309,33 @@ impl Render for Native {
                 })
                 .filter(|r| r.4 < crate::backdrop::RIPPLE_LIFETIME_MS)
                 .collect();
-            if !live.is_empty() && self.backdrop_field.is_none() {
+            let gradient = self.backdrop_style == 2;
+            let seconds = self.backdrop_started_at.elapsed().as_secs_f32();
+            // Upstream builds the decorative canvas in an idle slot after
+            // START_DELAY_MS (400ms). Keep the cached settled frame on the
+            // startup path and switch to the split haze+live-dots pipeline
+            // only after that point.
+            let animate_gradient = gradient && !cx.reduce_motion() && seconds >= 0.4;
+            if (animate_gradient || !live.is_empty()) && self.backdrop_field.is_none() {
                 if let Some(spec) = &self.backdrop_spec {
                     self.backdrop_field = crate::backdrop::load_backdrop_field(spec);
                 }
             }
-            let frame_img = if !live.is_empty() {
+            if animate_gradient && self.backdrop_haze_img.is_none() {
+                if let Some(spec) = &self.backdrop_spec {
+                    self.backdrop_haze_img = crate::backdrop::build_gradient_haze_cached(spec);
+                }
+            }
+            let mut gradient_dots = None;
+            let frame_img = if animate_gradient {
+                if let (Some(spec), Some(field)) = (&self.backdrop_spec, &mut self.backdrop_field) {
+                    crate::backdrop::write_gradient_density_live(field, seconds);
+                    gradient_dots = crate::backdrop::rasterize_backdrop_dots(spec, field, &live);
+                }
+                self.backdrop_haze_img
+                    .clone()
+                    .or_else(|| self.backdrop_img.clone())
+            } else if !live.is_empty() {
                 match (&self.backdrop_spec, &self.backdrop_field) {
                     (Some(spec), Some(field)) => {
                         crate::backdrop::rasterize_backdrop(spec, field, &live)
@@ -4314,7 +4346,8 @@ impl Render for Native {
             } else {
                 self.backdrop_img.clone()
             };
-            frame_img.map(|img| {
+            let frame_img = frame_img.map(|img| (img, gradient_dots));
+            frame_img.map(|(img, gradient_dots)| {
                 // Window-sized canvas mounted at the root: the scene
                 // continues under the floating sidebar (upstream
                 // data-sidebar-layout=rail empty-chat geometry).
@@ -4343,16 +4376,25 @@ impl Render for Native {
                             )),
                     );
                 }
-                div().absolute().inset_0().overflow_hidden().child(
-                    field.child(
-                        gpui::img(ImageSource::Render(img))
+                let mut canvas = field.child(
+                    gpui::img(ImageSource::Render(img))
+                        .absolute()
+                        .top(px(44.))
+                        .left(px(308.))
+                        .w(px((vpw - 308.0).max(200.0)))
+                        .h(px((vph - 44.0).max(200.0))),
+                );
+                if let Some(dots) = gradient_dots {
+                    canvas = canvas.child(
+                        gpui::img(ImageSource::Render(dots))
                             .absolute()
                             .top(px(44.))
                             .left(px(308.))
                             .w(px((vpw - 308.0).max(200.0)))
                             .h(px((vph - 44.0).max(200.0))),
-                    ),
-                )
+                    );
+                }
+                div().absolute().inset_0().overflow_hidden().child(canvas)
             })
         } else {
             None

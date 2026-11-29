@@ -4,7 +4,7 @@
 // per dot cell, blurred, unsharp-masked (light), tone-mapped through the same
 // smoothstep levels, ordered-dithered with the classic 8x8 Bayer matrix and
 // de-strayed; dots print in the theme accent (softened toward white in light
-// mode). The gradient style currently ports the settled first frame; continuous drift is still pending.
+// mode). The gradient style ports the same drifting density field; its static haze stays cached while dots repaint at upstream cadence.
 
 use gpui_kit::RenderImage;
 use std::sync::OnceLock;
@@ -285,7 +285,12 @@ const GRADIENT_HAZE_STRENGTH: f32 = 0.18;
 const GRADIENT_SEED: i32 = 17;
 const GRADIENT_COS: f32 = 0.8253356;
 const GRADIENT_SIN: f32 = 0.5646425;
+const GRADIENT_PATCH_DRIFT_X: f32 = 0.035;
+const GRADIENT_PATCH_DRIFT_Y: f32 = -0.02;
+const GRADIENT_DETAIL_DRIFT_X: f32 = -0.06;
+const GRADIENT_DETAIL_DRIFT_Y: f32 = 0.03;
 const GRADIENT_WAVE_LENGTH_PX: f32 = 95.0;
+const GRADIENT_WAVE_SPEED: f32 = 0.55;
 const GRADIENT_WAVE_DEPTH: f32 = 0.38;
 const GRADIENT_LATTICE_CELLS: usize = 6;
 
@@ -309,10 +314,15 @@ fn gradient_noise(x: f32, y: f32) -> f32 {
     top + (bottom - top) * fy
 }
 
-/// Settled t=0 density of upstream's drifting gradient: blob glow, vertical
-/// falloff, quiet zones, rotated noise patches, rolling wave bands and the
-/// same coarse motion lattice/interpolation as the browser implementation.
-fn compute_gradient_density(spec: &BackdropSpec, cols: usize, rows: usize) -> Vec<u8> {
+/// Static part of upstream's drifting gradient: blob glow, vertical falloff
+/// and quiet zones. Motion is written over this base for each frame.
+#[derive(Clone)]
+pub struct GradientBase {
+    base: Vec<f32>,
+    active_rows: usize,
+}
+
+fn compute_gradient_base(spec: &BackdropSpec, cols: usize, rows: usize) -> GradientBase {
     let width = cols as f32 * CELL_PX;
     let height = rows as f32 * CELL_PX;
     let diagonal_squared = width * width + height * height;
@@ -327,7 +337,7 @@ fn compute_gradient_density(spec: &BackdropSpec, cols: usize, rows: usize) -> Ve
             )
         })
         .collect();
-    let quiet_floor = if spec.dark { 0.6 } else { 0.6 };
+    let quiet_floor = 0.6;
     let mut base = vec![0.0f32; cols * rows];
     let mut active_rows = 0usize;
     for row in 0..rows {
@@ -353,38 +363,57 @@ fn compute_gradient_density(spec: &BackdropSpec, cols: usize, rows: usize) -> Ve
             base[row * cols + col] = glow.min(1.0) * falloff * quiet;
         }
     }
+    GradientBase { base, active_rows }
+}
 
+fn write_gradient_density_at(
+    cols: usize,
+    gradient: &GradientBase,
+    seconds: f32,
+    density: &mut [u8],
+) {
     let step = GRADIENT_LATTICE_CELLS;
     let lattice_cols = cols.div_ceil(step) + 1;
-    let lattice_rows = active_rows.div_ceil(step) + 1;
+    let lattice_rows = gradient.active_rows.div_ceil(step) + 1;
     let mut lattice = vec![0.0f32; lattice_cols * lattice_rows];
+    let patch_dx = seconds * GRADIENT_PATCH_DRIFT_X;
+    let patch_dy = seconds * GRADIENT_PATCH_DRIFT_Y;
+    let detail_dx = seconds * GRADIENT_DETAIL_DRIFT_X;
+    let detail_dy = seconds * GRADIENT_DETAIL_DRIFT_Y;
+    let wave_phase = seconds * GRADIENT_WAVE_SPEED;
     for ly in 0..lattice_rows {
         let y = (ly * step) as f32 * CELL_PX;
         for lx in 0..lattice_cols {
             let x = (lx * step) as f32 * CELL_PX;
             let u = x * GRADIENT_COS - y * GRADIENT_SIN;
             let v = x * GRADIENT_SIN + y * GRADIENT_COS;
-            let noise = 0.65 * gradient_noise(u / GRADIENT_PATCH_PX, v / GRADIENT_PATCH_PX)
-                + 0.35
-                    * gradient_noise(u / GRADIENT_DETAIL_PX + 31.0, v / GRADIENT_DETAIL_PX + 7.0);
+            let noise =
+                0.65 * gradient_noise(
+                    u / GRADIENT_PATCH_PX + patch_dx,
+                    v / GRADIENT_PATCH_PX + patch_dy,
+                ) + 0.35
+                    * gradient_noise(
+                        u / GRADIENT_DETAIL_PX + 31.0 + detail_dx,
+                        v / GRADIENT_DETAIL_PX + 7.0 + detail_dy,
+                    );
             let patch =
                 1.0 - GRADIENT_PATCHINESS + GRADIENT_PATCHINESS * smoothstep(0.3, 0.72, noise);
-            let band = 0.5 + 0.5 * (u / GRADIENT_WAVE_LENGTH_PX + noise * 4.0).sin();
+            let band = 0.5 + 0.5 * (u / GRADIENT_WAVE_LENGTH_PX - wave_phase + noise * 4.0).sin();
             lattice[ly * lattice_cols + lx] =
                 patch * (1.0 - GRADIENT_WAVE_DEPTH + GRADIENT_WAVE_DEPTH * band);
         }
     }
 
-    let mut density = vec![0u8; cols * rows];
-    for row in 0..active_rows {
+    for row in 0..gradient.active_rows {
         let ly = row / step;
         let fy = (row - ly * step) as f32 / step as f32;
         let top = ly * lattice_cols;
         let bottom = (ly + 1).min(lattice_rows - 1) * lattice_cols;
         for col in 0..cols {
             let index = row * cols + col;
-            let level = base[index];
+            let level = gradient.base[index];
             if level == 0.0 {
+                density[index] = 0;
                 continue;
             }
             let lx = col / step;
@@ -396,7 +425,32 @@ fn compute_gradient_density(spec: &BackdropSpec, cols: usize, rows: usize) -> Ve
             density[index] = (255.0 * GRADIENT_MAX_DENSITY * level * motion).round() as u8;
         }
     }
-    density
+}
+
+fn compute_gradient_density_at(
+    spec: &BackdropSpec,
+    cols: usize,
+    rows: usize,
+    seconds: f32,
+) -> (Vec<u8>, GradientBase) {
+    let gradient = compute_gradient_base(spec, cols, rows);
+    let mut density = vec![0u8; cols * rows];
+    write_gradient_density_at(cols, &gradient, seconds, &mut density);
+    (density, gradient)
+}
+
+fn compute_gradient_density(spec: &BackdropSpec, cols: usize, rows: usize) -> Vec<u8> {
+    compute_gradient_density_at(spec, cols, rows, 0.0).0
+}
+
+/// Rewrites a cached gradient field for the animation time in seconds. The
+/// expensive static base is retained; only the motion lattice and active rows
+/// are recomputed, matching upstream writeGradientDensity.
+pub fn write_gradient_density_live(field: &mut BackdropField, seconds: f32) {
+    let Some(gradient) = &field.gradient_base else {
+        return;
+    };
+    write_gradient_density_at(field.cols, gradient, seconds, &mut field.density);
 }
 
 /// Builds the dot field and renders it into a BGRA bitmap at logical
@@ -409,6 +463,7 @@ pub struct BackdropField {
     pub cols: usize,
     pub rows: usize,
     pub ink: [u8; 3],
+    pub gradient_base: Option<GradientBase>,
 }
 
 /// Density pipeline + ordered dither + stray cleanup, cacheable per geometry:
@@ -429,7 +484,7 @@ pub fn compute_backdrop_field(spec: &BackdropSpec) -> Option<BackdropField> {
     };
 
     if spec.gradient {
-        let density = compute_gradient_density(spec, cols, rows);
+        let (density, gradient_base) = compute_gradient_density_at(spec, cols, rows, 0.0);
         let mut dots = vec![0u8; cols * rows];
         for row in 0..rows {
             for col in 0..cols {
@@ -445,6 +500,7 @@ pub fn compute_backdrop_field(spec: &BackdropSpec) -> Option<BackdropField> {
             cols,
             rows,
             ink: spec.accent_rgb,
+            gradient_base: Some(gradient_base),
         });
     }
 
@@ -590,16 +646,19 @@ pub fn compute_backdrop_field(spec: &BackdropSpec) -> Option<BackdropField> {
         cols,
         rows,
         ink,
+        gradient_base: None,
     })
 }
 
 /// Rasterizes the dot field into the device-resolution BGRA bitmap. With
 /// ripples non-empty (x, y, phase_a, phase_b, age_ms in pane coordinates) the
 /// dither is re-evaluated live inside ring reach, matching upstream paintCell.
-pub fn rasterize_backdrop_rgba(
+fn rasterize_backdrop_rgba_impl(
     spec: &BackdropSpec,
     field: &BackdropField,
     ripples: &[(f32, f32, f32, f32, f32)],
+    include_haze: bool,
+    include_dots: bool,
 ) -> Option<image::RgbaImage> {
     let width = spec.width;
     let height = spec.height;
@@ -626,7 +685,7 @@ pub fn rasterize_backdrop_rgba(
     let aa = 0.4 * scale;
     let reach = (dot_r + aa).ceil() as i32;
 
-    if spec.gradient {
+    if spec.gradient && include_haze {
         // CSS haze behind the gradient dots: three accent radial glows with
         // the same blob anchors as the density field, masked away toward the
         // bottom. This is part of the cached still raster, so it costs no
@@ -669,8 +728,11 @@ pub fn rasterize_backdrop_rgba(
     }
     // light sky mask: dot opacity fades in over the top 42% of the pane
     // (upstream LIGHT_SKY_MASK intersecting the dot mask).
-    for row in 0..rows {
+    'dot_rows: for row in 0..rows {
         for col in 0..cols {
+            if !include_dots {
+                break 'dot_rows;
+            }
             let cell_index = row * cols + col;
             let mut dot_on = if spec.gradient {
                 field.density[cell_index] as f32 > BAYER_8[(row & 7) * 8 + (col & 7)] as f32
@@ -794,6 +856,31 @@ fn render_image(img: image::RgbaImage) -> std::sync::Arc<RenderImage> {
     ),]))
 }
 
+pub fn rasterize_backdrop_rgba(
+    spec: &BackdropSpec,
+    field: &BackdropField,
+    ripples: &[(f32, f32, f32, f32, f32)],
+) -> Option<image::RgbaImage> {
+    rasterize_backdrop_rgba_impl(spec, field, ripples, true, true)
+}
+
+/// Gradient animation overlay: only the ordered-dither dots, without the
+/// static haze that the cached base layer already paints.
+pub fn rasterize_backdrop_dots_rgba(
+    spec: &BackdropSpec,
+    field: &BackdropField,
+    ripples: &[(f32, f32, f32, f32, f32)],
+) -> Option<image::RgbaImage> {
+    rasterize_backdrop_rgba_impl(spec, field, ripples, false, true)
+}
+
+fn rasterize_gradient_haze_rgba(
+    spec: &BackdropSpec,
+    field: &BackdropField,
+) -> Option<image::RgbaImage> {
+    rasterize_backdrop_rgba_impl(spec, field, &[], true, false)
+}
+
 pub fn rasterize_backdrop(
     spec: &BackdropSpec,
     field: &BackdropField,
@@ -802,7 +889,15 @@ pub fn rasterize_backdrop(
     rasterize_backdrop_rgba(spec, field, ripples).map(render_image)
 }
 
-fn backdrop_cache_key(spec: &BackdropSpec) -> u64 {
+pub fn rasterize_backdrop_dots(
+    spec: &BackdropSpec,
+    field: &BackdropField,
+    ripples: &[(f32, f32, f32, f32, f32)],
+) -> Option<std::sync::Arc<RenderImage>> {
+    rasterize_backdrop_dots_rgba(spec, field, ripples).map(render_image)
+}
+
+fn backdrop_cache_key_layered(spec: &BackdropSpec, layer: u32) -> u64 {
     // Bump when the scene pipeline or byte format changes; cached pixels are
     // allowed to survive app restarts, not raster algorithm changes.
     const BACKDROP_CACHE_VERSION: f32 = 2.0;
@@ -814,6 +909,7 @@ fn backdrop_cache_key(spec: &BackdropSpec) -> u64 {
     }
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     bits(&mut hash, BACKDROP_CACHE_VERSION);
+    bits(&mut hash, layer as f32);
     bits(&mut hash, spec.width);
     bits(&mut hash, spec.height);
     bits(&mut hash, spec.scale);
@@ -837,20 +933,40 @@ fn backdrop_cache_key(spec: &BackdropSpec) -> u64 {
     hash
 }
 
+fn backdrop_cache_key(spec: &BackdropSpec) -> u64 {
+    backdrop_cache_key_layered(spec, 0)
+}
+
 fn backdrop_cache_path(spec: &BackdropSpec) -> std::path::PathBuf {
     crate::cache_io::userdata_cache_path("backdrop-cache")
         .join(format!("{:016x}.png", backdrop_cache_key(spec)))
 }
 
 fn fast_backdrop_cache_path(spec: &BackdropSpec) -> std::path::PathBuf {
-    crate::cache_io::userdata_cache_path("backdrop-cache")
-        .join(format!("{:016x}.rgba.lz4", backdrop_cache_key(spec)))
+    fast_backdrop_cache_path_layered(spec, 0)
 }
 
-fn read_cached_backdrop(spec: &BackdropSpec) -> Option<std::sync::Arc<RenderImage>> {
+fn backdrop_cache_path_layered(spec: &BackdropSpec, layer: u32) -> std::path::PathBuf {
+    crate::cache_io::userdata_cache_path("backdrop-cache").join(format!(
+        "{:016x}.png",
+        backdrop_cache_key_layered(spec, layer)
+    ))
+}
+
+fn fast_backdrop_cache_path_layered(spec: &BackdropSpec, layer: u32) -> std::path::PathBuf {
+    crate::cache_io::userdata_cache_path("backdrop-cache").join(format!(
+        "{:016x}.rgba.lz4",
+        backdrop_cache_key_layered(spec, layer)
+    ))
+}
+
+fn read_cached_backdrop_layered(
+    spec: &BackdropSpec,
+    layer: u32,
+) -> Option<std::sync::Arc<RenderImage>> {
     let expected_w = (spec.width * spec.scale.max(1.0)).ceil() as u32;
     let expected_h = (spec.height * spec.scale.max(1.0)).ceil() as u32;
-    if let Ok(bytes) = std::fs::read(fast_backdrop_cache_path(spec)) {
+    if let Ok(bytes) = std::fs::read(fast_backdrop_cache_path_layered(spec, layer)) {
         if bytes.len() > 20 && &bytes[..8] == b"SYNBKDR1" {
             let width = u32::from_le_bytes(bytes[8..12].try_into().ok()?);
             let height = u32::from_le_bytes(bytes[12..16].try_into().ok()?);
@@ -872,7 +988,7 @@ fn read_cached_backdrop(spec: &BackdropSpec) -> Option<std::sync::Arc<RenderImag
         }
     }
     // Backward compatibility with the first PNG-backed cache format.
-    let bytes = std::fs::read(backdrop_cache_path(spec)).ok()?;
+    let bytes = std::fs::read(backdrop_cache_path_layered(spec, layer)).ok()?;
     let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
         .ok()?
         .to_rgba8();
@@ -884,8 +1000,12 @@ fn read_cached_backdrop(spec: &BackdropSpec) -> Option<std::sync::Arc<RenderImag
     let cache_img = img.clone();
     let _ = std::thread::Builder::new()
         .name("synara-backdrop-cache-upgrade".into())
-        .spawn(move || write_fast_backdrop(&cache_spec, &cache_img));
+        .spawn(move || write_fast_backdrop_layered(&cache_spec, &cache_img, layer));
     Some(render_image(img))
+}
+
+fn read_cached_backdrop(spec: &BackdropSpec) -> Option<std::sync::Arc<RenderImage>> {
+    read_cached_backdrop_layered(spec, 0)
 }
 
 fn write_atomic(path: &std::path::Path, bytes: &[u8]) {
@@ -911,7 +1031,7 @@ fn field_cache_path(spec: &BackdropSpec) -> std::path::PathBuf {
         .join(format!("{:016x}.field", backdrop_cache_key(spec)))
 }
 
-fn write_fast_backdrop(spec: &BackdropSpec, img: &image::RgbaImage) {
+fn write_fast_backdrop_layered(spec: &BackdropSpec, img: &image::RgbaImage, layer: u32) {
     let raw = img.as_raw();
     let mut encoded = Vec::with_capacity(20 + raw.len() / 2);
     encoded.extend_from_slice(b"SYNBKDR1");
@@ -919,7 +1039,11 @@ fn write_fast_backdrop(spec: &BackdropSpec, img: &image::RgbaImage) {
     encoded.extend_from_slice(&img.height().to_le_bytes());
     encoded.extend_from_slice(&(raw.len() as u32).to_le_bytes());
     encoded.extend_from_slice(&lz4_flex::block::compress_prepend_size(raw));
-    write_atomic(&fast_backdrop_cache_path(spec), &encoded);
+    write_atomic(&fast_backdrop_cache_path_layered(spec, layer), &encoded);
+}
+
+fn write_fast_backdrop(spec: &BackdropSpec, img: &image::RgbaImage) {
+    write_fast_backdrop_layered(spec, img, 0);
 }
 
 fn write_cached_backdrop(spec: &BackdropSpec, field: &BackdropField, img: &image::RgbaImage) {
@@ -954,6 +1078,9 @@ fn read_cached_field(spec: &BackdropSpec) -> Option<BackdropField> {
         cols,
         rows,
         ink,
+        gradient_base: spec
+            .gradient
+            .then(|| compute_gradient_base(spec, cols, rows)),
     })
 }
 
@@ -981,6 +1108,22 @@ pub fn build_backdrop_image_cached(spec: &BackdropSpec) -> Option<std::sync::Arc
     let _ = std::thread::Builder::new()
         .name("synara-backdrop-cache".into())
         .spawn(move || write_cached_backdrop(&cache_spec, &cache_field, &cache_img));
+    Some(render_image(img))
+}
+
+/// Cached static haze layer for the animated gradient. Dots are rendered in
+/// the per-frame overlay; this layer carries only the CSS-like accent glow.
+pub fn build_gradient_haze_cached(spec: &BackdropSpec) -> Option<std::sync::Arc<RenderImage>> {
+    if let Some(img) = read_cached_backdrop_layered(spec, 1) {
+        return Some(img);
+    }
+    let field = compute_backdrop_field(spec)?;
+    let img = rasterize_gradient_haze_rgba(spec, &field)?;
+    let cache_spec = spec.clone();
+    let cache_img = img.clone();
+    let _ = std::thread::Builder::new()
+        .name("synara-backdrop-haze-cache".into())
+        .spawn(move || write_fast_backdrop_layered(&cache_spec, &cache_img, 1));
     Some(render_image(img))
 }
 

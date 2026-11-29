@@ -1051,6 +1051,7 @@ impl Native {
             self.backdrop_style = ix as u8;
         }
         self.backdrop_img = None;
+        self.backdrop_haze_img = None;
         self.backdrop_field = None;
         self.backdrop_spec = None;
         self.atmosphere_img = None;

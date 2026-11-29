@@ -1198,7 +1198,7 @@ impl Native {
             });
             // EmptyChatBackdrop (upstream bfb3bd3551): the dithered temple
             // scene replaced the ascii wave — same toggle, same click-ripple
-            // surface below. Static port: no ripples/gradient style yet.
+            // surface below. The settled gradient style is ported; continuous drift is still pending.
             let wm = if self.show_ascii_bg {
                 // Upstream floating-sidebar layout: the landing canvas spans
                 // the FULL window and the transparent sidebar floats over it —
@@ -1217,7 +1217,7 @@ impl Native {
                 let bw = (vpw - 308.0).max(200.0);
                 let bh = (vph - 44.0).max(200.0);
                 let dark = theme.is_dark();
-                let key = (bw as u32, bh as u32, dark);
+                let key = (bw as u32, bh as u32, dark, self.backdrop_style as u32);
                 if self.backdrop_key != key || self.backdrop_img.is_none() {
                     // Quiet zones approximated from the landing layout: the
                     // centered heading band and the composer card (upstream
@@ -1229,6 +1229,7 @@ impl Native {
                         (cx0, bh - 210.0, col_w, 180.0),
                     ];
                     let spec = crate::backdrop::BackdropSpec {
+                        gradient: self.backdrop_style == 2,
                         width: bw,
                         height: bh,
                         dark,

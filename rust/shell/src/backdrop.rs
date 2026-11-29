@@ -4,9 +4,9 @@
 // per dot cell, blurred, unsharp-masked (light), tone-mapped through the same
 // smoothstep levels, ordered-dithered with the classic 8x8 Bayer matrix and
 // de-strayed; dots print in the theme accent (softened toward white in light
-// mode). Ripples and the animated gradient style are not ported yet.
+// mode). The gradient style currently ports the settled first frame; continuous drift is still pending.
 
-use gpui_kit::*;
+use gpui_kit::RenderImage;
 use std::sync::OnceLock;
 
 const CELL_PX: f32 = 2.0;
@@ -223,6 +223,9 @@ fn blur_lum(src: &[f32], cols: usize, rows: usize, radius: f32) -> Vec<f32> {
 /// the DOM; the shell passes its own layout zones).
 #[derive(Clone)]
 pub struct BackdropSpec {
+    /// Upstream EmptyChatBackdrop style. `true` selects the drifting gradient;
+    /// `false` selects the dithered temple scene.
+    pub gradient: bool,
     pub width: f32,
     pub height: f32,
     pub dark: bool,
@@ -264,6 +267,138 @@ fn quiet_factor(x: f32, y: f32, zones: &[(f32, f32, f32, f32)], floor: f32) -> f
     floor + (1.0 - floor) * factor
 }
 
+// Gradient-style constants from upstream EmptyChatBackdrop.tsx. The native
+// raster currently uses the settled t=0 frame; animation can re-evaluate the
+// same density function later without changing geometry or cache identity.
+const GRADIENT_BLOBS: [(f32, f32, f32, f32); 3] = [
+    (0.15, -0.05, 0.45, 0.9),
+    (0.6, 0.0, 0.4, 0.75),
+    (1.0, 0.15, 0.32, 0.6),
+];
+const GRADIENT_PATCH_PX: f32 = 260.0;
+const GRADIENT_DETAIL_PX: f32 = 110.0;
+const GRADIENT_PATCHINESS: f32 = 0.85;
+const GRADIENT_FLOOR_Y: f32 = 0.6;
+const GRADIENT_MAX_DENSITY: f32 = 0.62;
+const GRADIENT_MIN_OPACITY: f32 = 0.2;
+const GRADIENT_HAZE_STRENGTH: f32 = 0.18;
+const GRADIENT_SEED: i32 = 17;
+const GRADIENT_COS: f32 = 0.8253356;
+const GRADIENT_SIN: f32 = 0.5646425;
+const GRADIENT_WAVE_LENGTH_PX: f32 = 95.0;
+const GRADIENT_WAVE_DEPTH: f32 = 0.38;
+const GRADIENT_LATTICE_CELLS: usize = 6;
+
+fn gradient_hash2(x: i32, y: i32) -> f32 {
+    let mut h = x
+        .wrapping_mul(374_761_393)
+        .wrapping_add(y.wrapping_mul(668_265_263))
+        .wrapping_add(GRADIENT_SEED);
+    h = (h ^ ((h as u32) >> 13) as i32).wrapping_mul(1_274_126_177);
+    (((h as u32) ^ ((h as u32) >> 16)) as f32) / 4_294_967_296.0
+}
+
+fn gradient_noise(x: f32, y: f32) -> f32 {
+    let x0 = x.floor() as i32;
+    let y0 = y.floor() as i32;
+    let fx = smoothstep(0.0, 1.0, x - x0 as f32);
+    let fy = smoothstep(0.0, 1.0, y - y0 as f32);
+    let top = gradient_hash2(x0, y0) + (gradient_hash2(x0 + 1, y0) - gradient_hash2(x0, y0)) * fx;
+    let bottom = gradient_hash2(x0, y0 + 1)
+        + (gradient_hash2(x0 + 1, y0 + 1) - gradient_hash2(x0, y0 + 1)) * fx;
+    top + (bottom - top) * fy
+}
+
+/// Settled t=0 density of upstream's drifting gradient: blob glow, vertical
+/// falloff, quiet zones, rotated noise patches, rolling wave bands and the
+/// same coarse motion lattice/interpolation as the browser implementation.
+fn compute_gradient_density(spec: &BackdropSpec, cols: usize, rows: usize) -> Vec<u8> {
+    let width = cols as f32 * CELL_PX;
+    let height = rows as f32 * CELL_PX;
+    let diagonal_squared = width * width + height * height;
+    let blobs: Vec<(f32, f32, f32, f32)> = GRADIENT_BLOBS
+        .iter()
+        .map(|&(x, y, radius, strength)| {
+            (
+                x * width,
+                y * height,
+                -1.6 / (radius * radius * diagonal_squared),
+                strength,
+            )
+        })
+        .collect();
+    let quiet_floor = if spec.dark { 0.6 } else { 0.6 };
+    let mut base = vec![0.0f32; cols * rows];
+    let mut active_rows = 0usize;
+    for row in 0..rows {
+        let y = row as f32 * CELL_PX + CELL_PX / 2.0;
+        let falloff = 1.0 - smoothstep(0.0, height * GRADIENT_FLOOR_Y, y);
+        if falloff == 0.0 {
+            break;
+        }
+        active_rows = row + 1;
+        for col in 0..cols {
+            let x = col as f32 * CELL_PX + CELL_PX / 2.0;
+            let mut glow = 0.0f32;
+            for &(bx, by, decay, strength) in &blobs {
+                let dx = x - bx;
+                let dy = y - by;
+                glow += strength * ((dx * dx + dy * dy) * decay).exp();
+            }
+            let quiet = if spec.quiet.is_empty() {
+                1.0
+            } else {
+                quiet_factor(x, y, &spec.quiet, quiet_floor)
+            };
+            base[row * cols + col] = glow.min(1.0) * falloff * quiet;
+        }
+    }
+
+    let step = GRADIENT_LATTICE_CELLS;
+    let lattice_cols = cols.div_ceil(step) + 1;
+    let lattice_rows = active_rows.div_ceil(step) + 1;
+    let mut lattice = vec![0.0f32; lattice_cols * lattice_rows];
+    for ly in 0..lattice_rows {
+        let y = (ly * step) as f32 * CELL_PX;
+        for lx in 0..lattice_cols {
+            let x = (lx * step) as f32 * CELL_PX;
+            let u = x * GRADIENT_COS - y * GRADIENT_SIN;
+            let v = x * GRADIENT_SIN + y * GRADIENT_COS;
+            let noise = 0.65 * gradient_noise(u / GRADIENT_PATCH_PX, v / GRADIENT_PATCH_PX)
+                + 0.35
+                    * gradient_noise(u / GRADIENT_DETAIL_PX + 31.0, v / GRADIENT_DETAIL_PX + 7.0);
+            let patch =
+                1.0 - GRADIENT_PATCHINESS + GRADIENT_PATCHINESS * smoothstep(0.3, 0.72, noise);
+            let band = 0.5 + 0.5 * (u / GRADIENT_WAVE_LENGTH_PX + noise * 4.0).sin();
+            lattice[ly * lattice_cols + lx] =
+                patch * (1.0 - GRADIENT_WAVE_DEPTH + GRADIENT_WAVE_DEPTH * band);
+        }
+    }
+
+    let mut density = vec![0u8; cols * rows];
+    for row in 0..active_rows {
+        let ly = row / step;
+        let fy = (row - ly * step) as f32 / step as f32;
+        let top = ly * lattice_cols;
+        let bottom = (ly + 1).min(lattice_rows - 1) * lattice_cols;
+        for col in 0..cols {
+            let index = row * cols + col;
+            let level = base[index];
+            if level == 0.0 {
+                continue;
+            }
+            let lx = col / step;
+            let fx = (col - lx * step) as f32 / step as f32;
+            let lx1 = (lx + 1).min(lattice_cols - 1);
+            let upper = lattice[top + lx] + (lattice[top + lx1] - lattice[top + lx]) * fx;
+            let lower = lattice[bottom + lx] + (lattice[bottom + lx1] - lattice[bottom + lx]) * fx;
+            let motion = upper + (lower - upper) * fy;
+            density[index] = (255.0 * GRADIENT_MAX_DENSITY * level * motion).round() as u8;
+        }
+    }
+    density
+}
+
 /// Builds the dot field and renders it into a BGRA bitmap at logical
 /// resolution (each cell is 2x2 px; the dot circle is anti-aliased by
 /// coverage). Returns None when nothing would show.
@@ -292,6 +427,26 @@ pub fn compute_backdrop_field(spec: &BackdropSpec) -> Option<BackdropField> {
     } else {
         &LIGHT_LEVELS
     };
+
+    if spec.gradient {
+        let density = compute_gradient_density(spec, cols, rows);
+        let mut dots = vec![0u8; cols * rows];
+        for row in 0..rows {
+            for col in 0..cols {
+                let index = row * cols + col;
+                if density[index] > BAYER_8[(row & 7) * 8 + (col & 7)] {
+                    dots[index] = 1;
+                }
+            }
+        }
+        return Some(BackdropField {
+            density,
+            dots,
+            cols,
+            rows,
+            ink: spec.accent_rgb,
+        });
+    }
 
     let scene_w = width.max(SCENE_MIN_WIDTH_PX).max(height / SCENE_ASPECT);
     let scene_h = scene_w * SCENE_ASPECT;
@@ -470,12 +625,58 @@ pub fn rasterize_backdrop_rgba(
     let dot_r = levels.dot * scale;
     let aa = 0.4 * scale;
     let reach = (dot_r + aa).ceil() as i32;
+
+    if spec.gradient {
+        // CSS haze behind the gradient dots: three accent radial glows with
+        // the same blob anchors as the density field, masked away toward the
+        // bottom. This is part of the cached still raster, so it costs no
+        // per-frame work after the first render.
+        let diag2 = width * width + height * height;
+        for py in 0..h_px {
+            let y = (py as f32 + 0.5) / scale;
+            let mask = (1.0 - y / (height * 0.7)).clamp(0.0, 1.0);
+            if mask <= 0.0 {
+                continue;
+            }
+            for px_ in 0..w_px {
+                let x = (px_ as f32 + 0.5) / scale;
+                let mut alpha = 0.0f32;
+                for &(bx, by, radius, strength) in &GRADIENT_BLOBS {
+                    let cx = bx * width;
+                    let cy = by * height;
+                    let dx = x - cx;
+                    let dy = y - cy;
+                    alpha = alpha.max(
+                        GRADIENT_HAZE_STRENGTH
+                            * strength
+                            * (-1.6 * (dx * dx + dy * dy) / (radius * radius * diag2)).exp(),
+                    );
+                }
+                alpha *= mask * spec.alpha_scale;
+                if alpha <= 0.001 {
+                    continue;
+                }
+                let idx = (py * w_px + px_) * 4;
+                let ia = (alpha * 255.0).round() as u8;
+                if ia > buf[idx + 3] {
+                    buf[idx] = spec.accent_rgb[2];
+                    buf[idx + 1] = spec.accent_rgb[1];
+                    buf[idx + 2] = spec.accent_rgb[0];
+                    buf[idx + 3] = ia;
+                }
+            }
+        }
+    }
     // light sky mask: dot opacity fades in over the top 42% of the pane
     // (upstream LIGHT_SKY_MASK intersecting the dot mask).
     for row in 0..rows {
         for col in 0..cols {
             let cell_index = row * cols + col;
-            let mut dot_on = field.dots[cell_index] == 1;
+            let mut dot_on = if spec.gradient {
+                field.density[cell_index] as f32 > BAYER_8[(row & 7) * 8 + (col & 7)] as f32
+            } else {
+                field.dots[cell_index] == 1
+            };
             if !ripples.is_empty() {
                 let x = col as f32 * CELL_PX + CELL_PX / 2.0;
                 let y = row as f32 * CELL_PX + CELL_PX / 2.0;
@@ -515,7 +716,7 @@ pub fn rasterize_backdrop_rgba(
                 continue;
             }
             let cy = row as f32 * CELL_PX + CELL_PX / 2.0;
-            let sky_alpha = if !spec.dark {
+            let sky_alpha = if !spec.dark && !spec.gradient {
                 (cy / (height * 0.42)).clamp(0.0, 1.0)
             } else {
                 1.0
@@ -543,7 +744,15 @@ pub fn rasterize_backdrop_rgba(
                     if cover <= 0.0 {
                         continue;
                     }
-                    let a = 255.0 * sky_alpha * cover * spec.alpha_scale;
+                    let density_alpha = if spec.gradient {
+                        let level = (field.density[cell_index] as f32
+                            / (255.0 * GRADIENT_MAX_DENSITY))
+                            .min(1.0);
+                        GRADIENT_MIN_OPACITY + (1.0 - GRADIENT_MIN_OPACITY) * level
+                    } else {
+                        1.0
+                    };
+                    let a = 255.0 * sky_alpha * cover * spec.alpha_scale * density_alpha;
                     let idx = (py as usize * w_px + px_ as usize) * 4;
                     // Straight (non-premultiplied) alpha, same byte order as
                     // before: gpui premultiplies during texture upload
@@ -596,7 +805,7 @@ pub fn rasterize_backdrop(
 fn backdrop_cache_key(spec: &BackdropSpec) -> u64 {
     // Bump when the scene pipeline or byte format changes; cached pixels are
     // allowed to survive app restarts, not raster algorithm changes.
-    const BACKDROP_CACHE_VERSION: f32 = 1.0;
+    const BACKDROP_CACHE_VERSION: f32 = 2.0;
     fn bits(hash: &mut u64, value: f32) {
         for byte in value.to_bits().to_le_bytes() {
             *hash ^= u64::from(byte);
@@ -610,6 +819,7 @@ fn backdrop_cache_key(spec: &BackdropSpec) -> u64 {
     bits(&mut hash, spec.scale);
     bits(&mut hash, spec.alpha_scale);
     bits(&mut hash, if spec.dark { 1.0 } else { 0.0 });
+    bits(&mut hash, if spec.gradient { 1.0 } else { 0.0 });
     for channel in spec.accent_rgb {
         bits(&mut hash, f32::from(channel));
     }
@@ -778,4 +988,67 @@ pub fn build_backdrop_image_cached(spec: &BackdropSpec) -> Option<std::sync::Arc
 /// startup should not pay the cache read for a static settled backdrop.
 pub(crate) fn load_backdrop_field(spec: &BackdropSpec) -> Option<BackdropField> {
     read_cached_field(spec).or_else(|| compute_backdrop_field(spec))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(width: f32, height: f32, gradient: bool) -> BackdropSpec {
+        BackdropSpec {
+            gradient,
+            width,
+            height,
+            dark: true,
+            accent_rgb: [0xf2, 0x61, 0x2d],
+            quiet: Vec::new(),
+            scale: 1.0,
+            alpha_scale: 1.0,
+            chrome_clip: None,
+        }
+    }
+
+    fn density_bounds_pass() -> bool {
+        let spec = spec(320.0, 240.0, true);
+        let Some(field) = compute_backdrop_field(&spec) else {
+            return false;
+        };
+        field.cols == 160
+            && field.rows == 120
+            && field.density[..80 * field.cols].iter().any(|&v| v > 0)
+            && field.density[73 * field.cols..].iter().all(|&v| v == 0)
+            && field.ink == spec.accent_rgb
+    }
+
+    fn raster_has_haze_and_faded_dither() -> bool {
+        let spec = spec(160.0, 120.0, true);
+        let Some(field) = compute_backdrop_field(&spec) else {
+            return false;
+        };
+        let Some(image) = rasterize_backdrop_rgba(&spec, &field, &[]) else {
+            return false;
+        };
+        let mut pixels = image.as_raw().chunks_exact(4);
+        pixels.clone().any(|px| px[3] > 0) && pixels.any(|px| px[3] > 0 && px[3] < 255)
+    }
+
+    fn cache_keys_differ() -> bool {
+        backdrop_cache_key(&spec(160.0, 120.0, false))
+            != backdrop_cache_key(&spec(160.0, 120.0, true))
+    }
+
+    #[test]
+    fn gradient_density_matches_upstream_spatial_bounds() {
+        assert!(density_bounds_pass());
+    }
+
+    #[test]
+    fn gradient_raster_contains_haze_and_faded_dither() {
+        assert!(raster_has_haze_and_faded_dither());
+    }
+
+    #[test]
+    fn gradient_cache_key_is_separate_from_temple() {
+        assert!(cache_keys_differ());
+    }
 }

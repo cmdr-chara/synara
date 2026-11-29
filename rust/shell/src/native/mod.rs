@@ -1428,6 +1428,9 @@ pub struct Native {
     ui_density: u8,
     chat_width_mode: u8,
     show_ascii_bg: bool,
+    /// 1=temple, 2=gradient. `show_ascii_bg=false` is upstream's Off option;
+    /// the style remains stored so turning it back on restores the choice.
+    backdrop_style: u8,
     backdrop_full: bool,
     /// Click ripples feeding EmptyChatBackdrop (x, y, phaseA, phaseB, start).
     /// Dithered temple backdrop (upstream EmptyChatBackdrop): cached rendered
@@ -1435,12 +1438,12 @@ pub struct Native {
     backdrop_img: Option<Arc<gpui::RenderImage>>,
     backdrop_field: Option<crate::backdrop::BackdropField>,
     backdrop_spec: Option<crate::backdrop::BackdropSpec>,
-    backdrop_key: (u32, u32, bool),
+    backdrop_key: (u32, u32, bool, u32),
     /// Full-window atmosphere layer (upstream .app-shell-atmosphere):
     /// window-coordinated texture composited at 35%/80% opacity under the
     /// landing texture, exactly like the fork's two-canvas structure.
     atmosphere_img: Option<Arc<gpui::RenderImage>>,
-    atmosphere_key: (u32, u32, bool, u32),
+    atmosphere_key: (u32, u32, bool, u32, u32),
     ascii_ripples: Vec<(f32, f32, f32, f32, std::time::Instant)>,
     /// Set when the landing leaves the screen; the next landing clears the
     /// previous click ripples like a fresh upstream backdrop mount.
@@ -3481,13 +3484,14 @@ impl Native {
                 ui_density: 1,
                 chat_width_mode: 0,
                 show_ascii_bg: true,
+                backdrop_style: 1,
                 backdrop_full: false,
                 backdrop_img: None,
                 backdrop_field: None,
                 backdrop_spec: None,
-                backdrop_key: (0, 0, false),
+                backdrop_key: (0, 0, false, 0),
                 atmosphere_img: None,
-                atmosphere_key: (0, 0, false, 0),
+                atmosphere_key: (0, 0, false, 0, 0),
                 ascii_ripples: Vec::new(),
                 ascii_fresh: true,
                 split_open: false,
@@ -4209,7 +4213,13 @@ impl Render for Native {
             let vpw = window.viewport_size().width.as_f32();
             let vph = window.viewport_size().height.as_f32();
             let dark = theme.is_dark();
-            let key = (vpw as u32, vph as u32, dark, self.backdrop_full as u32);
+            let key = (
+                vpw as u32,
+                vph as u32,
+                dark,
+                self.backdrop_full as u32,
+                self.backdrop_style as u32,
+            );
             if self.atmosphere_key != key || self.atmosphere_img.is_none() {
                 // Upstream .app-shell-atmosphere weight: 35% light in
                 // both window modes; 80% dark over the chrome, but in
@@ -4228,6 +4238,7 @@ impl Render for Native {
                 };
                 self.atmosphere_img =
                     crate::backdrop::build_backdrop_image_cached(&crate::backdrop::BackdropSpec {
+                        gradient: self.backdrop_style == 2,
                         width: vpw,
                         height: vph,
                         dark,
@@ -6045,6 +6056,10 @@ pub fn native_hydrate_settings(this: &mut Native, cx: &mut Context<Native>) {
             .get("showAsciiBackground")
             .and_then(Value::as_bool)
             .unwrap_or(true);
+        this.backdrop_style = match str_at(ap, "emptyChatBackdropStyle") {
+            "gradient" => 2,
+            _ => 1,
+        };
         this.backdrop_full = ap
             .get("atmosphereFullWindow")
             .and_then(Value::as_bool)

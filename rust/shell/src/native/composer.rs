@@ -3197,6 +3197,14 @@ impl Native {
         let mode = self.runtime_mode;
         let imode = self.interaction_mode;
         let composer_model = self.composer_model.clone();
+        let thread_model_selection = self
+            .detail
+            .as_ref()
+            .map(|detail| get(get(detail, "thread"), "modelSelection").clone())
+            .filter(|selection| {
+                selection.get("provider").and_then(Value::as_str).is_some()
+                    && selection.get("model").and_then(Value::as_str).is_some()
+            });
         let this_effort = self.composer_effort_idx;
         // Attachments uploaded earlier keep the thread id they were staged
         // under (a fresh thread adopts it as its id).
@@ -3233,12 +3241,23 @@ impl Native {
             } else {
                 json!({"reasoningEffort": effort})
             };
-            let model_selection = json!({
-                "provider": composer_model.0,
-                "instanceId": composer_model.0,
-                "model": composer_model.1,
-                "options": options,
-            });
+            let model_selection = if selected.is_some() {
+                thread_model_selection.clone().unwrap_or_else(|| {
+                    json!({
+                        "provider": composer_model.0,
+                        "instanceId": composer_model.0,
+                        "model": composer_model.1,
+                        "options": options,
+                    })
+                })
+            } else {
+                json!({
+                    "provider": composer_model.0,
+                    "instanceId": composer_model.0,
+                    "model": composer_model.1,
+                    "options": options,
+                })
+            };
             let tid = selected
                 .clone()
                 .unwrap_or_else(|| att_thread.clone().unwrap_or_else(uuid));

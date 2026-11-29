@@ -630,6 +630,14 @@ fn import_provider_binary_available(
         "devinCloud" => "devin",
         other => other,
     };
+    if instance.driver == "devinCloud"
+        && configured.map(|binary| binary == "devin").unwrap_or(true)
+        && let Some(binary) = crate::acp_runner::resolve_provider_cli("devinCloud")
+        && (binary.contains('/') || binary.contains('\\'))
+        && std::path::Path::new(&binary).is_file()
+    {
+        return true;
+    }
     let binary = configured.unwrap_or(default);
     if binary.contains('/') || binary.contains('\\') {
         return std::path::Path::new(binary).is_file();

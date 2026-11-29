@@ -4787,8 +4787,8 @@ impl Native {
                                         .child("Import projects"),
                                 )
                                 .child(div().text_sm().text_color(theme.muted_foreground).child(
-                                    "Continue your Codex and Claude Code \
-                                             projects in Synara.",
+                                    "Continue your Codex, Claude Code and Devin Cloud \
+                                             conversations in Synara.",
                                 )),
                         )
                         .child(
@@ -4817,7 +4817,11 @@ impl Native {
             let mut body = v_flex().px(px(20.)).pt(px(14.)).pb(px(12.)).gap(px(12.));
             // provider chips + scan button
             let mut chips = h_flex().gap(px(6.)).items_center();
-            for (pid, plabel) in [("codex", "Codex"), ("claudeAgent", "Claude Code")] {
+            for (pid, plabel) in [
+                ("codex", "Codex"),
+                ("claudeAgent", "Claude Code"),
+                ("devinCloud", "Devin Cloud"),
+            ] {
                 let on = dlg.providers.iter().any(|p| p == pid);
                 let pid_s = pid.to_string();
                 chips = chips.child(
@@ -4888,10 +4892,10 @@ impl Native {
             for src in arr(&cat, "sources") {
                 let serr = str_at(src, "error");
                 if !serr.is_empty() {
-                    let pname = if str_at(src, "provider") == "claudeAgent" {
-                        "Claude Code"
-                    } else {
-                        "Codex"
+                    let pname = match str_at(src, "provider") {
+                        "claudeAgent" => "Claude Code",
+                        "devinCloud" => "Devin Cloud",
+                        _ => "Codex",
                     };
                     body = body.child(
                         div()

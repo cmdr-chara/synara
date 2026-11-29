@@ -956,15 +956,23 @@ impl Native {
     /// ("auto" | "claude" | "codex" | "gemini" | "devin").
     pub(super) fn set_review_provider(&mut self, i: usize, cx: &mut Context<Self>) {
         self.review_provider = i;
-        let mode = ["auto", "claude", "codex", "gemini", "devin"][i.min(4)];
+        let mode = [
+            "auto",
+            "claude:sonnet",
+            "claude:opus",
+            "codex:gpt-6-luna",
+            "gemini:gemini-2.5-pro",
+            "gemini:gemini-2.5-flash",
+            "devin",
+        ][i.min(6)];
         if let Some(obj) =
             get_mut(&mut self.settings_data, "settings").and_then(|s| s.as_object_mut())
         {
-            obj.insert("reviewProvider".to_string(), json!(mode));
+            obj.insert("reviewModel".to_string(), json!(mode));
         }
         cx.notify();
         let cell = self.client.clone();
-        let payload = json!({"reviewProvider": mode});
+        let payload = json!({"reviewModel": mode});
         cx.spawn(async move |_this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor()
                 .spawn(async move {

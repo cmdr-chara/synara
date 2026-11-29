@@ -6047,11 +6047,17 @@ pub fn native_hydrate_settings(this: &mut Native, cx: &mut Context<Native>) {
         "agent" => 1,
         _ => 2,
     };
-    this.review_provider = match str_at(app, "reviewProvider") {
+    this.review_provider = match str_at(app, "reviewModel") {
+        "claude:sonnet" => 1,
+        "claude:opus" => 2,
+        "codex:gpt-6-luna" => 3,
+        "gemini:gemini-2.5-pro" => 4,
+        "gemini:gemini-2.5-flash" => 5,
+        "devin" => 6,
+        // migrate the short-lived provider-only values
         "claude" => 1,
-        "codex" => 2,
-        "gemini" => 3,
-        "devin" => 4,
+        "codex" => 3,
+        "gemini" => 4,
         _ => 0,
     };
     // Sidebar UI state (upstream localStorage mirrors): dismissed

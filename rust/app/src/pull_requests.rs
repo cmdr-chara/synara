@@ -1908,43 +1908,57 @@ fn extract_json_array(text: &str) -> Option<Value> {
 /// parseable findings; `None` means fall back to Devin Cloud.
 fn cli_review_text(prompt: &str) -> Option<String> {
     let setting = crate::server_settings::current()
-        .get("reviewProvider")
+        .get("reviewModel")
         .and_then(Value::as_str)
         .unwrap_or("auto")
         .to_string();
     let forced = std::env::var("SYNARA_REVIEW_PROVIDER")
         .ok()
         .filter(|v| !v.trim().is_empty())
-        .or_else(|| {
-            if setting == "auto" || setting.trim().is_empty() {
-                None
-            } else {
-                Some(setting)
-            }
-        });
-    let candidates: [(&str, &str); 3] = [("claude", "-p"), ("codex", "exec"), ("gemini", "-p")];
-    for (bin, flag) in candidates {
-        if let Some(f) = &forced {
-            if f.trim() != bin {
-                continue;
-            }
+        .unwrap_or(setting);
+    if forced.trim().is_empty() || forced == "devin" {
+        return None;
+    }
+    // (binary, print flag, model flag, model slug or "")
+    let candidates: Vec<(&str, &str, &str, &str)> = if forced == "auto" {
+        vec![
+            ("claude", "-p", "--model", ""),
+            ("codex", "exec", "-m", ""),
+            ("gemini", "-p", "-m", ""),
+        ]
+    } else {
+        let (provider, model) = forced.split_once(':').unwrap_or((forced.as_str(), ""));
+        let (bin, flag) = match provider {
+            "claude" => ("claude", "-p"),
+            "codex" => ("codex", "exec"),
+            "gemini" => ("gemini", "-p"),
+            _ => return None,
+        };
+        let mflag = match provider {
+            "claude" => "--model",
+            _ => "-m",
+        };
+        vec![(bin, flag, mflag, model)]
+    };
+    for (bin, flag, mflag, model) in candidates {
+        let mut cmd = std::process::Command::new(bin);
+        cmd.arg(flag);
+        if !model.is_empty() {
+            cmd.arg(mflag).arg(model);
         }
-        let out = std::process::Command::new(bin)
-            .arg(flag)
-            .arg(prompt)
-            .output();
-        match out {
+        cmd.arg(prompt);
+        match cmd.output() {
             Ok(o) if o.status.success() => {
                 let text = String::from_utf8_lossy(&o.stdout).to_string();
                 if extract_json_array(&text).is_some() {
                     return Some(text);
                 }
-                if forced.is_some() {
+                if forced != "auto" {
                     return None;
                 }
             }
             _ => {
-                if forced.is_some() {
+                if forced != "auto" {
                     return None;
                 }
             }
@@ -2005,9 +2019,21 @@ with exactly [].\n\nDiff:\n{bounded}"
             return;
         }
     }
+    let chosen = crate::server_settings::current()
+        .get("reviewModel")
+        .and_then(Value::as_str)
+        .unwrap_or("auto")
+        .to_string();
     let forced_cli = std::env::var("SYNARA_REVIEW_PROVIDER")
         .ok()
-        .filter(|v| !v.trim().is_empty() && v.trim() != "devin");
+        .filter(|v| !v.trim().is_empty() && v.trim() != "devin")
+        .or_else(|| {
+            if chosen != "auto" && chosen != "devin" && !chosen.trim().is_empty() {
+                Some(chosen)
+            } else {
+                None
+            }
+        });
     if forced_cli.is_some() {
         review_fail(&key, "The configured review provider produced no findings.");
         return;

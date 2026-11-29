@@ -25,7 +25,7 @@ fn default_settings() -> Value {
     json!({
         "autoEngine": "native",
         "autoGateThresholdPreset": "balanced",
-        "reviewProvider": "auto",
+        "reviewModel": "auto",
         "reviewEnabled": true,
         "autoResumeAfterUsageLimits": false,
         "usageLimitRecoveryEpoch": 0,
@@ -122,7 +122,7 @@ fn persist(doc: &SettingsDoc) {
 const PATCH_KEYS: &[&str] = &[
     "autoEngine",
     "autoGateThresholdPreset",
-    "reviewProvider",
+    "reviewModel",
     "reviewEnabled",
     "autoResumeAfterUsageLimits",
     "enableAssistantStreaming",

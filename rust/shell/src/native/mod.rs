@@ -6057,11 +6057,13 @@ pub fn native_hydrate_settings(this: &mut Native, cx: &mut Context<Native>) {
         "codex:gpt-6-luna" => 3,
         "gemini:gemini-2.5-pro" => 4,
         "gemini:gemini-2.5-flash" => 5,
-        "devin" => 6,
+        "devin:swe21" => 6,
+        "devin:2-5" => 7,
         // migrate the short-lived provider-only values
         "claude" => 1,
         "codex" => 3,
         "gemini" => 4,
+        "devin" => 6,
         _ => 0,
     };
     this.review_reasoning = match str_at(app, "reviewReasoning") {

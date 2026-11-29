@@ -963,8 +963,9 @@ impl Native {
             "codex:gpt-6-luna",
             "gemini:gemini-2.5-pro",
             "gemini:gemini-2.5-flash",
-            "devin",
-        ][i.min(6)];
+            "devin:swe21",
+            "devin:2-5",
+        ][i.min(7)];
         if let Some(obj) =
             get_mut(&mut self.settings_data, "settings").and_then(|s| s.as_object_mut())
         {

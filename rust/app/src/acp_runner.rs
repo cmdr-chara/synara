@@ -1127,6 +1127,62 @@ fn spawn_devin_cloud_acp() -> Result<(Child, Rpc), WsErr> {
 
 /// List recent Devin Cloud sessions through the authenticated cloud ACP
 /// transport. This is metadata-only and does not start cloud compute.
+/// One-shot Devin Cloud review through the authenticated ACP transport:
+/// model and reasoning are negotiated as first-class session config
+/// (`devin_version` select, e.g. devin-swe21-high), never prompt hints.
+/// Returns the agent's full response text for the single turn.
+pub fn devin_cloud_oneshot(
+    cwd: &str,
+    prompt: &str,
+    devin_version: Option<&str>,
+) -> Result<String, WsErr> {
+    let (mut child, mut rpc) = spawn_devin_cloud_acp()?;
+    let result = (|| -> Result<String, WsErr> {
+        let setup = rpc.call(
+            "session/new",
+            json!({"cwd": if cwd.is_empty() { "." } else { cwd }, "mcpServers": []}),
+        )?;
+        let session_id = setup
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| err("Devin Cloud review session returned no sessionId"))?
+            .to_string();
+        if let Some(version) = devin_version {
+            rpc.call(
+                "session/set_config_option",
+                json!({"sessionId": session_id, "configId": "devin_version", "value": version}),
+            )?;
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let mut text = String::new();
+        rpc.call_streaming(
+            "session/prompt",
+            json!({
+                "sessionId": session_id,
+                "prompt": [{"type": "text", "text": prompt}],
+            }),
+            &cancelled,
+            |v| {
+                if v.get("method").and_then(Value::as_str) != Some("session/update") {
+                    return;
+                }
+                let update = v.pointer("/params/update").cloned().unwrap_or(Value::Null);
+                if update.get("sessionUpdate").and_then(Value::as_str)
+                    == Some("agent_message_chunk")
+                {
+                    if let Some(t) = update.pointer("/content/text").and_then(Value::as_str) {
+                        text.push_str(t);
+                    }
+                }
+            },
+        )?;
+        Ok(text)
+    })();
+    let _ = child.kill();
+    let _ = child.wait();
+    result
+}
+
 pub fn list_devin_cloud_sessions(limit: usize) -> Result<Vec<Value>, WsErr> {
     let (mut child, mut rpc) = spawn_devin_cloud_acp()?;
     let result = (|| {

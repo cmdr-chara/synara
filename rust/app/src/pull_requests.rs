@@ -2186,8 +2186,8 @@ If there are no defects, respond with exactly [].\n\nDiff:\n{bounded}"
         .ok()
         .filter(|v| !v.trim().is_empty() && v.trim() != "devin")
         .or_else(|| {
-            if chosen != "auto" && chosen != "devin" && !chosen.trim().is_empty() {
-                Some(chosen)
+            if chosen != "auto" && !chosen.starts_with("devin") && !chosen.trim().is_empty() {
+                Some(chosen.clone())
             } else {
                 None
             }
@@ -2197,128 +2197,42 @@ If there are no defects, respond with exactly [].\n\nDiff:\n{bounded}"
         return;
     }
     let reasoning = review_reasoning();
-    let cloud_prompt = if reasoning == "adaptive" {
-        prompt.clone()
-    } else {
-        format!("{prompt}\n\n{}", reasoning_prompt_hint(&reasoning))
+    // Devin Cloud through the authenticated ACP transport: model and
+    // reasoning are first-class session config (the `devin_version`
+    // select), never prompt hints. Adaptive with an explicit Devin model
+    // uses the medium SWE 2.1 variant; adaptive otherwise leaves the
+    // cloud session default.
+    let devin_version: Option<String> = match chosen.as_str() {
+        "devin" | "devin:swe21" => Some(
+            match reasoning.as_str() {
+                "low" => "devin-swe21-low",
+                "medium" => "devin-swe21-medium",
+                "high" => "devin-swe21-high",
+                "max" => "devin-swe21-max",
+                _ => "devin-swe21-medium",
+            }
+            .to_string(),
+        ),
+        "devin:2-5" => Some("devin-2-5".to_string()),
+        _ => match reasoning.as_str() {
+            "low" => Some("devin-swe21-low".to_string()),
+            "medium" => Some("devin-swe21-medium".to_string()),
+            "high" => Some("devin-swe21-high".to_string()),
+            "max" => Some("devin-swe21-max".to_string()),
+            _ => None,
+        },
     };
-    let Some(api_key) = std::env::var("DEVIN_API_KEY")
-        .ok()
-        .or_else(|| std::env::var("DEVIN_API_TOKEN").ok())
-        .filter(|v| !v.trim().is_empty())
-    else {
-        review_fail(
-            &key,
-            "AI review needs a local provider CLI (claude, codex or gemini) or DEVIN_API_KEY for Devin Cloud.",
-        );
-        return;
-    };
-    let client = match reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(45))
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            review_fail(&key, format!("HTTP client failed: {e}"));
-            return;
-        }
-    };
-    let created = client
-        .post("https://api.devin.ai/v1/sessions")
-        .bearer_auth(&api_key)
-        .json(&json!({
-            "prompt": cloud_prompt,
-            "title": format!("Review {sel}#{number}"),
-        }))
-        .send();
-    let created = match created {
-        Ok(r) => r,
-        Err(e) => {
-            review_fail(&key, format!("Could not create review session: {e}"));
-            return;
-        }
-    };
-    if !created.status().is_success() {
-        review_fail(
-            &key,
-            format!("Review session rejected: HTTP {}", created.status()),
-        );
-        return;
-    }
-    let body: Value = match created.json() {
-        Ok(v) => v,
-        Err(e) => {
-            review_fail(&key, format!("Bad review session response: {e}"));
-            return;
-        }
-    };
-    let Some(session_id) = body
-        .get("session_id")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-    else {
-        review_fail(&key, "Review session response had no id.");
-        return;
-    };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8 * 60);
-    let mut idle_streak = 0;
-    loop {
-        if std::time::Instant::now() > deadline {
-            review_fail(&key, "Review timed out.");
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_secs(6));
-        let details = client
-            .get(format!("https://api.devin.ai/v1/sessions/{session_id}"))
-            .bearer_auth(&api_key)
-            .send()
-            .and_then(|r| r.json::<Value>());
-        let Ok(details) = details else { continue };
-        let messages = details
-            .get("messages")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let devin_text: String = messages
-            .iter()
-            .filter(|m| {
-                m.get("type").and_then(Value::as_str) == Some("devin_message")
-                    || m.get("role").and_then(Value::as_str) == Some("devin")
-            })
-            .filter_map(|m| {
-                m.get("message")
-                    .or_else(|| m.get("text"))
-                    .and_then(Value::as_str)
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        if extract_json_array(&devin_text).is_some()
-            && review_finish_findings(&key, &devin_text, &cwd, &sel, number)
-        {
-            // best-effort cleanup of the cloud session
-            let _ = client
-                .post(format!(
-                    "https://api.devin.ai/v1/sessions/{session_id}/terminate"
-                ))
-                .bearer_auth(&api_key)
-                .send();
-            return;
-        }
-        let status_enum = details
-            .get("status_enum")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if status_enum == "idle" || status_enum == "finished" || status_enum == "blocked" {
-            idle_streak += 1;
-            if idle_streak >= 2 {
+    match crate::acp_runner::devin_cloud_oneshot(&cwd, &prompt, devin_version.as_deref()) {
+        Ok(text) => {
+            if !review_finish_findings(&key, &text, &cwd, &sel, number) {
                 review_fail(
                     &key,
                     "The review session finished without structured findings.",
                 );
-                return;
             }
-        } else {
-            idle_streak = 0;
+        }
+        Err(e) => {
+            review_fail(&key, format!("Devin Cloud review failed: {}", e.0));
         }
     }
 }

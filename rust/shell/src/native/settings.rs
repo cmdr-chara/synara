@@ -804,10 +804,11 @@ impl Native {
     }
 
     pub(super) fn setting_str(&self, key: &str, default: &'static str) -> String {
-        get(get(&self.settings_data, "settings"), key)
-            .as_str()
-            .unwrap_or(default)
-            .to_string()
+        let v = get(get(&self.settings_data, "settings"), key);
+        v.as_str()
+            .map(str::to_string)
+            .or_else(|| v.as_i64().map(|n| n.to_string()))
+            .unwrap_or_else(|| default.to_string())
     }
 
     /// One-key appSettings write-through (same path as set_keep_awake):

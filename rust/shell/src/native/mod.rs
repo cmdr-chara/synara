@@ -1228,7 +1228,7 @@ impl Render for DragGhost {
 
 /// Settings > Keyboard shortcuts rows: (title, description, default kbd
 /// label, space-separated command ids) in upstream order.
-static SHORTCUT_ROWS: [(&str, &str, &str, &str); 70] = [
+static SHORTCUT_ROWS: [(&str, &str, &str, &str); 71] = [
     ("Toggle sidebar", "Collapse or reveal the sidebar shell.", "\u{2318}B", "sidebar.toggle"),
     ("Add project", "Open the Create project dialog to import a local folder.", "\u{21e7}\u{2318}O", "sidebar.addProject"),
     ("Search projects and threads", "Open the sidebar search palette from anywhere in the app.", "\u{2318}K", "sidebar.search"),
@@ -1298,6 +1298,7 @@ static SHORTCUT_ROWS: [(&str, &str, &str, &str); 70] = [
     ("Focus chat tab", "Switch the workspace back to the chat tab.", "\u{2303}2", "terminal.workspace.chat"),
     ("Close active workspace panel", "Close the currently focused workspace panel or tab.", "\u{2318}W", "terminal.workspace.closeActive"),
     ("Jump to visible thread 1\u{2013}9", "Focus a visible thread directly from the sidebar number row.", "\u{2318}1\u{2013}9", "thread.jump.1 thread.jump.2 thread.jump.3 thread.jump.4 thread.jump.5 thread.jump.6 thread.jump.7 thread.jump.8 thread.jump.9"),
+    ("Jump to tab 1\u{2013}9", "Select an open thread tab by its position in the tab strip. Unassigned by default; bind it in the shortcuts editor.", "", "threadTab.jump.1 threadTab.jump.2 threadTab.jump.3 threadTab.jump.4 threadTab.jump.5 threadTab.jump.6 threadTab.jump.7 threadTab.jump.8 threadTab.jump.9"),
     ("Jump to space 1\u{2013}9", "Switch straight to a tab of the space switcher. 1 is always Void.", "\u{2325}\u{2318}1\u{2013}9", "space.jump.1 space.jump.2 space.jump.3 space.jump.4 space.jump.5 space.jump.6 space.jump.7 space.jump.8 space.jump.9"),
 ];
 

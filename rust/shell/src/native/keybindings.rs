@@ -367,6 +367,18 @@ impl Native {
             "diff.toggle" | "git.commitAndPush" => self.toggle_changes(cx),
             "computer.toggle" => self.toggle_cua(window, cx),
             "browser.toggle" => self.toggle_browser(window, cx),
+            c if c.starts_with("threadTab.jump.") => {
+                // Upstream #2218: select the Nth tab in strip order; a number
+                // past the last tab does nothing. Ships unassigned upstream
+                // because cmd+1-9 already belong to thread.jump.
+                if let Ok(i) = c["threadTab.jump.".len()..].parse::<usize>() {
+                    if (1..=9).contains(&i) {
+                        if let Some(t) = self.open_threads.get(i - 1).cloned() {
+                            self.open_thread(t, cx);
+                        }
+                    }
+                }
+            }
             c if c.starts_with("thread.jump.") => {
                 if let Ok(i) = c["thread.jump.".len()..].parse::<usize>() {
                     if let Some(t) = self.open_threads.get(i.saturating_sub(1)).cloned() {

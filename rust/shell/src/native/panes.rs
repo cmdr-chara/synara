@@ -990,6 +990,7 @@ impl Native {
                 };
                 let follow_up = self.setting_str("followUpBehavior", "queue");
                 let sidechat = self.setting_str("sidechatExpiry", "1h");
+                let title_words = self.setting_str("threadTitleMaxWords", "6");
                 let voice_enter = self.setting_str("voiceEnterBehavior", "stop");
                 let diff_mode = self.setting_str("diffRenderMode", "split");
                 let link_target = self.setting_str("githubLinkOpenTarget", "app");
@@ -1041,6 +1042,12 @@ impl Native {
                         "Side chat expiry",
                         "Expire a side chat after it sits idle, unviewed and not running, for this long. Expired side chats are read-only and unload their provider session.",
                         Self::setting_seg(cx, "sidechatExpiry", &[("1h", "1 hour"), ("24h", "24 hours"), ("never", "Never")], &sidechat, &theme),
+                    ))
+                    .child(divider())
+                    .child(srow(
+                        "Thread title length",
+                        "Word cap for auto-generated thread titles. Shorter titles scan faster in the sidebar; longer ones carry more detail.",
+                        Self::setting_seg(cx, "threadTitleMaxWords", &[("3", "3"), ("4", "4"), ("5", "5"), ("6", "6"), ("7", "7"), ("8", "8")], &title_words, &theme),
                     ))
                     .child(divider())
                     .child(srow(

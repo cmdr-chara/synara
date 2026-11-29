@@ -462,13 +462,26 @@ fn regenerate_thread_title(payload: &Value) -> Result<Value, WsErr> {
         lines.push(format!("{heading}: {truncated}"));
     }
     let context = lines.join("\n\n");
+    // Upstream #2316: threadTitleMaxWords (3-8, default 6) caps both the
+    // prompt rule and the trimmed result.
+    let max_words = crate::server_settings::current()
+        .get("threadTitleMaxWords")
+        .and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
+        })
+        .unwrap_or(6)
+        .clamp(3, 8) as usize;
+    let rule_summary =
+        format!("- Summarize the conversation's current objective in 3-{max_words} words.");
+    let rule_cap = format!("- Never exceed {max_words} words.");
     let prompt = [
         "You generate concise chat thread titles.",
         "Return a JSON object with key: title.",
         "Respond with only the JSON object, no prose and no code fences.",
         "Rules:",
-        "- Summarize the conversation's current objective in 3-6 words.",
-        "- Never exceed 6 words.",
+        &rule_summary,
+        &rule_cap,
         "- Be specific: include distinguishing identifiers from the message when present (PR/issue numbers, branch names, file or feature names, error codes).",
         "- Two different requests should never produce the same title if the message contains anything that tells them apart.",
         "- Use a short noun or verb phrase, not a full sentence.",
@@ -492,7 +505,20 @@ fn regenerate_thread_title(payload: &Value) -> Result<Value, WsErr> {
     let title = generated
         .get("title")
         .and_then(Value::as_str)
-        .map(|t| t.trim().to_string())
+        .map(|t| {
+            // Word-cap trim like upstream sanitizeGeneratedThreadTitle: drop
+            // trailing words beyond the cap and any dangling punctuation.
+            let trimmed = t.trim();
+            let words: Vec<&str> = trimmed.split_whitespace().collect();
+            if words.len() > max_words {
+                words[..max_words]
+                    .join(" ")
+                    .trim_end_matches([',', '.', ':', ';', '-', '—'])
+                    .to_string()
+            } else {
+                trimmed.to_string()
+            }
+        })
         .unwrap_or_default();
     const GENERIC: &[&str] = &[
         "chat",

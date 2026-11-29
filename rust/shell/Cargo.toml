@@ -8,6 +8,8 @@ license = "MIT"
 
 [dependencies]
 core-foundation-sys = "0.8"
+objc = "0.2"
+raw-window-handle = "0.6"
 gpui-kit = { version = "0.11", features = ["gpui-fast", "tree-sitter", "tree-sitter-languages"] }
 gpui-fast-profiler = { package = "gpui-fast", version = "0.1.19", optional = true, features = ["profiler"] }
 gpui-fast-apple = { version = "0.1.19" }

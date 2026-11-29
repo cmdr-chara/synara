@@ -8,7 +8,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use gpui_webview::WebView;
 
-actions!(shell, [QuitApp, HideApp, HideOthers]);
+actions!(shell, [QuitApp, HideApp, HideOthers, ToggleAlwaysOnTop]);
 
 mod appsnap;
 mod backdrop;
@@ -62,6 +62,87 @@ pub(crate) fn startup_mark_once(mark: &'static str) {
     if seen.lock().unwrap().insert(mark) {
         startup_mark(mark);
     }
+}
+
+static ALWAYS_ON_TOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
+static MAIN_NS_WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(target_os = "macos")]
+fn capture_main_ns_window(window: &Window) {
+    use objc::{msg_send, runtime::Object, sel, sel_impl};
+    use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+
+    let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return;
+    };
+    unsafe {
+        let ns_view = appkit.ns_view.as_ptr() as *mut Object;
+        let ns_window: *mut Object = msg_send![ns_view, window];
+        if !ns_window.is_null() {
+            MAIN_NS_WINDOW.store(ns_window as usize, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn set_main_ns_window_always_on_top(always_on_top: bool) -> bool {
+    use objc::{msg_send, runtime::Object, sel, sel_impl};
+
+    let ptr = MAIN_NS_WINDOW.load(std::sync::atomic::Ordering::Relaxed) as *mut Object;
+    if ptr.is_null() {
+        return false;
+    }
+    // NSFloatingWindowLevel is 3, NSNormalWindowLevel 0. Electron's default
+    // always-on-top level is the floating level and the setting is session-only.
+    let level: isize = if always_on_top { 3 } else { 0 };
+    unsafe {
+        let () = msg_send![ptr, setLevel: level];
+    }
+    true
+}
+
+#[cfg(not(target_os = "macos"))]
+fn capture_main_ns_window(_window: &Window) {}
+
+#[cfg(not(target_os = "macos"))]
+fn set_main_ns_window_always_on_top(_always_on_top: bool) -> bool {
+    false
+}
+
+fn install_menus(cx: &mut App) {
+    cx.set_menus([
+        Menu::new("Synara").items([
+            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action("Hide Synara", HideApp),
+            MenuItem::action("Hide Others", HideOthers),
+            MenuItem::separator(),
+            MenuItem::action("Quit Synara", QuitApp),
+        ]),
+        Menu::new("Edit").items([
+            MenuItem::os_action("Undo", NoAction, OsAction::Undo),
+            MenuItem::os_action("Redo", NoAction, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", NoAction, OsAction::Cut),
+            MenuItem::os_action("Copy", NoAction, OsAction::Copy),
+            MenuItem::os_action("Paste", NoAction, OsAction::Paste),
+            MenuItem::os_action("Select All", NoAction, OsAction::SelectAll),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Find", native::ToggleFind),
+            MenuItem::action("Toggle Terminal", native::ToggleTerminal),
+            MenuItem::action("Toggle Browser", native::ToggleBrowser),
+            MenuItem::action("Toggle Computer", native::ToggleComputer),
+            MenuItem::separator(),
+            MenuItem::action("Always on Top", ToggleAlwaysOnTop)
+                .checked(ALWAYS_ON_TOP.load(std::sync::atomic::Ordering::Relaxed)),
+        ]),
+    ]);
 }
 
 fn boot_backend() -> backend::BackendLaunch {
@@ -444,6 +525,13 @@ fn main() {
         });
         cx.on_action(|_: &HideApp, cx| cx.hide());
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+        cx.on_action(|_: &ToggleAlwaysOnTop, cx| {
+            let next = !ALWAYS_ON_TOP.load(std::sync::atomic::Ordering::Relaxed);
+            if set_main_ns_window_always_on_top(next) {
+                ALWAYS_ON_TOP.store(next, std::sync::atomic::Ordering::Relaxed);
+                install_menus(cx);
+            }
+        });
         let persisted_window = window_state::load();
         startup_mark("window.state.loaded");
         let mut options = WindowOptions {
@@ -518,31 +606,7 @@ fn main() {
         // because they are downstream capabilities rather than first-frame UI.
         cx.spawn(async move |cx| {
             let _ = cx.update(|cx| {
-                cx.set_menus([
-                    Menu::new("Synara").items([
-                        MenuItem::os_submenu("Services", SystemMenuType::Services),
-                        MenuItem::separator(),
-                        MenuItem::action("Hide Synara", HideApp),
-                        MenuItem::action("Hide Others", HideOthers),
-                        MenuItem::separator(),
-                        MenuItem::action("Quit Synara", QuitApp),
-                    ]),
-                    Menu::new("Edit").items([
-                        MenuItem::os_action("Undo", NoAction, OsAction::Undo),
-                        MenuItem::os_action("Redo", NoAction, OsAction::Redo),
-                        MenuItem::separator(),
-                        MenuItem::os_action("Cut", NoAction, OsAction::Cut),
-                        MenuItem::os_action("Copy", NoAction, OsAction::Copy),
-                        MenuItem::os_action("Paste", NoAction, OsAction::Paste),
-                        MenuItem::os_action("Select All", NoAction, OsAction::SelectAll),
-                    ]),
-                    Menu::new("View").items([
-                        MenuItem::action("Find", native::ToggleFind),
-                        MenuItem::action("Toggle Terminal", native::ToggleTerminal),
-                        MenuItem::action("Toggle Browser", native::ToggleBrowser),
-                        MenuItem::action("Toggle Computer", native::ToggleComputer),
-                    ]),
-                ]);
+                install_menus(cx);
                 startup_mark("menus.ready");
                 browser_host::start_browser_host();
                 start_appsnap_watcher();
@@ -550,6 +614,9 @@ fn main() {
             });
         })
         .detach();
+        let _ = window_handle.update(cx, |_, window, _| {
+            capture_main_ns_window(window);
+        });
         if let Some(native_state) = persisted_window.native_state {
             let _ = window_handle.update(cx, |_, window, _| {
                 window.restore_native_window_state(&native_state);

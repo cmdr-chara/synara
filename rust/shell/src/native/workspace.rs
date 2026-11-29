@@ -1247,6 +1247,7 @@ impl Native {
                     self.backdrop_haze_img = None;
                     self.backdrop_field = None;
                     self.backdrop_started_at = std::time::Instant::now();
+                    self.backdrop_input_at = std::time::Instant::now();
                     self.backdrop_spec = Some(spec);
                     self.backdrop_key = key;
                 }

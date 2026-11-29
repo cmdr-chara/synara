@@ -57,52 +57,6 @@ fn drop_parked(parked: ParkedOpenCode) {
     }
 }
 
-
-/// Upstream #2349: opencode task subagents run as child sessions on the same
-/// server; their SSE events carry the child sessionID. The first event seen
-/// for an unknown child session materializes a real native child thread under
-/// the parent so it appears in the Subagents pane, and its text is routed
-/// there instead of the parent transcript.
-fn ensure_subagent_thread(
-    parent_thread_id: &str,
-    child_session_id: &str,
-) -> Option<(String, String)> {
-    let conn = open_state_rw().ok()?;
-    let (project_id, model_sel, runtime_mode, working_dir): (String, String, String, String) = conn
-        .query_row(
-            "SELECT project_id, model_selection_json, runtime_mode, working_directory              FROM projection_threads WHERE thread_id = ?1",
-            params![parent_thread_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .ok()?;
-    drop(conn);
-    let child_thread_id = uuid_v4();
-    let short: String = child_session_id.chars().take(8).collect();
-    let now = iso_now_ms();
-    let model_selection: Value =
-        serde_json::from_str(&model_sel).unwrap_or_else(|_| crate::orchestration_engine::default_model_selection());
-    let mut command = Map::new();
-    command.insert("type".into(), json!("thread.create"));
-    command.insert("commandId".into(), json!(uuid_v4()));
-    command.insert("threadId".into(), json!(child_thread_id));
-    command.insert("projectId".into(), json!(project_id));
-    command.insert("title".into(), json!(format!("Subagent {short}")));
-    command.insert("createdAt".into(), json!(now));
-    command.insert("parentThreadId".into(), json!(parent_thread_id));
-    command.insert("creationSource".into(), json!("subagent"));
-    command.insert("sourceThreadId".into(), json!(parent_thread_id));
-    command.insert("subagentNickname".into(), json!(format!("Subagent {short}")));
-    command.insert("subagentAgentId".into(), json!("opencode"));
-    command.insert("modelSelection".into(), model_selection);
-    command.insert("runtimeMode".into(), json!(if runtime_mode.is_empty() { "full-access".to_string() } else { runtime_mode }));
-    command.insert("interactionMode".into(), json!("default"));
-    if !working_dir.is_empty() {
-        command.insert("workingDirectory".into(), json!(working_dir));
-    }
-    crate::orchestration_engine::thread_create(&command).ok()?;
-    Some((child_thread_id.clone(), uuid_v4()))
-}
-
 fn take_parked(thread_id: &str, launch_key: &str) -> Option<ParkedOpenCode> {
     let parked = PARKED.lock().ok()?.remove(thread_id)?;
     crate::parked_lru::unregister(thread_id);
@@ -2574,12 +2528,18 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
             let ev_session = v
                 .pointer("/properties/sessionID")
                 .and_then(Value::as_str)
-                .or_else(|| v.pointer("/properties/info/sessionID").and_then(Value::as_str))
-                .or_else(|| v.pointer("/properties/part/sessionID").and_then(Value::as_str))
+                .or_else(|| {
+                    v.pointer("/properties/info/sessionID")
+                        .and_then(Value::as_str)
+                })
+                .or_else(|| {
+                    v.pointer("/properties/part/sessionID")
+                        .and_then(Value::as_str)
+                })
                 .or_else(|| v.pointer("/data/sessionID").and_then(Value::as_str))
                 .unwrap_or("");
-            let child_of = (!ev_session.is_empty() && ev_session != session_id.as_str())
-                .then_some(ev_session);
+            let child_of =
+                (!ev_session.is_empty() && ev_session != session_id.as_str()).then_some(ev_session);
             match event_type {
                 "message.part.delta" | "session.text.delta" => {
                     if let Some(d) = v
@@ -2590,9 +2550,10 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                     {
                         if let Some(child_session) = child_of {
                             if !subagents.contains_key(child_session) {
-                                if let Some(ids) =
-                                    ensure_subagent_thread(thread_id, child_session)
-                                {
+                                if let Some(ids) = crate::subagent_threads::ensure_subagent_thread(
+                                    thread_id,
+                                    child_session,
+                                ) {
                                     subagents.insert(
                                         child_session.to_string(),
                                         (ids.0, ids.1, String::new()),
@@ -2662,7 +2623,12 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                         if !entry.2.is_empty() {
                             let child_turn = format!("subagent-{}", entry.0);
                             let _ = append_assistant_text(
-                                &c, &entry.0, &entry.1, &child_turn, &entry.2, true,
+                                &c,
+                                &entry.0,
+                                &entry.1,
+                                &child_turn,
+                                &entry.2,
+                                true,
                             );
                             entry.2.clear();
                         }
@@ -2687,9 +2653,8 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
             for entry in subagents.values_mut() {
                 let child_turn = format!("subagent-{}", entry.0);
                 if !entry.2.is_empty() {
-                    let _ = append_assistant_text(
-                        &c, &entry.0, &entry.1, &child_turn, &entry.2, true,
-                    );
+                    let _ =
+                        append_assistant_text(&c, &entry.0, &entry.1, &child_turn, &entry.2, true);
                     entry.2.clear();
                 }
                 let _ = append_assistant_text(&c, &entry.0, &entry.1, &child_turn, "", false);

@@ -121,6 +121,7 @@ mod skills_catalog;
 mod state;
 mod stats;
 mod studio;
+mod subagent_threads;
 mod terminal;
 mod textgen;
 mod thread_export;

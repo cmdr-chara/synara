@@ -1,0 +1,90 @@
+//! Native child threads for provider subagent sessions, port of upstream
+//! #2349: a task subagent becomes a real thread with `parentThreadId` set so
+//! it appears in the Subagents pane, and the subagent's output is routed
+//! there instead of only surfacing in the parent transcript.
+
+use crate::acp_runner::append_assistant_text;
+use crate::orchestration_engine::open_state_rw;
+use crate::orchestration_engine::uuid_v4;
+use crate::todo::iso_now_ms;
+use rusqlite::params;
+use serde_json::{Map, Value, json};
+
+/// Upstream #2349: opencode task subagents run as child sessions on the same
+/// server; their SSE events carry the child sessionID. The first event seen
+/// for an unknown child session materializes a real native child thread under
+/// the parent so it appears in the Subagents pane, and its text is routed
+/// there instead of the parent transcript.
+pub(crate) fn ensure_subagent_thread(
+    parent_thread_id: &str,
+    child_session_id: &str,
+) -> Option<(String, String)> {
+    let short: String = child_session_id.chars().take(8).collect();
+    ensure_subagent_thread_titled(parent_thread_id, &format!("Subagent {short}"))
+}
+
+/// Same as `ensure_subagent_thread` with an explicit display title, for
+/// providers that report the task description up front (claude Task input).
+pub(crate) fn ensure_subagent_thread_titled(
+    parent_thread_id: &str,
+    title: &str,
+) -> Option<(String, String)> {
+    let conn = open_state_rw().ok()?;
+    let (project_id, model_sel, runtime_mode, working_dir): (String, String, String, String) = conn
+        .query_row(
+            "SELECT project_id, model_selection_json, runtime_mode, working_directory              FROM projection_threads WHERE thread_id = ?1",
+            params![parent_thread_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .ok()?;
+    drop(conn);
+    let child_thread_id = uuid_v4();
+    let title = if title.trim().is_empty() {
+        "Subagent task"
+    } else {
+        title.trim()
+    };
+    let now = iso_now_ms();
+    let model_selection: Value = serde_json::from_str(&model_sel)
+        .unwrap_or_else(|_| crate::orchestration_engine::default_model_selection());
+    let mut command = Map::new();
+    command.insert("type".into(), json!("thread.create"));
+    command.insert("commandId".into(), json!(uuid_v4()));
+    command.insert("threadId".into(), json!(child_thread_id));
+    command.insert("projectId".into(), json!(project_id));
+    command.insert("title".into(), json!(title));
+    command.insert("createdAt".into(), json!(now));
+    command.insert("parentThreadId".into(), json!(parent_thread_id));
+    command.insert("creationSource".into(), json!("subagent"));
+    command.insert("sourceThreadId".into(), json!(parent_thread_id));
+    command.insert("subagentNickname".into(), json!(title));
+    command.insert("subagentAgentId".into(), json!("opencode"));
+    command.insert("modelSelection".into(), model_selection);
+    command.insert(
+        "runtimeMode".into(),
+        json!(if runtime_mode.is_empty() {
+            "full-access".to_string()
+        } else {
+            runtime_mode
+        }),
+    );
+    command.insert("interactionMode".into(), json!("default"));
+    if !working_dir.is_empty() {
+        command.insert("workingDirectory".into(), json!(working_dir));
+    }
+    crate::orchestration_engine::thread_create(&command).ok()?;
+    Some((child_thread_id.clone(), uuid_v4()))
+}
+
+/// Append routed subagent text into the child thread transcript.
+pub(crate) fn append_subagent_text(
+    child_thread_id: &str,
+    msg_id: &str,
+    delta: &str,
+    streaming: bool,
+) {
+    if let Ok(c) = open_state_rw() {
+        let turn = format!("subagent-{child_thread_id}");
+        let _ = append_assistant_text(&c, child_thread_id, msg_id, &turn, delta, streaming);
+    }
+}

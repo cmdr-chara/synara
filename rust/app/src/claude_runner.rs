@@ -1394,6 +1394,7 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
     let mut edge_attempt = 0usize;
     let mut tracked_tasks: HashMap<String, crate::claude_tasks::TrackedTask> = HashMap::new();
     let mut pending_tools: HashMap<String, (String, Value)> = HashMap::new();
+    let mut subagent_threads: HashMap<String, (String, String)> = HashMap::new();
     let mut final_usage: Option<Value> = None;
     let result = (|| -> Result<String, WsErr> {
         loop {
@@ -1517,6 +1518,25 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                                     &Value::Object(payload),
                                 );
                             }
+                            if let Some((child_tid, child_msg)) = subagent_threads.get(tool_use_id)
+                            {
+                                let text = v
+                                    .get("summary")
+                                    .and_then(Value::as_str)
+                                    .or_else(|| v.get("description").and_then(Value::as_str))
+                                    .unwrap_or("");
+                                if !text.trim().is_empty() {
+                                    let line = format!("{}\n", text.trim());
+                                    crate::subagent_threads::append_subagent_text(
+                                        child_tid, child_msg, &line, true,
+                                    );
+                                }
+                                if subtype == "task_notification" {
+                                    crate::subagent_threads::append_subagent_text(
+                                        child_tid, child_msg, "", false,
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -1557,6 +1577,25 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                             let input = block.get("input").cloned().unwrap_or(json!({}));
                             if let Some(id) = block.get("id").and_then(Value::as_str) {
                                 pending_tools.insert(id.to_string(), (name.clone(), input.clone()));
+                                // Upstream #2349: a Task tool call spawns a
+                                // subagent — mirror it as a native child thread
+                                // so it appears in the Subagents pane.
+                                if name == "Task" {
+                                    let desc = input
+                                        .get("description")
+                                        .and_then(Value::as_str)
+                                        .or_else(|| {
+                                            input.get("subagent_type").and_then(Value::as_str)
+                                        })
+                                        .unwrap_or("Task subagent");
+                                    if let Some(ids) =
+                                        crate::subagent_threads::ensure_subagent_thread_titled(
+                                            thread_id, desc,
+                                        )
+                                    {
+                                        subagent_threads.insert(id.to_string(), ids);
+                                    }
+                                }
                                 // Work that started after a steer was queued
                                 // would otherwise hold it until it returns
                                 // (upstream: releaseForegroundWorkForSteer on

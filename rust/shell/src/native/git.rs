@@ -2424,6 +2424,22 @@ impl Native {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let muted = theme.muted_foreground;
+        if !self.setting_bool("reviewEnabled", true) {
+            return v_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .py_8()
+                        .text_size(px(13.))
+                        .text_color(muted)
+                        .child("AI reviews are off. Enable Auto review in Settings, Models."),
+                )
+                .into_any_element();
+        }
         if self.pr_review.is_null() {
             self.fetch_pr_review(cx);
         }

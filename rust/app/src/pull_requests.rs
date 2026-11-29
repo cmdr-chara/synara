@@ -1835,6 +1835,13 @@ static REVIEWS: LazyLock<ReviewMutex<ReviewMap<String, Value>>> =
     LazyLock::new(|| ReviewMutex::new(ReviewMap::new()));
 
 fn review(payload: &Value) -> Result<Value, WsErr> {
+    let enabled = crate::server_settings::current()
+        .get("reviewEnabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if !enabled {
+        return Ok(json!({"status": "disabled", "findings": []}));
+    }
     let project = find_project(&str_field(payload, "projectId")?)?;
     let repo = validate_project_repository(&project, &str_field(payload, "repository")?)?;
     let number = int_field(payload, "number")?;

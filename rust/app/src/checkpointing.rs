@@ -280,7 +280,11 @@ fn uuid_v4() -> String {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let pid = std::process::id() as u128;
-    let mut v = nanos ^ (pid << 64) ^ (nanos.rotate_left(37) << 13);
+    // macOS clocks are coarse enough that two threads can read the same
+    // timestamp; fold in a process-wide counter so ids never collide.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as u128;
+    let mut v = nanos ^ (pid << 64) ^ (nanos.rotate_left(37) << 13) ^ (seq << 96);
     let mut bytes = v.to_le_bytes();
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;

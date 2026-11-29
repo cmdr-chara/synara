@@ -2186,7 +2186,36 @@ impl Native {
                             .child(divider())
                             .child(srow("Git writing model", "Used for generated commit messages, PR titles, and branch names.", select_pill("GPT-6 Luna".into(), None)))
                             .child(divider())
-                            .child(srow("Review provider", "Agent used for pull request AI reviews. Auto tries local CLI providers first and falls back to Devin Cloud.", Self::seg_pick(window, cx, "seg-reviewprovider", "Review provider", &["Auto", "Claude", "Codex", "Gemini", "Devin"], self.review_provider, &theme, Self::set_review_provider)))
+                            .child(srow("Auto review", "Analyze pull request diffs with an AI provider when opening the Bugs tab. Off: no review runs and nothing is sent anywhere.", Self::setting_switch(cx, "reviewEnabled", self.setting_bool("reviewEnabled", true), accent_c)))
+                            .child(divider())
+                            .child(srow("Review provider", "Agent used for pull request AI reviews. Auto tries local CLI providers first and falls back to Devin Cloud.", {
+                                let weak = cx.weak_entity();
+                                let cur_index = self.review_provider.min(4);
+                                let cur = ["Auto", "Claude", "Codex", "Gemini", "Devin"][cur_index];
+                                Button::new("sel-reviewprovider")
+                                    .outline()
+                                    .compact()
+                                    .icon(svg_icon(icons::CHEVRON_DOWN).size(px(12.)))
+                                    .label(cur)
+                                    .dropdown_menu(move |menu, _, _| {
+                                        let mut m = menu;
+                                        for (i, opt) in ["Auto", "Claude", "Codex", "Gemini", "Devin"].iter().enumerate() {
+                                            let weak2 = weak.clone();
+                                            let active = i == cur_index;
+                                            m = m.item(
+                                                PopupMenuItem::new(*opt)
+                                                    .checked(active)
+                                                    .on_click(move |_, _w, cx| {
+                                                        let _ = weak2.update(cx, |this, cx| {
+                                                            this.set_review_provider(i, cx);
+                                                        });
+                                                    }),
+                                            );
+                                        }
+                                        m
+                                    })
+                                    .into_any_element()
+                            }))
                             .into_any_element(),
                     )))
                     .child(lgroup("Custom models", card(

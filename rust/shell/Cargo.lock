@@ -2849,8 +2849,6 @@ dependencies = [
 [[package]]
 name = "gpui-fast-apple"
 version = "0.1.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3688b6fbeaf1c0d06f7f1aad62a9f8014d65f83e9f88f47ff5fbd3d08a2657a2"
 dependencies = [
  "anyhow",
  "async-task",
@@ -8232,6 +8230,7 @@ dependencies = [
  "core-foundation-sys",
  "cpal",
  "gpui-fast",
+ "gpui-fast-apple",
  "gpui-kit",
  "gpui-webview",
  "hostusagerelay-rs",

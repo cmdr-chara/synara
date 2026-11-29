@@ -174,6 +174,7 @@ mod icons {
     pub const CLOCK: &[u8] = include_bytes!("../../assets/icons/clock.svg");
     pub const S_TOOLBOX: &[u8] = include_bytes!("../../assets/icons/toolbox.svg");
     pub const S_CIRCLE_INFO: &[u8] = include_bytes!("../../assets/icons/circle-info.svg");
+    pub const CLOUD: &[u8] = include_bytes!("../../assets/icons/cloud.svg");
     pub const S_GEAR: &[u8] = include_bytes!("../../assets/icons/settings-gear-4.svg");
     pub const B_SUPABASE: &[u8] = include_bytes!("../../assets/icons/brands/supabase.svg");
     pub const B_VERCEL: &[u8] = include_bytes!("../../assets/icons/brands/vercel.svg");

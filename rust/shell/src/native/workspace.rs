@@ -297,13 +297,9 @@ impl Native {
                 )
                 .when(thread_provider == "devinCloud", |row| {
                     row.child(
-                        div()
-                            .text_size(px(9.))
-                            .px_1()
-                            .rounded(px(3.))
-                            .bg(theme.muted)
-                            .text_color(theme.muted_foreground)
-                            .child("Cloud"),
+                        svg_icon(icons::CLOUD)
+                            .size(px(11.))
+                            .text_color(theme.muted_foreground),
                     )
                 })
                 .child(

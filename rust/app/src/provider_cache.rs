@@ -65,6 +65,7 @@ pub fn handles(tag: &str) -> bool {
         tag,
         "provider.listModels"
             | "provider.compactThread"
+            | "provider.stopIdleRuntimeSession"
             | "provider.getComposerCapabilities"
             | "provider.listCommands"
             | "provider.listAgents"
@@ -85,6 +86,7 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
     match tag {
         "provider.listModels" => list_models(payload),
         "provider.compactThread" => compact_thread(payload),
+        "provider.stopIdleRuntimeSession" => stop_idle_runtime_session(payload),
         "provider.getComposerCapabilities" => composer_capabilities(payload),
         "provider.listCommands" => list_commands(payload),
         "provider.listAgents" => list_agents(payload),
@@ -1613,6 +1615,54 @@ fn prewarm_thread(payload: &Value) -> Result<Value, WsErr> {
         _ => false,
     };
     Ok(json!({"started": started}))
+}
+
+fn stop_idle_runtime_session(payload: &Value) -> Result<Value, WsErr> {
+    let thread_id = payload
+        .get("threadId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| err("threadId is required"))?;
+    let conn = crate::orchestration_engine::open_state_rw()?;
+    let (parent, status, active_turn, provider): (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = conn
+        .query_row(
+            "SELECT t.parent_thread_id, s.status, s.active_turn_id, s.provider_name              FROM projection_threads t              LEFT JOIN projection_thread_sessions s ON s.thread_id = t.thread_id              WHERE t.thread_id = ?1",
+            params![thread_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .map_err(|_| err("Thread not found"))?;
+    if parent.is_some() {
+        return Err(err("Subagents share their parent thread's agent process."));
+    }
+    if active_turn.is_some()
+        || crate::claude_runner::has_running_turn(thread_id)
+        || crate::acp_runner::has_running_turn(thread_id)
+        || crate::opencode_runner::has_running_turn(thread_id)
+        || crate::pi_runner::has_running_turn(thread_id)
+        || crate::codex_runner::has_running_turn(thread_id)
+    {
+        return Err(err(
+            "Interrupt the current turn before stopping the agent process.",
+        ));
+    }
+    if !matches!(status.as_deref(), Some("ready" | "running" | "connecting")) {
+        return Ok(json!({"stopped": false}));
+    }
+    match provider.as_deref().unwrap_or("") {
+        "opencode" => crate::opencode_runner::drop_thread_resources(thread_id),
+        "pi" => crate::pi_runner::drop_thread_resources(thread_id),
+        "codex" => crate::codex_runner::drop_thread_resources(thread_id),
+        "claudeAgent" => crate::claude_runner::drop_thread_resources(thread_id),
+        "devin" | "omp" | "cursor" | "grok" | "droid" | "antigravity" => {
+            crate::acp_runner::drop_thread_resources(thread_id)
+        }
+        _ => {}
+    }
+    Ok(json!({"stopped": true}))
 }
 
 fn compact_thread(payload: &Value) -> Result<Value, WsErr> {

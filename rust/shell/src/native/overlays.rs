@@ -213,6 +213,17 @@ impl Native {
                 })
                 .unwrap_or(Value::Null);
             let is_snoozed = !get(&menu_thread, "snoozedUntil").is_null();
+            let session = get(&menu_thread, "session");
+            let can_stop_agent = get(&menu_thread, "parentThreadId").is_null()
+                && matches!(
+                    str_at(session, "status"),
+                    "ready" | "running" | "connecting"
+                );
+            let stop_agent_label = if str_at(session, "activeTurnId").is_empty() {
+                "Stop agent process"
+            } else {
+                "Stop agent process (turn in progress)"
+            };
             let unread_stamp = chrono::DateTime::parse_from_rfc3339(str_at(
                 get(&menu_thread, "latestTurn"),
                 "completedAt",
@@ -444,7 +455,32 @@ impl Native {
                         Box::new(move |this, _w, cx| {
                             this.lineage(tid_hand.clone(), true, None, cx);
                         }),
-                    ));
+                    ))
+                    .when(can_stop_agent, |m| {
+                        let tid_stop = menu_tid.clone();
+                        m.child(row(
+                            "ctx-stop-agent",
+                            stop_agent_label.to_string(),
+                            Box::new(move |this, _w, cx| {
+                                let cell = this.client.clone();
+                                let tid = tid_stop.clone();
+                                cx.spawn(async move |_this, cx: &mut AsyncApp| {
+                                    let _ = cx
+                                        .background_executor()
+                                        .spawn(async move {
+                                            ensure_client(&cell).and_then(|c| {
+                                                c.call(
+                                                    "provider.stopIdleRuntimeSession",
+                                                    json!({"threadId": tid}),
+                                                )
+                                            })
+                                        })
+                                        .await;
+                                })
+                                .detach();
+                            }),
+                        ))
+                    });
                 y += 93.0
                     + if clear.is_some() { 30.0 } else { 0.0 }
                     + if unread_stamp.is_some() { 30.0 } else { 0.0 }

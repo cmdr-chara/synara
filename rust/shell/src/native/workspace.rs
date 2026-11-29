@@ -5470,7 +5470,48 @@ impl Native {
             div().flex().justify_center().w_full().child(tray_inner)
         };
         composer_col = composer_col.child(composer_shelled);
-        let composer_bar = div().w_full().pb(px(10.)).child(
+        // Devin Desktop parity: a settled Devin Cloud thread offers
+        // "Continue in a new session" above the composer.
+        let continue_cloud = self.selected_thread.as_ref().and_then(|tid| {
+            let snap = self.snapshot.as_ref()?;
+            arr(snap, "threads")
+                .iter()
+                .find(|t| str_at(t, "id") == tid.as_str())
+                .and_then(|t| {
+                    let sess = get(t, "session");
+                    let settled = !str_at(t, "settledAt").is_empty();
+                    let running =
+                        matches!(str_at(sess, "status"), "running" | "connecting" | "ready");
+                    if str_at(sess, "providerName") == "devinCloud" && settled && !running {
+                        Some(str_at(sess, "providerSessionId").to_string())
+                    } else {
+                        None
+                    }
+                })
+        });
+        let mut composer_wrap = v_flex().w_full().pb(px(10.)).gap_1();
+        if continue_cloud.is_some() {
+            composer_wrap = composer_wrap.child(
+                h_flex().w_full().justify_center().child(
+                    div()
+                        .id("continue-cloud-session")
+                        .cursor_pointer()
+                        .px_3()
+                        .py(px(6.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(theme.border)
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.foreground)
+                        .child("Continue in a new session")
+                        .on_click(cx.listener(|this, _ev, window, cx| {
+                            this.continue_cloud_session(window, cx);
+                        })),
+                ),
+            );
+        }
+        let composer_bar = composer_wrap.child(
             h_flex()
                 .w_full()
                 .justify_center()
@@ -5678,5 +5719,105 @@ impl Native {
             show_landing,
             thread_v: thread_v.clone(),
         }
+    }
+}
+
+impl Native {
+    /// Devin Desktop parity: spawn a fresh thread that continues a settled
+    /// Devin Cloud session, with the continuation prompt pre-filled for review.
+    pub(super) fn continue_cloud_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tid) = self.selected_thread.clone() else {
+            return;
+        };
+        let Some(snap) = self.snapshot.clone() else {
+            return;
+        };
+        let Some(t) = arr(&snap, "threads")
+            .iter()
+            .find(|t| str_at(t, "id") == tid)
+            .cloned()
+        else {
+            return;
+        };
+        let sess = get(&t, "session");
+        let external = str_at(sess, "providerSessionId")
+            .strip_prefix("devin-")
+            .unwrap_or(str_at(sess, "providerSessionId"))
+            .to_string();
+        if external.is_empty() {
+            return;
+        }
+        let url = format!("https://app.devin.ai/sessions/{external}");
+        let title = str_at(&t, "title").to_string();
+        let pid = str_at(&t, "projectId").to_string();
+        let prompt = format!(
+            "This session continues the work of the Devin Cloud session \"{title}\" ({url}). Review what that session did — its transcript is readable through the Devin API or the link — and pick up exactly where it left off. "
+        );
+        let new_title = format!("{title} (continued)");
+        let model_sel = get(&t, "modelSelection").clone();
+        let (provider, instance_id, model) = if model_sel.is_object() {
+            (
+                str_at(&model_sel, "provider").to_string(),
+                str_at(&model_sel, "instanceId").to_string(),
+                str_at(&model_sel, "model").to_string(),
+            )
+        } else {
+            (
+                "devinCloud".to_string(),
+                "devinCloud".to_string(),
+                self.composer_model.1.clone(),
+            )
+        };
+        let new_tid = uuid();
+        let cmd = json!({
+            "type": "thread.create",
+            "commandId": uuid(),
+            "threadId": new_tid,
+            "projectId": pid,
+            "title": new_title,
+            "modelSelection": {
+                "provider": provider,
+                "instanceId": instance_id,
+                "model": model,
+            },
+            "runtimeMode": "fullAccess",
+            "interactionMode": "chat",
+            "envMode": "local",
+            "createdAt": now_iso(),
+        });
+        let cell = self.client.clone();
+        let composer = self.composer.clone();
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let Some(client) = ensure_client(&cell) else {
+                let _ = this.update(cx, |this: &mut Self, cx| {
+                    this.feedback_toast = Some(("Not connected.".to_string(), true));
+                    cx.notify();
+                });
+                return;
+            };
+            let c = client.clone();
+            cx.background_executor()
+                .spawn(async move { c.call("orchestration.dispatchCommand", cmd) })
+                .await;
+            let s = client.call("orchestration.getShellSnapshot", json!({}));
+            let composer2 = composer.clone();
+            let prompt2 = prompt.clone();
+            let _ = cx.update_window(window_handle, move |_, window, app| {
+                composer.update(app, |state, cx| {
+                    state.set_value(prompt2, window, cx);
+                    let focus = composer2.read(cx).focus_handle(cx);
+                    window.focus(&focus, cx);
+                });
+            });
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                if let Some(s) = s {
+                    this.snapshot = Some(s);
+                }
+                this.open_thread(new_tid, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }

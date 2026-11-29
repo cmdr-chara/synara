@@ -431,6 +431,20 @@ async fn dial(args: &[String]) -> Result<Value, String> {
     }))
 }
 
+fn revoke_device(args: &[String]) -> Result<Value, String> {
+    let device_jkt = match arg_value(args, "--device-jkt") {
+        Some(value) => value,
+        None => {
+            let identity_path = crate::device_identity::device_identity_path(&secrets_dir());
+            crate::device_identity::load_or_create(&identity_path)?.jkt
+        }
+    };
+    let conn = crate::remote_pairing::open()?;
+    let scope = scope()?;
+    crate::remote_pairing::revoke_device(&conn, &scope, &device_jkt)?;
+    Ok(json!({"ok": true, "deviceJkt": device_jkt, "revoked": true}))
+}
+
 pub async fn run(args: &[String]) -> Result<Value, String> {
     match args.first().map(String::as_str) {
         Some("seed-test-account") => seed_test_account(),
@@ -439,8 +453,9 @@ pub async fn run(args: &[String]) -> Result<Value, String> {
         ),
         Some("pair") => pair(args).await,
         Some("dial") => dial(args).await,
+        Some("revoke-device") => revoke_device(args),
         _ => Err(
-            "usage: --remote-test-controller seed-test-account|setup-invitation|pair|dial"
+            "usage: --remote-test-controller seed-test-account|setup-invitation|pair|dial|revoke-device"
                 .to_string(),
         ),
     }

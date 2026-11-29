@@ -3593,6 +3593,11 @@ fn run_turn(
             .to_string())
     })();
 
+    if let Some(ctx) = rpc.approval_ctx.as_ref() {
+        if let Ok(mut calls) = ctx.tool_calls.lock() {
+            calls.clear();
+        }
+    }
     if let Ok(mut map) = RUNNING.lock() {
         map.remove(thread_id);
     }

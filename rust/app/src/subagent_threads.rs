@@ -55,7 +55,7 @@ pub(crate) fn ensure_subagent_thread_titled(
     command.insert("title".into(), json!(title));
     command.insert("createdAt".into(), json!(now));
     command.insert("parentThreadId".into(), json!(parent_thread_id));
-    command.insert("creationSource".into(), json!("subagent"));
+    command.insert("creationSource".into(), json!("provider_native"));
     command.insert("sourceThreadId".into(), json!(parent_thread_id));
     command.insert("subagentNickname".into(), json!(title));
     command.insert("subagentAgentId".into(), json!("opencode"));

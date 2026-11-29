@@ -1580,6 +1580,7 @@ pub struct Native {
     /// Upstream keepAwakeMode setting: 0 on, 1 agent, 2 off.
     keep_awake_mode: usize,
     review_provider: usize,
+    review_reasoning: usize,
     notification_primed: bool,
     notification_states: std::collections::HashMap<String, (bool, bool)>,
     notification_keys: std::collections::HashSet<String>,
@@ -3640,6 +3641,7 @@ impl Native {
                 visited_threads: std::collections::HashMap::new(),
                 keep_awake_mode: 2,
                 review_provider: 0,
+                review_reasoning: 0,
                 notification_primed: false,
                 notification_states: std::collections::HashMap::new(),
                 notification_keys: std::collections::HashSet::new(),
@@ -6060,6 +6062,13 @@ pub fn native_hydrate_settings(this: &mut Native, cx: &mut Context<Native>) {
         "claude" => 1,
         "codex" => 3,
         "gemini" => 4,
+        _ => 0,
+    };
+    this.review_reasoning = match str_at(app, "reviewReasoning") {
+        "low" => 1,
+        "medium" => 2,
+        "high" => 3,
+        "max" => 4,
         _ => 0,
     };
     // Sidebar UI state (upstream localStorage mirrors): dismissed

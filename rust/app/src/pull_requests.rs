@@ -1993,6 +1993,32 @@ fn extract_json_array(text: &str) -> Option<Value> {
     None
 }
 
+/// User-chosen reasoning effort for reviews: adaptive (provider default,
+/// nothing passed), low/medium/high/max mapped per provider.
+fn review_reasoning() -> String {
+    crate::server_settings::current()
+        .get("reviewReasoning")
+        .and_then(Value::as_str)
+        .unwrap_or("adaptive")
+        .to_string()
+}
+
+/// Prompt hint used for providers without a real effort control
+/// (Gemini, and the Devin Cloud fallback).
+fn reasoning_prompt_hint(level: &str) -> &'static str {
+    match level {
+        "low" => "Work quickly: only report defects you are confident about.",
+        "medium" => "Reason carefully through the logic before reporting a defect.",
+        "high" => {
+            "Reason deeply and step by step through data flow, concurrency and edge cases before reporting a defect."
+        }
+        "max" => {
+            "Use your strongest, most thorough reasoning: trace data flow, concurrency, error paths and edge cases exhaustively before reporting a defect."
+        }
+        _ => "",
+    }
+}
+
 /// Try local provider CLIs in order (or the one forced via
 /// SYNARA_REVIEW_PROVIDER). Returns the raw text when one produces
 /// parseable findings; `None` means fall back to Devin Cloud.
@@ -2030,13 +2056,44 @@ fn cli_review_text(prompt: &str) -> Option<String> {
         };
         vec![(bin, flag, mflag, model)]
     };
+    let reasoning = review_reasoning();
     for (bin, flag, mflag, model) in candidates {
         let mut cmd = std::process::Command::new(bin);
         cmd.arg(flag);
         if !model.is_empty() {
             cmd.arg(mflag).arg(model);
         }
-        cmd.arg(prompt);
+        if reasoning != "adaptive" {
+            match bin {
+                "codex" => {
+                    let effort = if reasoning == "max" {
+                        "high"
+                    } else {
+                        reasoning.as_str()
+                    };
+                    cmd.arg("-c")
+                        .arg(format!("model_reasoning_effort={effort}"));
+                }
+                "claude" => {
+                    let budget = match reasoning.as_str() {
+                        "low" => "2048",
+                        "medium" => "8192",
+                        "high" => "32768",
+                        _ => "64000",
+                    };
+                    cmd.env("MAX_THINKING_TOKENS", budget);
+                }
+                _ => {}
+            }
+        }
+        let effective_prompt;
+        let prompt_ref = if bin == "gemini" && reasoning != "adaptive" {
+            effective_prompt = format!("{prompt}\n\n{}", reasoning_prompt_hint(&reasoning));
+            effective_prompt.as_str()
+        } else {
+            prompt
+        };
+        cmd.arg(prompt_ref);
         match cmd.output() {
             Ok(o) if o.status.success() => {
                 let text = String::from_utf8_lossy(&o.stdout).to_string();
@@ -2139,6 +2196,12 @@ If there are no defects, respond with exactly [].\n\nDiff:\n{bounded}"
         review_fail(&key, "The configured review provider produced no findings.");
         return;
     }
+    let reasoning = review_reasoning();
+    let cloud_prompt = if reasoning == "adaptive" {
+        prompt.clone()
+    } else {
+        format!("{prompt}\n\n{}", reasoning_prompt_hint(&reasoning))
+    };
     let Some(api_key) = std::env::var("DEVIN_API_KEY")
         .ok()
         .or_else(|| std::env::var("DEVIN_API_TOKEN").ok())
@@ -2164,7 +2227,7 @@ If there are no defects, respond with exactly [].\n\nDiff:\n{bounded}"
         .post("https://api.devin.ai/v1/sessions")
         .bearer_auth(&api_key)
         .json(&json!({
-            "prompt": prompt,
+            "prompt": cloud_prompt,
             "title": format!("Review {sel}#{number}"),
         }))
         .send();

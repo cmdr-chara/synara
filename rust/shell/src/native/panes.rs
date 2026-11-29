@@ -2226,6 +2226,42 @@ impl Native {
                                     .into_any_element()
                             }))
                             .child(divider())
+                            .child(srow("Review reasoning", "How hard the review provider thinks. Adaptive uses the provider default; stronger levels cost more time and tokens. Best-effort per provider.", {
+                                let weak = cx.weak_entity();
+                                const REASONING_LEVELS: [&str; 5] = [
+                                    "Adaptive",
+                                    "Low",
+                                    "Medium",
+                                    "High",
+                                    "Max",
+                                ];
+                                let cur_index = self.review_reasoning.min(4);
+                                let cur = REASONING_LEVELS[cur_index];
+                                Button::new("sel-reviewreasoning")
+                                    .outline()
+                                    .compact()
+                                    .icon(svg_icon(icons::CHEVRON_DOWN).size(px(12.)))
+                                    .label(cur)
+                                    .dropdown_menu(move |menu, _, _| {
+                                        let mut m = menu;
+                                        for (i, opt) in REASONING_LEVELS.iter().enumerate() {
+                                            let weak2 = weak.clone();
+                                            let active = i == cur_index;
+                                            m = m.item(
+                                                PopupMenuItem::new(*opt)
+                                                    .checked(active)
+                                                    .on_click(move |_, _w, cx| {
+                                                        let _ = weak2.update(cx, |this, cx| {
+                                                            this.set_review_reasoning(i, cx);
+                                                        });
+                                                    }),
+                                            );
+                                        }
+                                        m
+                                    })
+                                    .into_any_element()
+                            }))
+                            .child(divider())
                             .child(srow("Report bugs", "Show bug-severity review findings: likely errors or incorrect behavior in the code.", Self::setting_switch(cx, "reviewShowBugs", self.setting_bool("reviewShowBugs", true), accent_c)))
                             .child(divider())
                             .child(srow("Report flags", "Show flag-severity review findings: potential issues worth a closer look before merging.", Self::setting_switch(cx, "reviewShowFlags", self.setting_bool("reviewShowFlags", true), accent_c)))

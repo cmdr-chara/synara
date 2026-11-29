@@ -3342,8 +3342,8 @@ impl Native {
                     "instanceId": instance_id,
                     "model": model,
                 },
-                "runtimeMode": "fullAccess",
-                "interactionMode": "chat",
+                "runtimeMode": "full-access",
+                "interactionMode": "default",
                 "envMode": env_mode,
                 "branch": if branch.is_empty() { Value::Null } else { json!(branch) },
                 "worktreePath": worktree,
@@ -3357,11 +3357,11 @@ impl Native {
             let composer2 = composer.clone();
             let prompt2 = prompt.clone();
             let _ = cx.update_window(window_handle, move |_, window, app| {
+                let focus = composer2.read(app).focus_handle(app);
                 composer.update(app, |state, cx| {
                     state.set_value(prompt2, window, cx);
-                    let focus = composer2.read(cx).focus_handle(cx);
-                    window.focus(&focus, cx);
                 });
+                window.focus(&focus, app);
             });
             let _ = this.update(cx, |this: &mut Self, cx| {
                 if let Some(s) = s {
@@ -3450,8 +3450,8 @@ impl Native {
                     "instanceId": instance_id,
                     "model": model,
                 },
-                "runtimeMode": "fullAccess",
-                "interactionMode": "chat",
+                "runtimeMode": "full-access",
+                "interactionMode": "default",
                 "envMode": "local",
                 "branch": if branch.is_empty() { Value::Null } else { json!(branch) },
                 "worktreePath": worktree,

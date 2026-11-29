@@ -527,13 +527,18 @@ impl Native {
             } else {
                 None
             };
+            // Session ids are indistinguishable across providers: when the
+            // default (local CLI) import fails, retry once as a Devin Cloud
+            // thread so pasted devin session ids land on the right provider.
+            let mut imported = imported;
+            let mut thread_id = thread_id.clone();
             if created.is_some() && imported.is_none() {
-                let cell = cell.clone();
+                let cell_del = cell.clone();
                 let tid = thread_id.clone();
                 let _ = cx
                     .background_executor()
                     .spawn(async move {
-                        ensure_client(&cell).map(|c| {
+                        ensure_client(&cell_del).map(|c| {
                             c.call(
                                 "orchestration.dispatchCommand",
                                 json!({"type": "thread.delete", "commandId": uuid(), "threadId": tid}),
@@ -541,6 +546,66 @@ impl Native {
                         })
                     })
                     .await;
+                thread_id = uuid();
+                let retry_cmd = json!({
+                    "type": "thread.create",
+                    "commandId": uuid(),
+                    "threadId": thread_id,
+                    "projectId": str_at(&project, "id"),
+                    "title": title,
+                    "modelSelection": {
+                        "provider": "devinCloud",
+                        "instanceId": "devinCloud",
+                        "model": "cloud",
+                    },
+                    "runtimeMode": "full-access",
+                    "interactionMode": "default",
+                    "envMode": "local",
+                    "branch": Value::Null,
+                    "worktreePath": Value::Null,
+                    "createdAt": now_iso(),
+                });
+                let cell2 = cell.clone();
+                let recreated = cx
+                    .background_executor()
+                    .spawn({
+                        let cell = cell2.clone();
+                        let cmd = retry_cmd.clone();
+                        async move { ensure_client(&cell).and_then(|c| c.call("orchestration.dispatchCommand", cmd)) }
+                    })
+                    .await;
+                imported = if recreated.is_some() {
+                    let cell = cell2.clone();
+                    let tid = thread_id.clone();
+                    let ext = external_id.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            ensure_client(&cell).and_then(|c| {
+                                c.call(
+                                    "orchestration.importThread",
+                                    json!({"threadId": tid, "externalId": ext}),
+                                )
+                            })
+                        })
+                        .await
+                } else {
+                    None
+                };
+                if imported.is_none() {
+                    let cell = cell2.clone();
+                    let tid = thread_id.clone();
+                    let _ = cx
+                        .background_executor()
+                        .spawn(async move {
+                            ensure_client(&cell).map(|c| {
+                                c.call(
+                                    "orchestration.dispatchCommand",
+                                    json!({"type": "thread.delete", "commandId": uuid(), "threadId": tid}),
+                                )
+                            })
+                        })
+                        .await;
+                }
             }
             let _ = this.update(cx, |this: &mut Self, cx| {
                 if imported.is_some() {

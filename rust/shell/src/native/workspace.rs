@@ -5482,7 +5482,8 @@ impl Native {
                     let settled = !str_at(t, "settledAt").is_empty();
                     let running =
                         matches!(str_at(sess, "status"), "running" | "connecting" | "ready");
-                    if str_at(sess, "providerName") == "devinCloud" && settled && !running {
+                    let _ = settled;
+                    if str_at(sess, "providerName") == "devinCloud" && !running {
                         Some(str_at(sess, "providerSessionId").to_string())
                     } else {
                         None
@@ -5780,8 +5781,8 @@ impl Native {
                 "instanceId": instance_id,
                 "model": model,
             },
-            "runtimeMode": "fullAccess",
-            "interactionMode": "chat",
+            "runtimeMode": "full-access",
+            "interactionMode": "default",
             "envMode": "local",
             "createdAt": now_iso(),
         });
@@ -5804,11 +5805,11 @@ impl Native {
             let composer2 = composer.clone();
             let prompt2 = prompt.clone();
             let _ = cx.update_window(window_handle, move |_, window, app| {
+                let focus = composer2.read(app).focus_handle(app);
                 composer.update(app, |state, cx| {
                     state.set_value(prompt2, window, cx);
-                    let focus = composer2.read(cx).focus_handle(cx);
-                    window.focus(&focus, cx);
                 });
+                window.focus(&focus, app);
             });
             let _ = this.update(cx, |this: &mut Self, cx| {
                 if let Some(s) = s {

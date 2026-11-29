@@ -744,6 +744,13 @@ fn list_todos(args: &Value, caller_thread: Option<&str>) -> Result<Value, String
         .get("todos")
         .and_then(Value::as_array)
         .unwrap_or(&empty);
+    let scoped_project = if caller_thread.is_some() {
+        let conn = state_conn()?;
+        required_caller_project(&conn, caller_thread)?
+    } else {
+        None
+    };
+    let project_id = arg_str(args, "projectId").or(scoped_project);
     if let Some(todo_id) = arg_str(args, "todoId") {
         let Some(todo) = all.iter().find(|t| {
             t.get("id").and_then(Value::as_str) == Some(todo_id.as_str())
@@ -751,19 +758,17 @@ fn list_todos(args: &Value, caller_thread: Option<&str>) -> Result<Value, String
         }) else {
             return Err(format!("To-do \"{todo_id}\" was not found."));
         };
+        if project_id.as_ref().is_some_and(|project| {
+            todo.get("projectId").and_then(Value::as_str) != Some(project.as_str())
+        }) {
+            return Err("todoId is outside the calling thread's project.".into());
+        }
         return Ok(json!({"todos": [todo_json_out(todo, false)], "truncated": false}));
     }
     let include_completed = args
         .get("includeCompleted")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let project_id = arg_str(args, "projectId").or_else(|| {
-        caller_thread.and_then(|thread| {
-            state_conn()
-                .ok()
-                .and_then(|conn| caller_project_id(&conn, thread))
-        })
-    });
     let matching: Vec<&Value> = all
         .iter()
         .filter(|t| {
@@ -804,12 +809,9 @@ fn create_todo(args: &Value, caller_thread: Option<&str>) -> Result<Value, Strin
             }
         }
     }
-    if !payload.contains_key("projectId") {
-        if let Some(project_id) = caller_thread.and_then(|thread| {
-            state_conn()
-                .ok()
-                .and_then(|conn| caller_project_id(&conn, thread))
-        }) {
+    if !payload.contains_key("projectId") && caller_thread.is_some() {
+        let conn = state_conn()?;
+        if let Some(project_id) = required_caller_project(&conn, caller_thread)? {
             payload.insert("projectId".into(), json!(project_id));
         }
     }
@@ -818,7 +820,7 @@ fn create_todo(args: &Value, caller_thread: Option<&str>) -> Result<Value, Strin
         .map_err(|e| e.0)
 }
 
-fn update_todo(args: &Value) -> Result<Value, String> {
+fn update_todo(args: &Value, caller_thread: Option<&str>) -> Result<Value, String> {
     let store = todos_store()?;
     let todo_id = arg_str(args, "todoId").ok_or("Missing required argument: todoId")?;
     let mut payload = serde_json::Map::new();
@@ -831,6 +833,12 @@ fn update_todo(args: &Value) -> Result<Value, String> {
     if let Some(completed) = args.get("completed").and_then(Value::as_bool) {
         payload.insert("completed".into(), json!(completed));
     }
+    if caller_thread.is_some() {
+        let conn = state_conn()?;
+        if let Some(project_id) = required_caller_project(&conn, caller_thread)? {
+            payload.insert("expectedProjectId".into(), json!(project_id));
+        }
+    }
     store
         .handle("todo.update", Value::Object(payload))
         .map_err(|e| e.0)
@@ -838,6 +846,18 @@ fn update_todo(args: &Value) -> Result<Value, String> {
 
 fn state_conn() -> Result<rusqlite::Connection, String> {
     crate::orchestration_engine::open_state_rw().map_err(|e| e.0)
+}
+
+fn required_caller_project(
+    conn: &rusqlite::Connection,
+    caller_thread: Option<&str>,
+) -> Result<Option<String>, String> {
+    let Some(thread) = caller_thread else {
+        return Ok(None);
+    };
+    caller_project_id(conn, thread)
+        .map(Some)
+        .ok_or_else(|| "The calling thread is no longer available.".to_string())
 }
 
 fn list_threads(args: &Value, caller_thread: Option<&str>) -> Result<Value, String> {
@@ -1010,7 +1030,7 @@ fn list_projects(_args: &Value, caller_thread: Option<&str>) -> Result<Value, St
     let conn = state_conn()?;
     conn.execute_batch("PRAGMA busy_timeout = 5000;")
         .map_err(|e| e.to_string())?;
-    let scoped_project = caller_thread.and_then(|thread| caller_project_id(&conn, thread));
+    let scoped_project = required_caller_project(&conn, caller_thread)?;
     let sql = format!(
         "SELECT project_id, title, kind, workspace_root, created_at, updated_at \
          FROM projection_projects WHERE deleted_at IS NULL \
@@ -1039,7 +1059,7 @@ fn list_automations(caller_thread: Option<&str>) -> Result<Value, String> {
     let conn = state_conn()?;
     conn.execute_batch("PRAGMA busy_timeout = 5000;")
         .map_err(|e| e.to_string())?;
-    let scoped_project = caller_thread.and_then(|thread| caller_project_id(&conn, thread));
+    let scoped_project = required_caller_project(&conn, caller_thread)?;
     let mut stmt = conn
         .prepare(
             "SELECT automation_id, name, prompt, schedule_json, enabled, created_at, updated_at \
@@ -4177,6 +4197,11 @@ fn todo_project_id(todo_id: &str) -> Result<Option<Option<String>>, String> {
 
 fn validate_project_inputs(value: &Value, conn: &rusqlite::Connection) -> Result<(), String> {
     for key in ["projectId", "linkedProjectId"] {
+        if let Some(raw) = value.get(key) {
+            if !raw.is_string() && !raw.is_null() {
+                return Err(format!("{key} must be a string project id."));
+            }
+        }
         if let Some(project_id) = value.get(key).and_then(Value::as_str) {
             validate_project_reference(conn, project_id)?;
         }
@@ -4184,6 +4209,11 @@ fn validate_project_inputs(value: &Value, conn: &rusqlite::Connection) -> Result
     for key in ["items", "threads"] {
         if let Some(items) = value.get(key).and_then(Value::as_array) {
             for item in items {
+                if let Some(raw) = item.get("projectId") {
+                    if !raw.is_string() && !raw.is_null() {
+                        return Err("projectId must be a string project id.".into());
+                    }
+                }
                 if let Some(project_id) = item.get("projectId").and_then(Value::as_str) {
                     validate_project_reference(conn, project_id)?;
                 }
@@ -4285,7 +4315,7 @@ pub(crate) fn call_synara_tool(
     match name {
         "synara_list_todos" => list_todos(args, caller_thread),
         "synara_create_todo" => create_todo(args, caller_thread),
-        "synara_update_todo" => update_todo(args),
+        "synara_update_todo" => update_todo(args, caller_thread),
         "synara_list_threads" => list_threads(args, caller_thread),
         "synara_read_thread" => read_thread(args),
         "synara_read_thread_activity" => read_thread_activity(args),

@@ -768,7 +768,6 @@ impl Native {
             "chatWidth": width,
             "showAsciiBackground": self.show_ascii_bg,
             "emptyChatBackdropStyle": if self.backdrop_style == 2 { "gradient" } else { "temple" },
-            "atmosphereFullWindow": self.backdrop_full,
             "themePacks": self.theme_packs.clone(),
         });
         if let Some(obj) =
@@ -1054,12 +1053,6 @@ impl Native {
         self.backdrop_haze_img = None;
         self.backdrop_field = None;
         self.backdrop_spec = None;
-        self.atmosphere_img = None;
-        self.persist_appearance(cx);
-    }
-
-    pub(super) fn toggle_backdrop_full(&mut self, cx: &mut Context<Self>) {
-        self.backdrop_full = !self.backdrop_full;
         self.persist_appearance(cx);
     }
 

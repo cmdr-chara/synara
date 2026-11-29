@@ -1200,34 +1200,72 @@ impl Native {
             // scene replaced the ascii wave — same toggle, same click-ripple
             // surface below. The gradient style drifts through the live density field.
             let wm = if self.show_ascii_bg {
-                // Upstream floating-sidebar layout: the landing canvas spans
-                // the FULL window and the transparent sidebar floats over it —
-                // the temple columns visibly continue into the sidebar region
-                // in the Electron capture. The bitmap is therefore built in
-                // window coordinates and mounted at the root behind everything;
-                // quiet zones are offset by the rail+sidebar+strip geometry.
                 let vpw = window.viewport_size().width.as_f32().max(200.0);
                 let vph = window.viewport_size().height.as_f32().max(200.0);
                 // Upstream EmptyChatBackdrop geometry: the landing canvas is
                 // inset-0 of the CONTENT PANE (right of rail+sidebar 308,
-                // below the top strip 44) — never full-window. What reads
-                // through the transparent chrome is only the separate dim
-                // shell atmosphere, so the scene scale and position follow
-                // the pane size, not the window.
+                // below the top strip 44) — never full-window.
                 let bw = (vpw - 308.0).max(200.0);
                 let bh = (vph - 44.0).max(200.0);
                 let dark = theme.is_dark();
-                let key = (bw as u32, bh as u32, dark, self.backdrop_style as u32);
+                let heading_text = landing_title.clone().unwrap_or_default();
+                let heading_width = if heading_text.is_empty() {
+                    0.0
+                } else {
+                    let shaped_text: gpui::SharedString = heading_text.clone().into();
+                    let measured = window
+                        .text_system()
+                        .shape_line(
+                            shaped_text.clone(),
+                            px(30.),
+                            &[gpui::TextRun {
+                                len: shaped_text.len(),
+                                font: gpui::Font {
+                                    family: theme.font_family.clone(),
+                                    ..Default::default()
+                                },
+                                color: theme.foreground,
+                                background_color: None,
+                                underline: None,
+                                strikethrough: None,
+                            }],
+                            None,
+                        )
+                        .width
+                        .as_f32();
+                    // Upstream h2 tracking is -0.015em at 30px.
+                    (measured - 0.45 * heading_text.chars().count() as f32).max(40.0)
+                };
+                let key = (
+                    bw as u32,
+                    bh as u32,
+                    dark,
+                    self.backdrop_style as u32,
+                    u32::from(!self.sponsor_dismissed),
+                    (heading_width * 10.0) as u32,
+                );
                 if self.backdrop_key != key || self.backdrop_img.is_none() {
-                    // Quiet zones approximated from the landing layout: the
-                    // centered heading band and the composer card (upstream
-                    // measures the DOM rects), in pane coordinates.
-                    let col_w = 736.0f32.min(bw * 0.9);
-                    let cx0 = (bw - col_w) / 2.0;
-                    let quiet = vec![
-                        (cx0, bh * 0.30, col_w, bh * 0.22),
-                        (cx0, bh - 210.0, col_w, 180.0),
+                    // Quiet zones follow the elements upstream measures in pane
+                    // coordinates: the sponsor card, the centered heading union
+                    // and the small workspace/control chips — never the whole
+                    // composer tray. The tray is opaque already; dimming a broad
+                    // rectangle around it cuts a visible hole out of the backdrop.
+                    let cx = bw / 2.0;
+                    let heading_center_y = ((bh - 132.0).max(200.0)) / 2.0;
+                    let sponsor_w = (bw - 48.0).min(520.0).max(0.0);
+                    let mut quiet = vec![
+                        (cx - sponsor_w / 2.0, 16.0, sponsor_w, 64.0),
+                        (
+                            cx - heading_width / 2.0,
+                            heading_center_y - 47.25,
+                            heading_width,
+                            94.5,
+                        ),
+                        (cx - 370.0, bh - 145.0, 145.0, 28.0),
                     ];
+                    if self.sponsor_dismissed {
+                        quiet.remove(0);
+                    }
                     let spec = crate::backdrop::BackdropSpec {
                         gradient: self.backdrop_style == 2,
                         width: bw,
@@ -1241,7 +1279,6 @@ impl Native {
                         quiet,
                         scale: window.scale_factor(),
                         alpha_scale: 1.0,
-                        chrome_clip: None,
                     };
                     self.backdrop_img = crate::backdrop::build_backdrop_image_cached(&spec);
                     self.backdrop_haze_img = None;
@@ -1251,16 +1288,8 @@ impl Native {
                     self.backdrop_spec = Some(spec);
                     self.backdrop_key = key;
                 }
-                // Upstream: the empty-chat pane is opaque only in normal
-                // window mode. With `atmosphereFullWindow` on, the content
-                // surfaces go transparent (upstream index.css
-                // [data-atmosphere-full]) and the shell atmosphere double-
-                // prints with the landing canvas — that composite density
-                // is the reference look, not a bug.
-                // The landing canvas is window-sized and mounted at the root
-                // behind rail+sidebar+strip, so the pane stays fully clear here
-                // (the sidebar floats over the same continuous scene, matching
-                // upstream's floating-sidebar layout).
+                // The pane-sized canvas mounts at the window root so the
+                // opaque shell chrome can cover it outside the content pane.
                 let field = div().size_full().overflow_hidden().relative();
                 field
             } else {

@@ -4,7 +4,8 @@
 // per dot cell, blurred, unsharp-masked (light), tone-mapped through the same
 // smoothstep levels, ordered-dithered with the classic 8x8 Bayer matrix and
 // de-strayed; dots print in the theme accent (softened toward white in light
-// mode). The gradient style ports the same drifting density field; its static haze stays cached while dots repaint at upstream cadence.
+// mode). The gradient style ports the same drifting density field; its static
+// haze stays cached while dots repaint at upstream cadence.
 
 use gpui_kit::RenderImage;
 use std::sync::OnceLock;
@@ -235,15 +236,8 @@ pub struct BackdropSpec {
     /// Device scale factor: the bitmap is rasterized at logical*scale so dots
     /// stay crisp instead of being bilinear-smoothed by the renderer.
     pub scale: f32,
-    /// Multiplier on every dot's alpha — the shell atmosphere prints at a
-    /// fraction of the landing canvas's weight (upstream .app-shell-atmosphere
-    /// opacity: 0.35 light, 0.8 dark chrome, 0.6 dark full-window).
+    /// Multiplier on every dot's alpha.
     pub alpha_scale: f32,
-    /// Upstream .app-shell-atmosphere clip-path in normal window mode: the
-    /// texture prints only in the top strip, the rail and the 3px outer gaps
-    /// — never behind the content surface. Value: (rail_width, top_strip, gap)
-    /// in logical px. None = full-window atmosphere.
-    pub chrome_clip: Option<(f32, f32, f32)>,
 }
 
 const QUIET_PADDING_PX: f32 = 12.0;
@@ -268,8 +262,8 @@ fn quiet_factor(x: f32, y: f32, zones: &[(f32, f32, f32, f32)], floor: f32) -> f
 }
 
 // Gradient-style constants from upstream EmptyChatBackdrop.tsx. The native
-// raster currently uses the settled t=0 frame; animation can re-evaluate the
-// same density function later without changing geometry or cache identity.
+// raster splits the static haze from the live density field so animation can
+// re-evaluate motion without changing geometry or cache identity.
 const GRADIENT_BLOBS: [(f32, f32, f32, f32); 3] = [
     (0.15, -0.05, 0.45, 0.9),
     (0.6, 0.0, 0.4, 0.75),
@@ -690,7 +684,6 @@ fn rasterize_backdrop_rgba_impl(
         // the same blob anchors as the density field, masked away toward the
         // bottom. This is part of the cached still raster, so it costs no
         // per-frame work after the first render.
-        let diag2 = width * width + height * height;
         for py in 0..h_px {
             let y = (py as f32 + 0.5) / scale;
             let mask = (1.0 - y / (height * 0.7)).clamp(0.0, 1.0);
@@ -699,17 +692,22 @@ fn rasterize_backdrop_rgba_impl(
             }
             for px_ in 0..w_px {
                 let x = (px_ as f32 + 0.5) / scale;
+                // Upstream gradientHaze is three CSS radial-gradient layers:
+                // ellipse radii are blob.radius * 140%/120% of the pane,
+                // fading linearly to transparent at 70% of each ellipse and
+                // composited source-over, not exponential density glows.
                 let mut alpha = 0.0f32;
                 for &(bx, by, radius, strength) in &GRADIENT_BLOBS {
-                    let cx = bx * width;
-                    let cy = by * height;
-                    let dx = x - cx;
-                    let dy = y - cy;
-                    alpha = alpha.max(
-                        GRADIENT_HAZE_STRENGTH
-                            * strength
-                            * (-1.6 * (dx * dx + dy * dy) / (radius * radius * diag2)).exp(),
-                    );
+                    let rx = radius * 1.4 * width;
+                    let ry = radius * 1.2 * height;
+                    let dx = (x - bx * width) / rx;
+                    let dy = (y - by * height) / ry;
+                    let distance = (dx * dx + dy * dy).sqrt();
+                    if distance >= 0.7 {
+                        continue;
+                    }
+                    let layer = GRADIENT_HAZE_STRENGTH * strength * (1.0 - distance / 0.7);
+                    alpha += layer * (1.0 - alpha);
                 }
                 alpha *= mask * spec.alpha_scale;
                 if alpha <= 0.001 {
@@ -833,20 +831,6 @@ fn rasterize_backdrop_rgba_impl(
         }
     }
 
-    if let Some((rail_w, top_h, gap)) = spec.chrome_clip {
-        // Zero every pixel inside the content rect: x in [rail_w, w-gap),
-        // y in [top_h, h-gap) — the polygon hole of the upstream clip-path.
-        let x0 = (rail_w * scale) as usize;
-        let y0 = (top_h * scale) as usize;
-        let x1 = ((width - gap) * scale) as usize;
-        let y1 = ((height - gap) * scale) as usize;
-        for py in y0..y1.min(h_px) {
-            for px_ in x0..x1.min(w_px) {
-                buf[(py * w_px + px_) * 4 + 3] = 0;
-            }
-        }
-    }
-
     image::RgbaImage::from_raw(w_px as u32, h_px as u32, buf)
 }
 
@@ -900,7 +884,7 @@ pub fn rasterize_backdrop_dots(
 fn backdrop_cache_key_layered(spec: &BackdropSpec, layer: u32) -> u64 {
     // Bump when the scene pipeline or byte format changes; cached pixels are
     // allowed to survive app restarts, not raster algorithm changes.
-    const BACKDROP_CACHE_VERSION: f32 = 2.0;
+    const BACKDROP_CACHE_VERSION: f32 = 3.0;
     fn bits(hash: &mut u64, value: f32) {
         for byte in value.to_bits().to_le_bytes() {
             *hash ^= u64::from(byte);
@@ -924,11 +908,6 @@ fn backdrop_cache_key_layered(spec: &BackdropSpec, layer: u32) -> u64 {
         bits(&mut hash, y);
         bits(&mut hash, w);
         bits(&mut hash, h);
-    }
-    if let Some((rail, top, gap)) = spec.chrome_clip {
-        bits(&mut hash, rail);
-        bits(&mut hash, top);
-        bits(&mut hash, gap);
     }
     hash
 }
@@ -1147,7 +1126,6 @@ mod tests {
             quiet: Vec::new(),
             scale: 1.0,
             alpha_scale: 1.0,
-            chrome_clip: None,
         }
     }
 

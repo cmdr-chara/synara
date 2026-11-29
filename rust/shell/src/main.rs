@@ -452,6 +452,9 @@ fn main() {
             // instead of a native 28px title band pushing the content down.
             titlebar: Some(gpui::TitlebarOptions {
                 appears_transparent: true,
+                // Same cluster origin as upstream Electron: x=16, and y so the
+                // 14px lights center vertically in the 44px shell top band.
+                traffic_light_position: Some(gpui::point(px(16.), px(15.))),
                 ..Default::default()
             }),
             window_background: window_material::background_for_pack(

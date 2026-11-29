@@ -1498,7 +1498,28 @@ fn packaged_mac_app() -> bool {
     })
 }
 
+fn publisher_metadata_present(entries: &std::collections::HashMap<String, String>) -> bool {
+    entries
+        .get("publisherName")
+        .is_some_and(|value| !value.trim().is_empty())
+}
+
+fn platform_publisher_verification_ready() -> bool {
+    if cfg!(target_os = "linux") {
+        return false;
+    }
+    if cfg!(target_os = "windows") {
+        return packaged_app_update_yml()
+            .as_ref()
+            .is_some_and(publisher_metadata_present);
+    }
+    true
+}
+
 fn desktop_update_supported() -> bool {
+    if !platform_publisher_verification_ready() {
+        return false;
+    }
     if std::env::var("SYNARA_UPDATE_ENABLE").ok().as_deref() == Some("1") {
         return true;
     }
@@ -1865,13 +1886,14 @@ fn verify_windows_installer_signature(installer: &Path) -> Result<(), String> {
         "Windows update publisher metadata is unavailable; refusing an unverifiable installer."
             .to_string()
     })?;
+    if !publisher_metadata_present(&entries) {
+        return Err(
+            "Windows update publisher metadata is missing; refusing an unsigned installer.".into(),
+        );
+    }
     let publisher = entries
         .get("publisherName")
-        .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| {
-            "Windows update publisher metadata is missing; refusing an unsigned installer."
-                .to_string()
-        })?;
+        .expect("checked publisher metadata");
     let installer_text = installer.to_string_lossy().replace('\'', "''");
     let publisher_text = publisher.replace('\'', "''");
     let command = format!(
@@ -3396,5 +3418,20 @@ files:
             classify_update_failure(Some("unstructured private detail")),
             "unknown"
         );
+    }
+}
+
+#[cfg(test)]
+mod update_security_tests {
+    use super::publisher_metadata_present;
+
+    #[test]
+    fn publisher_metadata_required_for_windows_shape() {
+        let mut entries = std::collections::HashMap::new();
+        assert!(!publisher_metadata_present(&entries));
+        entries.insert("publisherName".into(), "   ".into());
+        assert!(!publisher_metadata_present(&entries));
+        entries.insert("publisherName".into(), "CN=Synara".into());
+        assert!(publisher_metadata_present(&entries));
     }
 }

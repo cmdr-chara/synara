@@ -2002,7 +2002,7 @@ const AUTOM_KINDS: &[&str] = &["Once", "Interval", "Daily", "Weekdays", "Weekly"
 const AUTOM_DAYS: &[&str] = &["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 // Upstream DEFAULT_PROVIDER_ORDER (PROVIDER_DESCRIPTORS order).
-const PROVIDER_ORDER: [&str; 10] = [
+const PROVIDER_ORDER: [&str; 11] = [
     "codex",
     "claudeAgent",
     "cursor",
@@ -2012,6 +2012,7 @@ const PROVIDER_ORDER: [&str; 10] = [
     "opencode",
     "pi",
     "devin",
+    "devinCloud",
     "omp",
 ];
 
@@ -2085,7 +2086,7 @@ fn provider_icon(provider: &str) -> &'static [u8] {
     match provider {
         "pi" => icons::P_PI,
         "claude" => icons::P_CLAUDE,
-        "devin" => icons::P_DEVIN,
+        "devin" | "devinCloud" => icons::P_DEVIN,
         "cursor" => icons::P_CURSOR,
         "opencode" => icons::P_OPENCODE,
         "omp" => icons::P_OMP,

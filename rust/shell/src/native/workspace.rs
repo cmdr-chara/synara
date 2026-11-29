@@ -2222,6 +2222,7 @@ impl Native {
                         "pi" => "pi",
                         "claude" => "claude",
                         "devin" => "devin",
+                        "devinCloud" => "devinCloud",
                         "cursor" => "cursor",
                         "opencode" => "opencode",
                         "grok" => "grok",
@@ -3073,6 +3074,7 @@ impl Native {
                     "grok" => "Grok",
                     "droid" => "Droid",
                     "devin" => "Devin",
+                    "devinCloud" => "Devin Cloud",
                     "opencode" => "OpenCode",
                     "pi" => "Pi",
                     "omp" => "Oh My Pi",
@@ -3617,7 +3619,7 @@ impl Native {
         } else {
             self.composer_model.0.clone()
         };
-        let model_icon = if chip_provider == "devin" {
+        let model_icon = if chip_provider == "devin" || chip_provider == "devinCloud" {
             icons::P_DEVIN
         } else {
             icons::CODEX
@@ -3701,7 +3703,7 @@ impl Native {
                                 // provider; rows render when they land.
                                 if let Some(client) = ensure_client(&this.client) {
                                     let mut out: Vec<(String, String, String)> = Vec::new();
-                                    for prov in ["codex", "devin", "claudeAgent"] {
+                                    for prov in ["codex", "devin", "devinCloud", "claudeAgent"] {
                                         if let Some(v) = client.call(
                                 "provider.listModels",
                                 json!({"provider": prov, "instanceId": prov, "cwd": null}),

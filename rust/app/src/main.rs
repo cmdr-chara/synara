@@ -38,6 +38,7 @@ mod device_helper;
 mod device_identity;
 mod device_sim;
 mod device_stream;
+mod devin_cloud_runner;
 mod editor;
 mod editor_debug;
 mod editor_icon;

@@ -2450,7 +2450,7 @@ impl Native {
                         .justify_center()
                         .text_size(px(13.))
                         .text_color(muted)
-                        .child("Analyzing the diff with Devin Cloud — this can take a few minutes"),
+                        .child("Analyzing the diff with the review provider — this can take a few minutes"),
                 )
                 .into_any_element();
         }

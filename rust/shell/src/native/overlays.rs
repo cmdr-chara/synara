@@ -1625,7 +1625,7 @@ impl Native {
                         ("devin-small".into(), "Devin Small".into(), "devin".into()),
                     ],
                     "devinCloud" => vec![
-                        ("cloud-default".into(), "Devin Cloud".into(), "devinCloud".into()),
+                        ("account-default".into(), "Account default".into(), "devinCloud".into()),
                     ],
                     "claudeAgent" => vec![
                         (

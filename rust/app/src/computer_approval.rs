@@ -27,6 +27,7 @@ pub enum Outcome {
 struct PendingApproval {
     thread_id: String,
     turn_id: Option<String>,
+    foreground: bool,
     settle: tokio::sync::oneshot::Sender<Outcome>,
 }
 
@@ -130,19 +131,18 @@ impl ComputerApprovalGate {
             _ => Outcome::Decline,
         };
         let _ = entry.settle.send(outcome);
-        // Wake any shared waiters of this turn's task prompt.
-        for tasks in [&self.tasks, &self.foreground_tasks] {
-            let mut guard = tasks.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(task) = guard.get_mut(thread_id) {
-                if let Some(rx) = &task.pending {
-                    let _ = rx.clone();
-                }
-                if task.turn_id == entry.turn_id.clone().unwrap_or_default()
-                    || entry.turn_id.is_none()
-                {
-                    task.granted = Some(outcome == Outcome::Accept);
-                    task.pending = None;
-                }
+        // Wake shared waiters only in the consent scope this prompt belongs to.
+        let tasks = if entry.foreground {
+            &self.foreground_tasks
+        } else {
+            &self.tasks
+        };
+        let mut guard = tasks.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(task) = guard.get_mut(thread_id) {
+            if task.turn_id == entry.turn_id.clone().unwrap_or_default() || entry.turn_id.is_none()
+            {
+                task.granted = Some(outcome == Outcome::Accept);
+                task.pending = None;
             }
         }
         true
@@ -216,7 +216,7 @@ impl ComputerApprovalGate {
                 }
             }
             Action::Publish => {
-                self.publish_prompt(tasks_map, thread_id, turn_id, publish)
+                self.publish_prompt(tasks_map, thread_id, turn_id, foreground, publish)
                     .await
             }
         }
@@ -227,6 +227,7 @@ impl ComputerApprovalGate {
         tasks_map: &Mutex<HashMap<String, TaskApproval>>,
         thread_id: &str,
         turn_id: &str,
+        foreground: bool,
         publish: impl Fn(String) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync,
     ) -> Outcome {
         // Queue limits: a stuck turn must not starve every other chat, and a
@@ -255,6 +256,7 @@ impl ComputerApprovalGate {
                     PendingApproval {
                         thread_id: thread_id.to_string(),
                         turn_id: Some(turn_id.to_string()),
+                        foreground,
                         settle: settle_tx,
                     },
                 );

@@ -203,7 +203,13 @@ fn mime_for_favicon(path: &Path) -> &'static str {
     }
 }
 
-pub async fn project_favicon(RawQuery(query): RawQuery) -> Response {
+pub async fn project_favicon(
+    RawQuery(query): RawQuery,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    if let Err(response) = crate::http_security::authorize_http_request(&headers) {
+        return response;
+    }
     let query = query.unwrap_or_default();
     let cwd = attachments_http_query(&query, "cwd").unwrap_or_default();
     if cwd.trim().is_empty() {
@@ -293,8 +299,56 @@ fn try_parse_host(input: &str) -> Option<String> {
 
 /// SSRF guard, exact to upstream: no single-label hosts, no localhost/internal
 /// suffixes, no private/loopback/reserved IPv4 ranges.
+fn ipv4_public(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, c, d] = ip.octets();
+    !(a == 0
+        || a == 10
+        || a == 127
+        || (a == 100 && (64..=127).contains(&b))
+        || (a == 169 && b == 254)
+        || (a == 172 && (16..=31).contains(&b))
+        || (a == 192 && b == 168)
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 192 && b == 0 && c == 2)
+        || (a == 198 && (18..=19).contains(&b))
+        || (a == 198 && b == 51 && c == 100)
+        || (a == 203 && b == 0 && c == 113)
+        || a >= 224
+        || (a == 255 && b == 255 && c == 255 && d == 255))
+}
+
+fn ipv6_public(ip: std::net::Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return ipv4_public(v4);
+    }
+    let segments = ip.segments();
+    !ip.is_loopback()
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && (segments[0] & 0xfe00) != 0xfc00
+        && (segments[0] & 0xffc0) != 0xfe80
+        && !(segments[0] == 0x2001 && segments[1] == 0x0db8)
+}
+
+fn numeric_ip_like(host: &str) -> bool {
+    host.bytes().all(|byte| {
+        byte.is_ascii_digit()
+            || byte == b'.'
+            || matches!(byte, b'x' | b'X' | b'a'..=b'f' | b'A'..=b'F')
+    })
+}
+
 fn is_public_http_host(host: &str) -> bool {
     if host.is_empty() || host.contains([':', '[', ']']) {
+        return false;
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        return ipv4_public(ip);
+    }
+    // WHATWG URL parsing accepts abbreviated, integer, octal and hex IPv4
+    // forms. Rust's IpAddr parser intentionally does not; fail closed for
+    // every numeric-looking host that did not parse as strict IPv4.
+    if numeric_ip_like(host) {
         return false;
     }
     if host == "localhost" || host.ends_with(".localhost") {
@@ -306,27 +360,25 @@ fn is_public_http_host(host: &str) -> bool {
     if !host.contains('.') {
         return false;
     }
-    let parts: Vec<&str> = host.split('.').collect();
-    if parts.len() == 4 && parts.iter().all(|p| p.parse::<u8>().is_ok()) {
-        let nums: Vec<u8> = parts.iter().map(|p| p.parse().unwrap()).collect();
-        let (a, b) = (nums[0], nums[1]);
-        if a == 10 || a == 127 || a == 0 {
-            return false;
-        }
-        if a == 172 && (16..=31).contains(&b) {
-            return false;
-        }
-        if a == 192 && b == 168 {
-            return false;
-        }
-        if a == 169 && b == 254 {
-            return false;
-        }
-        if a >= 224 {
-            return false;
-        }
-    }
     true
+}
+
+async fn resolves_public(host: &str) -> Option<Vec<std::net::SocketAddr>> {
+    let Ok(addrs) = tokio::net::lookup_host((host, 443)).await else {
+        return None;
+    };
+    let mut pinned = Vec::new();
+    for addr in addrs {
+        let public = match addr.ip() {
+            std::net::IpAddr::V4(ip) => ipv4_public(ip),
+            std::net::IpAddr::V6(ip) => ipv6_public(ip),
+        };
+        if !public {
+            return None;
+        }
+        pinned.push(addr);
+    }
+    (!pinned.is_empty()).then_some(pinned)
 }
 
 async fn fetch_image(
@@ -359,7 +411,10 @@ async fn fetch_image(
 }
 
 async fn fetch_favicon_for_host(host: &str) -> Option<(Vec<u8>, String)> {
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()?;
     if let Some(hit) = fetch_image(
         &client,
         &format!("https://www.google.com/s2/favicons?domain={host}&sz=64"),
@@ -379,14 +434,26 @@ async fn fetch_favicon_for_host(host: &str) -> Option<(Vec<u8>, String)> {
         return Some(hit);
     }
     if is_public_http_host(host) {
-        if let Some(hit) = fetch_image(
-            &client,
-            &format!("https://{host}/favicon.ico"),
-            Duration::from_secs(3),
-        )
-        .await
-        {
-            return Some(hit);
+        if let Some(addrs) = resolves_public(host).await {
+            for addr in addrs {
+                let Some(pinned) = reqwest::Client::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .resolve(host, addr)
+                    .build()
+                    .ok()
+                else {
+                    continue;
+                };
+                if let Some(hit) = fetch_image(
+                    &pinned,
+                    &format!("https://{host}/favicon.ico"),
+                    Duration::from_secs(3),
+                )
+                .await
+                {
+                    return Some(hit);
+                }
+            }
         }
     }
     None
@@ -432,7 +499,10 @@ async fn resolve_site_favicon(host: &str) -> SiteCacheEntry {
     entry
 }
 
-pub async fn site_favicon(RawQuery(query): RawQuery) -> Response {
+pub async fn site_favicon(RawQuery(query): RawQuery, headers: axum::http::HeaderMap) -> Response {
+    if let Err(response) = crate::http_security::authorize_http_request(&headers) {
+        return response;
+    }
     let query = query.unwrap_or_default();
     let domain = attachments_http_query(&query, "domain")
         .or_else(|| attachments_http_query(&query, "url"))
@@ -485,6 +555,9 @@ mod tests {
         assert!(!is_public_http_host("localhost"));
         assert!(!is_public_http_host("192.168.1.1"));
         assert!(!is_public_http_host("10.0.0.5"));
+        assert!(!is_public_http_host("127.1"));
+        assert!(!is_public_http_host("2130706433"));
+        assert!(!is_public_http_host("0x7f.1"));
         assert!(!is_public_http_host("foo.internal"));
         assert!(!is_public_http_host("singlelabel"));
         assert!(is_public_http_host("example.com"));

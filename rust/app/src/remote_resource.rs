@@ -423,6 +423,10 @@ where
     // authorization/cookie headers are stripped. This internal principal is
     // what keeps one remote device from cancelling another device's staging.
     headers.push(("x-synara-remote-device-jkt".to_string(), device_jkt));
+    headers.push((
+        "x-synara-remote-resource-token".to_string(),
+        crate::http_security::remote_resource_token().to_string(),
+    ));
 
     let mut loopback = match tokio::net::TcpStream::connect(("127.0.0.1", listening_port)).await {
         Ok(value) => value,

@@ -736,7 +736,7 @@ fn todo_json_out(todo: &Value, preview_notes: bool) -> Value {
     out
 }
 
-fn list_todos(args: &Value) -> Result<Value, String> {
+fn list_todos(args: &Value, caller_thread: Option<&str>) -> Result<Value, String> {
     let store = todos_store()?;
     let result = store.handle("todo.list", Value::Null).map_err(|e| e.0)?;
     let empty = vec![];
@@ -757,7 +757,13 @@ fn list_todos(args: &Value) -> Result<Value, String> {
         .get("includeCompleted")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let project_id = arg_str(args, "projectId");
+    let project_id = arg_str(args, "projectId").or_else(|| {
+        caller_thread.and_then(|thread| {
+            state_conn()
+                .ok()
+                .and_then(|conn| caller_project_id(&conn, thread))
+        })
+    });
     let matching: Vec<&Value> = all
         .iter()
         .filter(|t| {
@@ -776,7 +782,7 @@ fn list_todos(args: &Value) -> Result<Value, String> {
     Ok(json!({"todos": todos, "truncated": truncated}))
 }
 
-fn create_todo(args: &Value) -> Result<Value, String> {
+fn create_todo(args: &Value, caller_thread: Option<&str>) -> Result<Value, String> {
     let store = todos_store()?;
     let title = arg_str(args, "title").ok_or("Missing required argument: title")?;
     let mut payload = serde_json::Map::new();
@@ -796,6 +802,15 @@ fn create_todo(args: &Value) -> Result<Value, String> {
             if !v.is_null() {
                 payload.insert(key.into(), v.clone());
             }
+        }
+    }
+    if !payload.contains_key("projectId") {
+        if let Some(project_id) = caller_thread.and_then(|thread| {
+            state_conn()
+                .ok()
+                .and_then(|conn| caller_project_id(&conn, thread))
+        }) {
+            payload.insert("projectId".into(), json!(project_id));
         }
     }
     store
@@ -825,7 +840,7 @@ fn state_conn() -> Result<rusqlite::Connection, String> {
     crate::orchestration_engine::open_state_rw().map_err(|e| e.0)
 }
 
-fn list_threads(args: &Value) -> Result<Value, String> {
+fn list_threads(args: &Value, caller_thread: Option<&str>) -> Result<Value, String> {
     let conn = state_conn()?;
     conn.execute_batch("PRAGMA busy_timeout = 5000;")
         .map_err(|e| e.to_string())?;
@@ -838,7 +853,8 @@ fn list_threads(args: &Value) -> Result<Value, String> {
         .and_then(Value::as_i64)
         .unwrap_or(50)
         .clamp(1, MAX_LISTED_THREADS as i64);
-    let project_filter = arg_str(args, "projectId");
+    let project_filter = arg_str(args, "projectId")
+        .or_else(|| caller_thread.and_then(|thread| caller_project_id(&conn, thread)));
     let sql = format!(
         "SELECT thread_id, project_id, title, branch, created_at, updated_at, archived_at \
          FROM projection_threads \
@@ -990,17 +1006,20 @@ fn read_thread_activity(args: &Value) -> Result<Value, String> {
     Ok(json!({"activities": rows}))
 }
 
-fn list_projects(_args: &Value) -> Result<Value, String> {
+fn list_projects(_args: &Value, caller_thread: Option<&str>) -> Result<Value, String> {
     let conn = state_conn()?;
     conn.execute_batch("PRAGMA busy_timeout = 5000;")
         .map_err(|e| e.to_string())?;
+    let scoped_project = caller_thread.and_then(|thread| caller_project_id(&conn, thread));
     let sql = format!(
         "SELECT project_id, title, kind, workspace_root, created_at, updated_at \
-         FROM projection_projects WHERE deleted_at IS NULL ORDER BY updated_at DESC LIMIT 200",
+         FROM projection_projects WHERE deleted_at IS NULL \
+         AND (?1 IS NULL OR project_id = ?1) \
+         ORDER BY updated_at DESC LIMIT 200",
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows: Vec<Value> = stmt
-        .query_map([], |r| {
+        .query_map(rusqlite::params![scoped_project], |r| {
             Ok(json!({
                 "projectId": r.get::<_, String>(0)?,
                 "name": r.get::<_, Option<String>>(1)?,
@@ -1016,18 +1035,21 @@ fn list_projects(_args: &Value) -> Result<Value, String> {
     Ok(json!({"projects": rows}))
 }
 
-fn list_automations() -> Result<Value, String> {
+fn list_automations(caller_thread: Option<&str>) -> Result<Value, String> {
     let conn = state_conn()?;
     conn.execute_batch("PRAGMA busy_timeout = 5000;")
         .map_err(|e| e.to_string())?;
+    let scoped_project = caller_thread.and_then(|thread| caller_project_id(&conn, thread));
     let mut stmt = conn
         .prepare(
             "SELECT automation_id, name, prompt, schedule_json, enabled, created_at, updated_at \
-             FROM automation_definitions ORDER BY updated_at DESC LIMIT 200",
+             FROM automation_definitions \
+             WHERE (?1 IS NULL OR project_id = ?1) \
+             ORDER BY updated_at DESC LIMIT 200",
         )
         .map_err(|e| e.to_string())?;
     let rows: Vec<Value> = stmt
-        .query_map([], |r| {
+        .query_map(rusqlite::params![scoped_project], |r| {
             let schedule_raw: Option<String> = r.get(3)?;
             Ok(json!({
                 "automationId": r.get::<_, String>(0)?,
@@ -4085,16 +4107,186 @@ fn project_write_document(args: &Value, caller_thread: Option<&str>) -> Result<V
     }))
 }
 
+fn project_id_is_safe(project_id: &str) -> bool {
+    !project_id.is_empty()
+        && project_id.len() <= 128
+        && project_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn project_exists(conn: &rusqlite::Connection, project_id: &str) -> bool {
+    conn.query_row(
+        "SELECT 1 FROM projection_projects WHERE project_id = ?1 AND deleted_at IS NULL",
+        [project_id],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
+fn validate_project_reference(conn: &rusqlite::Connection, project_id: &str) -> Result<(), String> {
+    if !project_id_is_safe(project_id) {
+        return Err("projectId has an invalid shape.".into());
+    }
+    if !project_exists(conn, project_id) {
+        return Err(format!("Project \"{project_id}\" was not found."));
+    }
+    Ok(())
+}
+
+fn thread_project(conn: &rusqlite::Connection, thread_id: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT project_id FROM projection_threads WHERE thread_id = ?1 AND deleted_at IS NULL",
+        [thread_id],
+        |row| row.get(0),
+    )
+    .ok()
+}
+
+fn automation_project(conn: &rusqlite::Connection, automation_id: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT project_id FROM automation_definitions WHERE automation_id = ?1",
+        [automation_id],
+        |row| row.get(0),
+    )
+    .ok()
+}
+
+fn work_item_project(conn: &rusqlite::Connection, work_item_id: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT project_id FROM project_agent_work_items WHERE work_item_id = ?1",
+        [work_item_id],
+        |row| row.get(0),
+    )
+    .ok()
+}
+
+fn todo_project_id(todo_id: &str) -> Result<Option<Option<String>>, String> {
+    let path = std::path::Path::new(&crate::todo::state_dir()).join("native.sqlite");
+    let conn = rusqlite::Connection::open(path).map_err(|e| e.to_string())?;
+    match conn.query_row(
+        "SELECT project_id FROM todos WHERE todo_id = ?1",
+        [todo_id],
+        |row| row.get(0),
+    ) {
+        Ok(project) => Ok(Some(project)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn validate_project_inputs(value: &Value, conn: &rusqlite::Connection) -> Result<(), String> {
+    for key in ["projectId", "linkedProjectId"] {
+        if let Some(project_id) = value.get(key).and_then(Value::as_str) {
+            validate_project_reference(conn, project_id)?;
+        }
+    }
+    for key in ["items", "threads"] {
+        if let Some(items) = value.get(key).and_then(Value::as_array) {
+            for item in items {
+                if let Some(project_id) = item.get("projectId").and_then(Value::as_str) {
+                    validate_project_reference(conn, project_id)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Project boundary for thread-scoped gateway credentials. The master token
+/// remains server-internal and unscoped; provider-issued thread tokens may
+/// coordinate work only inside the caller thread's project. Project ids are
+/// always validated before use because several project tools also use them as
+/// filesystem path components.
+fn enforce_thread_scope(args: &Value, caller_thread: Option<&str>) -> Result<(), String> {
+    let conn = state_conn()?;
+    validate_project_inputs(args, &conn)?;
+    let Some(caller_thread) = caller_thread else {
+        return Ok(());
+    };
+    let caller_project = caller_project_id(&conn, caller_thread)
+        .ok_or_else(|| "The calling thread is no longer available.".to_string())?;
+    let check_project = |project_id: &str, field: &str| -> Result<(), String> {
+        validate_project_reference(&conn, project_id)?;
+        if project_id != caller_project {
+            return Err(format!("{field} is outside the calling thread's project."));
+        }
+        Ok(())
+    };
+    for key in ["projectId", "linkedProjectId"] {
+        if let Some(project_id) = args.get(key).and_then(Value::as_str) {
+            check_project(project_id, key)?;
+        }
+    }
+    for key in ["items", "threads"] {
+        if let Some(items) = args.get(key).and_then(Value::as_array) {
+            for item in items {
+                if let Some(project_id) = item.get("projectId").and_then(Value::as_str) {
+                    check_project(project_id, "threads[].projectId")?;
+                }
+            }
+        }
+    }
+    let check_thread = |thread_id: &str, field: &str| -> Result<(), String> {
+        let project = thread_project(&conn, thread_id)
+            .ok_or_else(|| format!("Thread referenced by {field} was not found."))?;
+        if project != caller_project {
+            return Err(format!("{field} is outside the calling thread's project."));
+        }
+        Ok(())
+    };
+    for key in ["threadId", "targetThreadId"] {
+        if let Some(thread_id) = args.get(key).and_then(Value::as_str) {
+            check_thread(thread_id, key)?;
+        }
+    }
+    if let Some(thread_ids) = args.get("threadIds").and_then(Value::as_array) {
+        for thread_id in thread_ids.iter().filter_map(Value::as_str) {
+            check_thread(thread_id, "threadIds[]")?;
+        }
+    }
+    if let Some(automation_id) = args.get("automationId").and_then(Value::as_str) {
+        let project = automation_project(&conn, automation_id)
+            .ok_or_else(|| format!("Automation \"{automation_id}\" was not found."))?;
+        if project != caller_project {
+            return Err("automationId is outside the calling thread's project.".into());
+        }
+    }
+    if let Some(work_item_id) = args.get("workItemId").and_then(Value::as_str) {
+        let project = work_item_project(&conn, work_item_id)
+            .ok_or_else(|| format!("Hub work item \"{work_item_id}\" was not found."))?;
+        if project != caller_project {
+            return Err("workItemId is outside the calling thread's project.".into());
+        }
+    }
+    for key in ["projectId", "linkedProjectId"] {
+        if args.get(key).is_some_and(Value::is_null) {
+            return Err(format!(
+                "{key} cannot be cleared by a thread-scoped credential."
+            ));
+        }
+    }
+    if let Some(todo_id) = args.get("todoId").and_then(Value::as_str) {
+        let project = todo_project_id(todo_id)?
+            .ok_or_else(|| format!("To-do \"{todo_id}\" was not found."))?;
+        if project.as_deref() != Some(caller_project.as_str()) {
+            return Err("todoId is outside the calling thread's project.".into());
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn call_synara_tool(
     name: &str,
     args: &Value,
     caller_thread: Option<&str>,
 ) -> Result<Value, String> {
+    enforce_thread_scope(args, caller_thread)?;
     match name {
-        "synara_list_todos" => list_todos(args),
-        "synara_create_todo" => create_todo(args),
+        "synara_list_todos" => list_todos(args, caller_thread),
+        "synara_create_todo" => create_todo(args, caller_thread),
         "synara_update_todo" => update_todo(args),
-        "synara_list_threads" => list_threads(args),
+        "synara_list_threads" => list_threads(args, caller_thread),
         "synara_read_thread" => read_thread(args),
         "synara_read_thread_activity" => read_thread_activity(args),
         "synara_read_thread_events" => read_thread_events(args),
@@ -4147,8 +4339,8 @@ pub(crate) fn call_synara_tool(
         "synara_move_kanban_card" => move_kanban_card(args),
         "synara_update_kanban_card" => update_kanban_card(args),
         "synara_delete_kanban_card" => delete_kanban_card(args),
-        "synara_list_projects" => list_projects(args),
-        "synara_list_automations" => list_automations(),
+        "synara_list_projects" => list_projects(args, caller_thread),
+        "synara_list_automations" => list_automations(caller_thread),
         _ => Err(format!("Unknown tool: {name}")),
     }
 }
@@ -4199,5 +4391,20 @@ mod tests {
             "release-schedule"
         );
         assert_eq!(sanitize_memory_title("a\n\tb"), "a b");
+    }
+}
+
+#[cfg(test)]
+mod gateway_scope_tests {
+    use super::*;
+
+    #[test]
+    fn project_id_shape_rejects_path_components() {
+        assert!(project_id_is_safe("550e8400-e29b-41d4-a716-446655440000"));
+        assert!(!project_id_is_safe("../outside"));
+        assert!(!project_id_is_safe(".."));
+        assert!(!project_id_is_safe("project/../other"));
+        assert!(!project_id_is_safe("project\\..\\other"));
+        assert!(!project_id_is_safe(""));
     }
 }

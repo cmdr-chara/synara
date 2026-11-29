@@ -97,7 +97,7 @@ fn loopback_host(value: Option<&str>) -> bool {
     matches!(value, "localhost" | "127.0.0.1" | "::1" | "[::1]")
 }
 
-fn websocket_auth_required() -> bool {
+pub(crate) fn websocket_auth_required() -> bool {
     configured_auth_token().is_some()
         || std::env::var("SYNARA_PUBLIC_URL")
             .ok()
@@ -108,9 +108,11 @@ fn websocket_auth_required() -> bool {
             .is_some_and(|value| !value.trim().is_empty())
 }
 
-fn trusted_local_legacy_token(token: Option<&str>) -> bool {
+fn trusted_local_legacy_token(token: Option<&str>, headers: &HeaderMap) -> bool {
     configured_auth_token().is_some_and(|expected| {
-        Some(expected.as_str()) == token
+        token.is_some_and(|token| {
+            crate::auth_sessions::timing_safe_equal(expected.as_bytes(), token.as_bytes())
+        }) && crate::http_security::request_host_is_loopback(headers)
             && loopback_host(std::env::var("SYNARA_HOST").ok().as_deref())
             && std::env::var("SYNARA_PUBLIC_URL")
                 .ok()
@@ -148,11 +150,12 @@ pub(crate) fn remote_owner_authorized(
             .and_then(|value| value.to_str().ok())
             .is_some_and(has_session_cookie);
     if !explicit
-        && (!websocket_auth_required() || trusted_local_legacy_token(legacy_token.as_deref()))
+        && (!websocket_auth_required() && crate::http_security::request_host_is_loopback(headers)
+            || trusted_local_legacy_token(legacy_token.as_deref(), headers))
     {
         return Ok(());
     }
-    if trusted_local_legacy_token(legacy_token.as_deref()) {
+    if trusted_local_legacy_token(legacy_token.as_deref(), headers) {
         return Ok(());
     }
     let session = ws_ticket
@@ -170,8 +173,8 @@ pub(crate) fn remote_owner_authorized(
 
 /// Feature RPC and frame sockets share upstream's upgrade admission: trusted
 /// origin first, then either local loopback trust, the private legacy token,
-/// or an explicit authenticated session/ticket. `/ws/bootstrap` stays
-/// unauthenticated because it is only the legacy negotiation transport.
+/// or an explicit authenticated session/ticket. Bootstrap negotiation uses the
+/// same boundary because it is served by the same privileged RPC relay.
 fn reject_untrusted_websocket_origin(headers: &HeaderMap) -> bool {
     let cfg = crate::native_ws::config();
     let request_origin = crate::native_ws::request_origin(headers);
@@ -193,7 +196,7 @@ fn authenticate_rpc_websocket_upgrade(
     uri: &Uri,
 ) -> Result<Option<crate::auth_http::AuthenticatedSession>, axum::http::StatusCode> {
     let legacy_token = query_value(uri, "token");
-    if trusted_local_legacy_token(legacy_token.as_deref()) {
+    if trusted_local_legacy_token(legacy_token.as_deref(), headers) {
         return Ok(None);
     }
     let ws_ticket = query_value(uri, "wsToken");
@@ -203,7 +206,10 @@ fn authenticate_rpc_websocket_upgrade(
             .get(axum::http::header::COOKIE)
             .and_then(|value| value.to_str().ok())
             .is_some_and(has_session_cookie);
-    if !explicit && !websocket_auth_required() {
+    if !explicit
+        && !websocket_auth_required()
+        && crate::http_security::request_host_is_loopback(headers)
+    {
         return Ok(None);
     }
     let session = ws_ticket
@@ -216,7 +222,10 @@ fn authenticate_rpc_websocket_upgrade(
 }
 
 fn authenticated_websocket_path(path: &str) -> bool {
-    path == "/ws" || path == "/ws/device-frames" || path == "/ws/computer-frames"
+    path == "/ws"
+        || path == "/ws/bootstrap"
+        || path == "/ws/device-frames"
+        || path == "/ws/computer-frames"
 }
 
 async fn remote_negotiate(
@@ -2218,7 +2227,7 @@ mod admission_tests {
         assert!(super::authenticated_websocket_path("/ws"));
         assert!(super::authenticated_websocket_path("/ws/device-frames"));
         assert!(super::authenticated_websocket_path("/ws/computer-frames"));
-        assert!(!super::authenticated_websocket_path("/ws/bootstrap"));
+        assert!(super::authenticated_websocket_path("/ws/bootstrap"));
     }
 
     #[test]

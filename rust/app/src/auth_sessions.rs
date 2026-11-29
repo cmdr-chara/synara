@@ -107,7 +107,7 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> Vec<u8> {
     outer.finalize().to_vec()
 }
 
-fn timing_safe_equal(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn timing_safe_equal(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

@@ -2039,6 +2039,7 @@ struct ApprovalCtx {
     provider: String,
     user_request: String,
     tool_calls: Arc<Mutex<HashMap<String, Value>>>,
+    history: Arc<Mutex<Vec<String>>>,
 }
 
 fn approval_request_kind(acp_kind: &str) -> &'static str {
@@ -2120,6 +2121,69 @@ fn permission_outcome(decision: Option<&str>, options: &[Value], cancelled: bool
             .and_then(|o| o.get("optionId").cloned())
             .map(|oid| json!({"outcome": "selected", "optionId": oid}))
             .unwrap_or(json!({"outcome": "cancelled"})),
+    }
+}
+
+fn compact_tool_history_entry(call: &Value) -> String {
+    let tool = call
+        .get("title")
+        .or_else(|| call.get("kind"))
+        .and_then(Value::as_str)
+        .unwrap_or("tool");
+    let args = call
+        .get("rawInput")
+        .filter(|v| !v.is_null())
+        .map(|v| serde_json::to_string(v).unwrap_or_default())
+        .unwrap_or_default();
+    let result = call
+        .get("rawOutput")
+        .filter(|v| !v.is_null())
+        .or_else(|| call.get("result").filter(|v| !v.is_null()))
+        .or_else(|| call.get("output").filter(|v| !v.is_null()))
+        .or_else(|| call.get("content").filter(|v| !v.is_null()))
+        .map(|v| serde_json::to_string(v).unwrap_or_default())
+        .or_else(|| {
+            call.get("status")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "in-progress".to_string());
+    let entry = format!(
+        "{}({})
+-> {}",
+        tool, args, result
+    );
+    entry.chars().take(500).collect()
+}
+
+fn finish_turn_history(ctx: &ApprovalCtx) {
+    let entries = ctx
+        .tool_calls
+        .lock()
+        .map(|mut calls| {
+            let mut ordered: Vec<_> = calls.values().cloned().collect();
+            ordered.sort_by_key(|call| {
+                call.get("_synaraOrder")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(u64::MAX)
+            });
+            let entries = ordered
+                .iter()
+                .map(compact_tool_history_entry)
+                .collect::<Vec<_>>();
+            calls.clear();
+            entries
+        })
+        .unwrap_or_default();
+    if entries.is_empty() {
+        return;
+    }
+    if let Ok(mut history) = ctx.history.lock() {
+        history.extend(entries);
+        let excess = history.len().saturating_sub(32);
+        if excess > 0 {
+            history.drain(..excess);
+        }
     }
 }
 
@@ -2581,50 +2645,40 @@ impl Rpc {
             }
             return;
         }
-        let history = ctx
-            .tool_calls
-            .lock()
-            .map(|calls| {
-                let mut entries: Vec<_> = calls
-                    .iter()
-                    .filter(|(id, _)| id.as_str() != request_id)
-                    .collect();
-                entries.sort_by_key(|(_, call)| {
-                    call.get("_synaraOrder")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(u64::MAX)
-                });
-                entries
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (_, call))| {
-                        let tool = call
-                            .get("title")
-                            .or_else(|| call.get("kind"))
-                            .and_then(Value::as_str)
-                            .unwrap_or("tool");
-                        let args = call
-                            .get("rawInput")
-                            .map(|v| serde_json::to_string(v).unwrap_or_default())
-                            .unwrap_or_default();
-                        let result = call
-                            .get("rawOutput")
-                            .or_else(|| call.get("result"))
-                            .or_else(|| call.get("output"))
-                            .or_else(|| call.get("content"))
-                            .map(|v| serde_json::to_string(v).unwrap_or_default())
-                            .or_else(|| {
-                                call.get("status")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_string)
-                            })
-                            .unwrap_or_else(|| "in-progress".to_string());
-                        format!("[{}] {}({})\n-> {}", index + 1, tool, args, result)
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .unwrap_or_default();
+        let history = {
+            let prior = ctx
+                .history
+                .lock()
+                .map(|history| history.clone())
+                .unwrap_or_default();
+            let current = ctx
+                .tool_calls
+                .lock()
+                .map(|calls| {
+                    let mut entries: Vec<_> = calls
+                        .iter()
+                        .filter(|(id, _)| id.as_str() != request_id)
+                        .map(|(_, call)| call.clone())
+                        .collect();
+                    entries.sort_by_key(|call| {
+                        call.get("_synaraOrder")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(u64::MAX)
+                    });
+                    entries
+                        .iter()
+                        .map(compact_tool_history_entry)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            prior
+                .into_iter()
+                .chain(current)
+                .enumerate()
+                .map(|(index, entry)| format!("[{}] {}", index + 1, entry))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         if let Some(outcome) = crate::auto_gate::decide_permission(
             &ctx.provider,
             &ctx.runtime_mode,
@@ -2740,6 +2794,11 @@ impl Rpc {
             }
         }
         if let Some(rid) = v.get("id").cloned() {
+            let outcome = if ctx.cancelled.load(Ordering::SeqCst) {
+                json!({"outcome":"cancelled"})
+            } else {
+                outcome
+            };
             let _ = self.write_raw(&json!({
                 "jsonrpc": "2.0",
                 "id": rid,
@@ -3087,6 +3146,12 @@ fn run_turn(
     let (mut child, mut rpc, stdin, reused_session_id) = match parked {
         Some(mut p) => {
             let stdin = p.rpc.stdin.clone();
+            let history = p
+                .rpc
+                .approval_ctx
+                .as_ref()
+                .map(|ctx| ctx.history.clone())
+                .unwrap_or_else(|| Arc::new(Mutex::new(Vec::new())));
             p.rpc.approval_ctx = Some(ApprovalCtx {
                 thread_id: thread_id.to_string(),
                 turn_id: turn_id.clone(),
@@ -3096,6 +3161,7 @@ fn run_turn(
                 provider: provider.to_string(),
                 user_request: text.to_string(),
                 tool_calls: Arc::new(Mutex::new(HashMap::new())),
+                history,
             });
             let session_id = p.session_id.clone();
             (p.child, p.rpc, stdin, Some(session_id))
@@ -3143,6 +3209,7 @@ fn run_turn(
                     provider: provider.to_string(),
                     user_request: text.to_string(),
                     tool_calls: Arc::new(Mutex::new(HashMap::new())),
+                    history: Arc::new(Mutex::new(Vec::new())),
                 }),
             };
             (child, rpc, stdin, None)
@@ -3594,9 +3661,7 @@ fn run_turn(
     })();
 
     if let Some(ctx) = rpc.approval_ctx.as_ref() {
-        if let Ok(mut calls) = ctx.tool_calls.lock() {
-            calls.clear();
-        }
+        finish_turn_history(ctx);
     }
     if let Ok(mut map) = RUNNING.lock() {
         map.remove(thread_id);
@@ -3857,6 +3922,41 @@ mod tests {
         assert_eq!(tracked["status"], json!("completed"));
         assert_eq!(tracked["rawOutput"], json!("ok"));
         assert!(!tracked.as_object().unwrap().contains_key("content"));
+    }
+
+    #[test]
+    fn compact_history_falls_back_when_raw_output_is_null() {
+        let entry = compact_tool_history_entry(&json!({
+            "title":"Run tests",
+            "rawInput":{"command":"cargo test"},
+            "rawOutput":null,
+            "content":"test output"
+        }));
+        assert!(entry.contains("test output"));
+        assert!(!entry.contains("null"));
+    }
+
+    #[test]
+    fn finish_turn_history_moves_bounded_entries_out_of_raw_map() {
+        let ctx = ApprovalCtx {
+            thread_id: "thread".into(),
+            turn_id: "turn".into(),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            runtime_mode: "auto".into(),
+            interaction_mode: "default".into(),
+            provider: "devin".into(),
+            user_request: "test".into(),
+            tool_calls: Arc::new(Mutex::new(HashMap::new())),
+            history: Arc::new(Mutex::new(Vec::new())),
+        };
+        ctx.tool_calls.lock().unwrap().insert(
+            "call-1".into(),
+            json!({"title":"Run","rawInput":{"command":"ls"},"rawOutput":"ok","_synaraOrder":1}),
+        );
+        finish_turn_history(&ctx);
+        assert!(ctx.tool_calls.lock().unwrap().is_empty());
+        assert_eq!(ctx.history.lock().unwrap().len(), 1);
+        assert!(ctx.history.lock().unwrap()[0].contains("\"ok\""));
     }
 
     #[test]

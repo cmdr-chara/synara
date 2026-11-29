@@ -2190,17 +2190,24 @@ impl Native {
                             .child(divider())
                             .child(srow("Review provider", "Agent used for pull request AI reviews. Auto tries local CLI providers first and falls back to Devin Cloud.", {
                                 let weak = cx.weak_entity();
-                                const REVIEW_MODELS: [&str; 8] = [
+                                const REVIEW_MODELS: [&str; 15] = [
                                     "Auto",
                                     "Claude Sonnet",
                                     "Claude Opus",
                                     "GPT-6 Luna",
                                     "Gemini 2.5 Pro",
                                     "Gemini 2.5 Flash",
-                                    "Devin SWE 2.1",
-                                    "Devin 2.5",
+                                    "Devin SWE-2.1",
+                                    "Devin SWE-2 Flash",
+                                    "Devin GPT-6.2 Sol",
+                                    "Devin GPT-6.2 Astra",
+                                    "Devin Gemini 4 Neon",
+                                    "Devin Fusion",
+                                    "Devin Ultra",
+                                    "Devin Normal",
+                                    "Devin Lite",
                                 ];
-                                let cur_index = self.review_provider.min(7);
+                                let cur_index = self.review_provider.min(14);
                                 let cur = REVIEW_MODELS[cur_index];
                                 Button::new("sel-reviewprovider")
                                     .outline()

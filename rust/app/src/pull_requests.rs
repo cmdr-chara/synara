@@ -2213,7 +2213,22 @@ If there are no defects, respond with exactly [].\n\nDiff:\n{bounded}"
             }
             .to_string(),
         ),
-        "devin:2-5" => Some("devin-2-5".to_string()),
+        // SWE-2 Flash exposes only medium/high/max variants.
+        "devin:swe2flash" => Some(
+            match reasoning.as_str() {
+                "high" => "devin-swe-2-flash-high",
+                "max" => "devin-swe-2-flash-max",
+                _ => "devin-swe-2-flash-medium",
+            }
+            .to_string(),
+        ),
+        "devin:gpt62sol" => Some("devin-gpt-6-2-sol".to_string()),
+        "devin:gpt62astra" => Some("devin-gpt-6-2-astra".to_string()),
+        "devin:gemini4neon" => Some("devin-gemini-4-neon".to_string()),
+        "devin:fusion" => Some("devin-auto".to_string()),
+        "devin:ultra" => Some("devin-ultra".to_string()),
+        "devin:normal" | "devin:2-5" => Some("devin-2-5".to_string()),
+        "devin:lite" => Some("devin_lite".to_string()),
         _ => match reasoning.as_str() {
             "low" => Some("devin-swe21-low".to_string()),
             "medium" => Some("devin-swe21-medium".to_string()),

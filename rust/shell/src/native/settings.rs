@@ -964,8 +964,15 @@ impl Native {
             "gemini:gemini-2.5-pro",
             "gemini:gemini-2.5-flash",
             "devin:swe21",
-            "devin:2-5",
-        ][i.min(7)];
+            "devin:swe2flash",
+            "devin:gpt62sol",
+            "devin:gpt62astra",
+            "devin:gemini4neon",
+            "devin:fusion",
+            "devin:ultra",
+            "devin:normal",
+            "devin:lite",
+        ][i.min(14)];
         if let Some(obj) =
             get_mut(&mut self.settings_data, "settings").and_then(|s| s.as_object_mut())
         {

@@ -357,16 +357,24 @@ pub async fn serve_inner(
             };
             let frame_type = parsed.get("type").and_then(|v| v.as_str()).unwrap_or("");
             if state == "mint" && frame_type == "mint_request" {
-                let request = parsed.get("request").and_then(|v| v.as_str()).unwrap_or("");
+                let request = parsed
+                    .get("request")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 let identity_path = crate::host_identity::host_identity_path(&secrets_dir);
-                let minted =
-                    (|| -> Result<crate::host_auth_verify::MintedSessionCredential, String> {
+                let secrets_dir_blocking = secrets_dir.clone();
+                let environment_id_blocking = environment_id.clone();
+                let minted = tokio::task::spawn_blocking(
+                    move || -> Result<crate::host_auth_verify::MintedSessionCredential, String> {
                         let identity = crate::host_identity::read_host_identity(&identity_path)?
                             .ok_or_else(|| "host identity missing".to_string())?;
                         let conn = crate::remote_pairing::open()?;
-                        let scope =
-                            crate::remote_pairing::local_scope(&secrets_dir, &environment_id)
-                                .ok_or_else(|| "scope unavailable".to_string())?;
+                        let scope = crate::remote_pairing::local_scope(
+                            &secrets_dir_blocking,
+                            &environment_id_blocking,
+                        )
+                        .ok_or_else(|| "scope unavailable".to_string())?;
                         let account = crate::account::read_session_file()
                             .ok_or_else(|| "Remote authorization unavailable".to_string())?;
                         let account_url = account
@@ -387,16 +395,16 @@ pub async fn serve_inner(
                             return Err("Remote authorization unavailable".to_string());
                         }
                         crate::host_auth_verify::mint_session_credential(
-                            request,
+                            &request,
                             &identity,
-                            &environment_id,
+                            &environment_id_blocking,
                             key_generation,
                             |device_jkt, grant, subject| {
                                 let verified = crate::host_grant_verify::verify_host_grant(
                                     grant,
                                     &account_url,
                                     &scope.account_authority,
-                                    &environment_id,
+                                    &environment_id_blocking,
                                     &host_id,
                                     &scope.user_id,
                                     device_jkt,
@@ -409,7 +417,10 @@ pub async fn serve_inner(
                                 Ok(generation)
                             },
                         )
-                    })();
+                    },
+                )
+                .await
+                .unwrap_or_else(|_| Err("remote authorization worker failed".to_string()));
                 let Ok(minted) = minted else { return };
                 let reply = serde_json::json!({
                     "v": 1,

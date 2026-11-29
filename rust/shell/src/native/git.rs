@@ -2352,6 +2352,14 @@ impl Native {
     /// PullRequestCodeTab: stat line ("N files" + diffstat) then the split
     /// diff viewport; truncation banner when the patch was cut at 8 MiB.
     /// Bugs tab: kick `pullRequests.review` and poll until the job settles.
+    /// Re-review: clear the cached job and start a fresh analysis.
+    pub(super) fn rerun_pr_review(&mut self, cx: &mut Context<Self>) {
+        self.pr_review = Value::Null;
+        self.pr_review_refresh = true;
+        self.fetch_pr_review(cx);
+        cx.notify();
+    }
+
     pub(super) fn fetch_pr_review(&mut self, cx: &mut Context<Self>) {
         if !self.pr_review.is_null() {
             return;
@@ -2361,6 +2369,8 @@ impl Native {
         };
         let epoch = self.pr_detail_epoch;
         let client = self.client.clone();
+        let mut refresh_first = self.pr_review_refresh;
+        self.pr_review_refresh = false;
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             for _ in 0..60 {
                 let cell = client.clone();
@@ -2374,9 +2384,11 @@ impl Native {
                 let res = cx
                     .background_executor()
                     .spawn(async move {
+                        let refresh = refresh_first;
+                        refresh_first = false;
                         client.call(
                             "pullRequests.review",
-                            json!({"projectId": pid2, "repository": repo2, "number": num}),
+                            json!({"projectId": pid2, "repository": repo2, "number": num, "refresh": refresh}),
                         )
                     })
                     .await;
@@ -2446,6 +2458,7 @@ impl Native {
         let job = self.pr_review.clone();
         let status = str_at(&job, "status").to_string();
         let findings = arr(&job, "findings");
+        let running = status.is_empty() || status == "running";
         let mut page = v_flex()
             .id("pr-bugs-scroll")
             .flex_1()
@@ -2455,48 +2468,123 @@ impl Native {
             .overflow_y_scroll()
             .p_4()
             .gap_3();
-        if status.is_empty() || status == "running" {
-            return page
+        page = page.child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap_2()
                 .child(
                     div()
+                        .text_size(px(12.))
+                        .text_color(muted)
+                        .child("AI review of the diff"),
+                )
+                .child(div().flex_1())
+                .child({
+                    let weak = cx.weak_entity();
+                    let mut btn = Button::new("pr-rereview")
+                        .outline()
+                        .compact()
+                        .icon(svg_icon(icons::REFRESH).size(px(12.)))
+                        .label(if running { "Reviewing…" } else { "Re-review" });
+                    if !running {
+                        btn = btn.on_click(move |_, _w, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.rerun_pr_review(cx);
+                            });
+                        });
+                    }
+                    btn.into_any_element()
+                }),
+        );
+        if running {
+            return page
+                .child(
+                    v_flex()
                         .py_8()
                         .w_full()
-                        .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(13.))
-                        .text_color(muted)
-                        .child("Analyzing the diff with the review provider — this can take a few minutes"),
+                        .gap_2()
+                        .child(
+                            svg_icon(icons::REFRESH)
+                                .size(px(18.))
+                                .text_color(muted),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(muted)
+                                .child("Analyzing the diff with the review provider"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(muted.opacity(0.7))
+                                .child("This can take a few minutes — findings appear here as soon as the review finishes."),
+                        ),
                 )
                 .into_any_element();
         }
         if status == "error" {
             return page
                 .child(
-                    div()
+                    v_flex()
                         .py_8()
                         .w_full()
-                        .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(13.))
-                        .text_color(muted)
-                        .child(str_at(&job, "error").to_string()),
+                        .gap_2()
+                        .child(
+                            svg_icon(icons::S_CIRCLE_INFO)
+                                .size(px(18.))
+                                .text_color(theme.warning),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(muted)
+                                .child(str_at(&job, "error").to_string()),
+                        )
+                        .child({
+                            let weak = cx.weak_entity();
+                            Button::new("pr-review-retry")
+                                .outline()
+                                .compact()
+                                .label("Try again")
+                                .on_click(move |_, _w, cx| {
+                                    let _ = weak.update(cx, |this, cx| {
+                                        this.rerun_pr_review(cx);
+                                    });
+                                })
+                                .into_any_element()
+                        }),
                 )
                 .into_any_element();
         }
         if findings.is_empty() {
             return page
                 .child(
-                    div()
+                    v_flex()
                         .py_8()
                         .w_full()
-                        .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(13.))
-                        .text_color(muted)
-                        .child("No defects found in this pull request."),
+                        .gap_2()
+                        .child(
+                            svg_icon(icons::CHECK)
+                                .size(px(18.))
+                                .text_color(theme.success),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child("No defects found"),
+                        )
+                        .child(div().text_size(px(12.)).text_color(muted).child(
+                            "The review provider found no bugs, flags or notes in this diff.",
+                        )),
                 )
                 .into_any_element();
         }
@@ -2597,72 +2685,80 @@ impl Native {
                     ),
             );
             if open {
-                for f in entries {
+                for (fi, f) in entries.into_iter().enumerate() {
                     let loc = format!(
                         "{}:{}-{}",
                         str_at(f, "path"),
                         get(f, "start_line").as_i64().unwrap_or(0),
                         get(f, "end_line").as_i64().unwrap_or(0)
                     );
-                    card =
-                        card.child(
-                            v_flex()
-                                .w_full()
-                                .border_t_1()
-                                .border_color(theme.border)
-                                .px_3()
-                                .py_2()
-                                .gap_1()
-                                .child(
-                                    h_flex()
-                                        .gap_2()
-                                        .items_center()
-                                        .child(
-                                            svg_icon(match str_at(f, "severity") {
-                                                "note" | "informational" => icons::S_CIRCLE_INFO,
-                                                _ => icons::FLAG,
-                                            })
-                                            .size(px(13.))
+                    let copy_ref = format!("{}: {}", str_at(f, "title"), loc);
+                    card = card.child(
+                        v_flex()
+                            .id(ElementId::Name(format!("pr-finding-{slot}-{fi}").into()))
+                            .w_full()
+                            .border_t_1()
+                            .border_color(theme.border)
+                            .px_3()
+                            .py_2()
+                            .gap_1()
+                            .cursor_pointer()
+                            .hover(|d| d.bg(theme.secondary.opacity(0.5)))
+                            .on_click(cx.listener(move |_this, _e, _w, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy_ref.clone()));
+                            }))
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(
+                                        svg_icon(match str_at(f, "severity") {
+                                            "note" | "informational" => icons::S_CIRCLE_INFO,
+                                            _ => icons::FLAG,
+                                        })
+                                        .size(px(13.))
+                                        .text_color(
+                                            match str_at(f, "severity") {
+                                                "bug" | "investigate" => theme.danger,
+                                                "flag" => theme.warning,
+                                                _ => muted,
+                                            },
+                                        ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(str_at(f, "title").to_string()),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .text_size(px(12.))
+                                    .child(
+                                        div()
                                             .text_color(match str_at(f, "severity") {
                                                 "bug" | "investigate" => theme.danger,
                                                 "flag" => theme.warning,
                                                 _ => muted,
+                                            })
+                                            .child(match str_at(f, "severity") {
+                                                "bug" | "investigate" => "Bug",
+                                                "flag" => "Flag",
+                                                _ => "Note",
                                             }),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(13.))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .child(str_at(f, "title").to_string()),
-                                        ),
-                                )
-                                .child(
-                                    h_flex()
-                                        .gap_1()
-                                        .text_size(px(12.))
-                                        .child(
-                                            div()
-                                                .text_color(match str_at(f, "severity") {
-                                                    "bug" | "investigate" => theme.danger,
-                                                    "flag" => theme.warning,
-                                                    _ => muted,
-                                                })
-                                                .child(match str_at(f, "severity") {
-                                                    "bug" | "investigate" => "Bug",
-                                                    "flag" => "Flag",
-                                                    _ => "Note",
-                                                }),
-                                        )
-                                        .child(div().text_color(muted).child("·"))
-                                        .child(div().text_color(muted).child(loc)),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .text_color(muted)
-                                        .child(str_at(f, "body").to_string()),
-                                ),
-                        );
+                                    )
+                                    .child(div().text_color(muted).child("·"))
+                                    .child(div().text_color(muted).child(loc)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(muted)
+                                    .child(str_at(f, "body").to_string()),
+                            ),
+                    );
                 }
             }
             card

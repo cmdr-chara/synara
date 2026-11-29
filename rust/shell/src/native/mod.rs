@@ -1509,6 +1509,7 @@ pub struct Native {
     pr_code_scroll: ScrollHandle,
     /// Latest AI review job state for the open pull request (Bugs tab).
     pr_review: Value,
+    pr_review_refresh: bool,
     /// Whether the Bugs tab groups are expanded (attention, fixed).
     pr_review_open: [bool; 3],
     pr_summary_scroll: ScrollHandle,
@@ -3585,6 +3586,7 @@ impl Native {
                 pr_file_states: Vec::new(),
                 pr_code_scroll: ScrollHandle::new(),
                 pr_review: Value::Null,
+                pr_review_refresh: false,
                 pr_review_open: [true, true, false],
                 pr_summary_scroll: ScrollHandle::new(),
                 issue_scroll: ScrollHandle::new(),

@@ -1848,8 +1848,15 @@ fn review(payload: &Value) -> Result<Value, WsErr> {
     let cwd = project.workspace_root.clone();
     let sel = selector(&repo);
     let key = format!("{sel}#{number}");
+    let refresh = payload
+        .get("refresh")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     {
-        let jobs = REVIEWS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut jobs = REVIEWS.lock().unwrap_or_else(|e| e.into_inner());
+        if refresh {
+            jobs.remove(&key);
+        }
         if let Some(job) = jobs.get(&key) {
             let status = str_field(job, "status").unwrap_or_default();
             if status == "running" || status == "done" {

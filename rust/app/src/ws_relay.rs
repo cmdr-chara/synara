@@ -1789,6 +1789,12 @@ async fn intercept_todo(
         crate::server_settings::update_settings(&payload)
             .map(Some)
             .map_err(error_json)
+    } else if tag == "server.getAutoGateStatus" {
+        Ok(Some(crate::auto_gate::status()))
+    } else if tag == "server.downloadAutoGateModel" {
+        crate::auto_gate::download_and_status()
+            .map(Some)
+            .map_err(error_json)
     } else if tag.starts_with("projects.readFile")
         || tag == "projects.writeFile"
         || tag == "projects.formatText"

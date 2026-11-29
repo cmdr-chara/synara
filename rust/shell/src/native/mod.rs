@@ -1504,6 +1504,9 @@ pub struct Native {
     pr_viewed_files: std::collections::HashSet<String>,
     /// Whether the Code tab file list strip is expanded.
     pr_files_open: bool,
+    /// Per-file diff states for the Devin-style numbered Changes parts.
+    pr_file_states: Vec<Entity<gpui_kit::component::diff::DiffState>>,
+    pr_code_scroll: ScrollHandle,
     pr_summary_scroll: ScrollHandle,
     issue_scroll: ScrollHandle,
     pr_timeline_scroll: ScrollHandle,
@@ -2679,6 +2682,7 @@ fn parse_patch_files(patch: &str) -> Vec<Value> {
             "path": path,
             "insertions": ins,
             "deletions": del,
+            "lines": part.lines().count() as i64,
         }));
     }
     files
@@ -3573,6 +3577,8 @@ impl Native {
                 pr_diff_files: Vec::new(),
                 pr_viewed_files: std::collections::HashSet::new(),
                 pr_files_open: true,
+                pr_file_states: Vec::new(),
+                pr_code_scroll: ScrollHandle::new(),
                 pr_summary_scroll: ScrollHandle::new(),
                 issue_scroll: ScrollHandle::new(),
                 pr_timeline_scroll: ScrollHandle::new(),

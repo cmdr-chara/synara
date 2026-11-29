@@ -346,6 +346,7 @@ impl Native {
         self.pr_diff_truncated = false;
         self.pr_diff_files = Vec::new();
         self.pr_viewed_files = std::collections::HashSet::new();
+        self.pr_file_states = Vec::new();
         self.pr_actions_menu = None;
         self.pr_stack_menu = None;
         self.pr_confirm = None;
@@ -436,6 +437,23 @@ impl Native {
                             let files = gpui_kit::component::diff::DiffFile::parse(&patch)
                                 .unwrap_or_default();
                             this.pr_diff_files = parse_patch_files(&patch);
+                            let mut states = Vec::new();
+                            for part in patch.split("diff --git ") {
+                                if part.trim().is_empty() {
+                                    continue;
+                                }
+                                let chunk = format!("diff --git {part}");
+                                let fs = gpui_kit::component::diff::DiffFile::parse(&chunk)
+                                    .unwrap_or_default();
+                                if fs.is_empty() {
+                                    continue;
+                                }
+                                states.push(cx.new(|cx| {
+                                    gpui_kit::component::diff::DiffState::new(fs, cx)
+                                        .with_mode(gpui_kit::component::diff::DiffMode::Split)
+                                }));
+                            }
+                            this.pr_file_states = states;
                             this.pr_diff_state = Some(cx.new(|cx| {
                                 gpui_kit::component::diff::DiffState::new(files, cx)
                                     .with_mode(gpui_kit::component::diff::DiffMode::Split)
@@ -1533,8 +1551,8 @@ impl Native {
                         })),
                 );
                 let merge_state = str_at(&detail, "mergeStateStatus");
-                let has_conflicts = merge_state == "DIRTY"
-                    || str_at(&detail, "mergeable") == "CONFLICTING";
+                let has_conflicts =
+                    merge_state == "DIRTY" || str_at(&detail, "mergeable") == "CONFLICTING";
                 if has_conflicts {
                     menu = menu.child(
                         mrow("pr-resolve-conflicts", "Resolve conflicts")
@@ -2343,8 +2361,6 @@ impl Native {
                 .iter()
                 .filter(|p| files.iter().any(|f| str_at(f, "path") == p.as_str()))
                 .count();
-            let open = self.pr_files_open;
-            let chevron = if open { "\u{25be}" } else { "\u{25b8}" };
             let mut strip = v_flex().border_b_1().border_color(theme.border);
             strip = strip.child(
                 h_flex()
@@ -2355,13 +2371,6 @@ impl Native {
                     .items_center()
                     .text_size(px(12.))
                     .text_color(muted)
-                    .cursor_pointer()
-                    .hover(|d| d.bg(theme.secondary_hover))
-                    .on_click(cx.listener(|this, _e, _w, cx| {
-                        this.pr_files_open = !this.pr_files_open;
-                        cx.notify();
-                    }))
-                    .child(div().w(px(12.)).child(chevron))
                     .child(plural(n as f64, "file", "files"))
                     .child(div().text_color(theme.success).child(format!("+{ins}")))
                     .child(div().text_color(theme.danger).child(format!("-{del}")))
@@ -2372,60 +2381,6 @@ impl Native {
                             .child(format!("{viewed}/{n} viewed")),
                     ),
             );
-            if open {
-                for f in &files {
-                    let path = str_at(f, "path").to_string();
-                    let fins = get(f, "insertions").as_i64().unwrap_or(0);
-                    let fdel = get(f, "deletions").as_i64().unwrap_or(0);
-                    let is_viewed = self.pr_viewed_files.contains(&path);
-                    let path_c = path.clone();
-                    strip = strip.child(
-                        h_flex()
-                            .id(ElementId::Name(format!("pr-file-viewed-{path}").into()))
-                            .px_3()
-                            .py(px(3.))
-                            .gap_2()
-                            .items_center()
-                            .cursor_pointer()
-                            .hover(|d| d.bg(theme.secondary_hover))
-                            .on_click(cx.listener(move |this, _e, _w, cx| {
-                                if !this.pr_viewed_files.remove(&path_c) {
-                                    this.pr_viewed_files.insert(path_c.clone());
-                                }
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .w(px(12.))
-                                    .text_size(px(11.))
-                                    .text_color(if is_viewed { theme.success } else { muted })
-                                    .child(if is_viewed { "\u{2713}" } else { "\u{25cb}" }),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .text_size(px(12.))
-                                    .text_color(if is_viewed { muted } else { theme.foreground })
-                                    .child(path),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(theme.success)
-                                    .child(format!("+{fins}")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(theme.danger)
-                                    .child(format!("-{fdel}")),
-                            ),
-                    );
-                }
-            }
             pane = pane.child(strip);
         }
         let content: AnyElement = if self.pr_diff_loading {
@@ -2448,13 +2403,133 @@ impl Native {
                 .text_color(muted)
                 .child(err)
                 .into_any_element()
-        } else if let Some(dstate) = self.pr_diff_state.clone() {
-            gpui_kit::component::diff::Diff::new(&dstate)
-                .line_number(true)
-                .syntax_highlight(true)
-                .header_visible(false)
-                .hunk_separator(gpui_kit::component::diff::DiffHunkSeparator::Metadata)
-                .hover_highlight(gpui_kit::component::diff::DiffHoverHighlight::Line)
+        } else if !self.pr_file_states.is_empty() {
+            let states = self.pr_file_states.clone();
+            let files_meta = self.pr_diff_files.clone();
+            let mut parts = v_flex().w_full();
+            for (idx, dstate) in states.iter().enumerate() {
+                let meta = files_meta.get(idx).cloned().unwrap_or_else(|| json!({}));
+                let path = str_at(&meta, "path").to_string();
+                let fins = get(&meta, "insertions").as_i64().unwrap_or(0);
+                let fdel = get(&meta, "deletions").as_i64().unwrap_or(0);
+                let is_viewed = self.pr_viewed_files.contains(&path);
+                let path_toggle = path.clone();
+                let path_copy = path.clone();
+                parts = parts.child(
+                    v_flex()
+                        .w_full()
+                        .border_b_1()
+                        .border_color(theme.border)
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .px_3()
+                                .py_2()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .w(px(20.))
+                                        .h(px(20.))
+                                        .rounded_full()
+                                        .bg(theme.secondary)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(11.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(muted)
+                                        .child(format!("{}", idx + 1)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(if is_viewed {
+                                            muted
+                                        } else {
+                                            theme.foreground
+                                        })
+                                        .child(path.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .id(ElementId::Name(format!("pr-file-copy-{idx}").into()))
+                                        .cursor_pointer()
+                                        .text_color(muted)
+                                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                path_copy.clone(),
+                                            ));
+                                            cx.notify();
+                                        }))
+                                        .child(svg_icon(icons::COPY).size(px(13.))),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(theme.success)
+                                        .child(format!("+{fins}")),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(theme.danger)
+                                        .child(format!("-{fdel}")),
+                                )
+                                .child(
+                                    div()
+                                        .id(ElementId::Name(format!("pr-file-viewed-{idx}").into()))
+                                        .cursor_pointer()
+                                        .px_1()
+                                        .text_size(px(12.))
+                                        .text_color(if is_viewed { theme.success } else { muted })
+                                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                                            if !this.pr_viewed_files.remove(&path_toggle) {
+                                                this.pr_viewed_files.insert(path_toggle.clone());
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child(if is_viewed {
+                                            "\u{2713} Viewed"
+                                        } else {
+                                            "\u{25cb} Viewed"
+                                        }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(
+                                    get(&meta, "lines").as_i64().unwrap_or(0) as f32 * 17. + 14.
+                                ))
+                                .child(
+                                    gpui_kit::component::diff::Diff::new(dstate)
+                                        .line_number(true)
+                                        .syntax_highlight(true)
+                                        .header_visible(false)
+                                        .hunk_separator(
+                                            gpui_kit::component::diff::DiffHunkSeparator::Metadata,
+                                        )
+                                        .hover_highlight(
+                                            gpui_kit::component::diff::DiffHoverHighlight::Line,
+                                        ),
+                                ),
+                        ),
+                );
+            }
+            div()
+                .id("pr-code-parts-scroll")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .track_scroll(&self.pr_code_scroll)
+                .overflow_y_scroll()
+                .child(parts)
                 .into_any_element()
         } else {
             let changed = get(detail, "changedFiles").as_i64().unwrap_or(0);
@@ -2817,7 +2892,11 @@ impl Native {
             };
             let branch = str_at(&v, "branch").to_string();
             let worktree = get(&v, "worktreePath").clone();
-            let env_mode = if worktree.is_null() { "local" } else { "worktree" };
+            let env_mode = if worktree.is_null() {
+                "local"
+            } else {
+                "worktree"
+            };
             let tid = uuid();
             let (provider, instance_id, model) = (
                 composer_model.0.clone(),
@@ -2970,7 +3049,6 @@ impl Native {
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // Agent handoff prompts — upstream environmentPullRequest.logic.ts
 // (buildFixFindingsPrompt / buildResolveConflictsPrompt), bounded identically.
@@ -3008,13 +3086,12 @@ pub(crate) fn build_fix_findings_prompt(detail: &Value) -> String {
         .into_iter()
         .filter(|c| {
             let kind = str_at(c, "kind");
-            (kind == "review-comment" || kind == "review")
-                && !str_at(c, "body").trim().is_empty()
+            (kind == "review-comment" || kind == "review") && !str_at(c, "body").trim().is_empty()
         })
         .collect();
     comments.sort_by(|l, r| {
-        let kind_order = (str_at(r, "kind") == "review-comment")
-            .cmp(&(str_at(l, "kind") == "review-comment"));
+        let kind_order =
+            (str_at(r, "kind") == "review-comment").cmp(&(str_at(l, "kind") == "review-comment"));
         kind_order.then_with(|| str_at(r, "createdAt").cmp(str_at(l, "createdAt")))
     });
     let mut findings: Vec<(String, String)> = comments
@@ -3051,7 +3128,11 @@ pub(crate) fn build_fix_findings_prompt(detail: &Value) -> String {
         let curl = str_at(check, "url");
         let heading = format!(
             "{} check{}",
-            if status == "failure" { "Failing" } else { "Skipped" },
+            if status == "failure" {
+                "Failing"
+            } else {
+                "Skipped"
+            },
             if curl.is_empty() {
                 String::new()
             } else {
@@ -3072,7 +3153,8 @@ pub(crate) fn build_fix_findings_prompt(detail: &Value) -> String {
     }
 
     let total = findings.len();
-    let included: Vec<(String, String)> = findings.into_iter().take(FIX_PROMPT_MAX_COMMENTS).collect();
+    let included: Vec<(String, String)> =
+        findings.into_iter().take(FIX_PROMPT_MAX_COMMENTS).collect();
     let mut parts: Vec<String> = vec![
         format!("Fix the actionable findings on PR #{number} — {title} ({url})."),
         format!(

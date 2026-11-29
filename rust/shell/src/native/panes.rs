@@ -794,7 +794,7 @@ impl Native {
                                             .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child("Uses macOS caffeinate. On: Keep this computer awake at all times. Agent: Keep this computer awake while an agent is working. Off: Let the system sleep normally."))
                                             .child(div().pt_1().text_xs().text_color(theme.muted_foreground).child(self.keep_awake_status())),
                                     )
-                                    .child(Self::seg_pick(cx, "seg-keepawake", &["On", "Agent", "Off"], self.keep_awake_mode, &theme, Self::set_keep_awake)),
+                                    .child(Self::seg_pick(window, cx, "seg-keepawake", "Keep computer awake", &["On", "Agent", "Off"], self.keep_awake_mode, &theme, Self::set_keep_awake)),
                             )
                             .into_any_element(),
                             )
@@ -4844,8 +4844,10 @@ impl Native {
                                         "ASCII background",
                                         "Choose the empty-chat backdrop. Reduced motion keeps the selected field still.",
                                         Self::seg_pick(
+                                            window,
                                             cx,
                                             "seg-empty-backdrop",
+                                            "ASCII background",
                                             &["Off", "Temple", "Gradient"],
                                             if self.show_ascii_bg { self.backdrop_style as usize } else { 0 },
                                             &theme,
@@ -4878,13 +4880,13 @@ impl Native {
                                     .child(srow(
                                         "UI density",
                                         "Control spacing in the sidebar, composer, chat gutters, and settings rows without changing font size.",
-                                        Self::seg_pick(cx, "seg-density", &["Compact", "Comfortable", "Spacious"], self.ui_density as usize, &theme, Self::set_ui_density),
+                                        Self::seg_pick(window, cx, "seg-density", "UI density", &["Compact", "Comfortable", "Spacious"], self.ui_density as usize, &theme, Self::set_ui_density),
                                     ))
                                     .child(divider())
                                     .child(srow(
                                         "Chat width",
                                         "Control how wide the chat column grows. Wide and Full give tables and wide content more room.",
-                                        Self::seg_pick(cx, "seg-chatw", &["Standard", "Wide", "Full"], self.chat_width_mode as usize, &theme, Self::set_chat_width),
+                                        Self::seg_pick(window, cx, "seg-chatw", "Chat width", &["Standard", "Wide", "Full"], self.chat_width_mode as usize, &theme, Self::set_chat_width),
                                     ))
                                     .child(divider())
                                     .child(srow(

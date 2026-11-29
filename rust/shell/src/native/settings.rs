@@ -16,7 +16,7 @@ use gpui_kit::component::{
     spinner::Spinner,
     text::TextView,
     theme::Theme,
-    v_flex, ActiveTheme as _, Icon, IconName, Sizable as _,
+    v_flex, ActiveTheme as _, Icon, IconName, Sizable as _, ThemeStyled as _,
 };
 use gpui_kit::*;
 use serde_json::{json, Value};
@@ -1062,46 +1062,98 @@ impl Native {
         self.persist_appearance(cx);
     }
 
-    /// Segmented control with real selection (the static `seg` renders the
-    /// same visual; this one drives `act(ix)` on click).
+    /// Segmented control with upstream radio semantics: one tab stop on the
+    /// selected option, arrow keys move selection+focus with wrapping, and
+    /// assistive technology sees a horizontal radio group.
     pub(super) fn seg_pick(
+        window: &mut Window,
         cx: &mut Context<Self>,
         idp: &'static str,
+        aria_label: &'static str,
         opts: &[&'static str],
         active: usize,
         theme: &gpui_kit::component::Theme,
         act: fn(&mut Self, usize, &mut Context<Self>),
     ) -> gpui::AnyElement {
-        let mut s = h_flex().items_center().gap(px(4.));
+        let focus_handles: Vec<gpui::FocusHandle> = (0..opts.len())
+            .map(|i| {
+                window
+                    .use_keyed_state(
+                        ElementId::Name(format!("{idp}-focus-{i}").into()),
+                        cx,
+                        |_, cx| cx.focus_handle(),
+                    )
+                    .read(cx)
+                    .clone()
+            })
+            .collect();
+
+        let mut group = gpui_kit::base::RadioGroup::new(idp)
+            .axis(gpui::Axis::Horizontal)
+            .aria_label(aria_label);
+        group = group.flex().items_center().gap(px(4.));
         for (i, o) in opts.iter().enumerate() {
             let is_active = i == active;
-            let mut c = div()
-                .id(ElementId::Name(format!("{idp}-{i}").into()))
-                .h(px(32.))
-                .px(px(11.))
-                .flex()
-                .items_center()
-                .rounded(px(8.))
-                .cursor_pointer();
-            if is_active {
-                c = c.bg(theme.secondary);
-            }
             let tc = if is_active {
                 theme.foreground
             } else {
                 theme.muted_foreground
             };
-            s = s.child(
-                c.child(
+            let weak = cx.weak_entity();
+            let focused = focus_handles[i].is_focused(window);
+            let key_handles = focus_handles.clone();
+            let len = opts.len();
+            let mut item = gpui_kit::base::Radio::new(i)
+                .checked(is_active)
+                .set_position(i + 1, len)
+                .accessibility_label(*o)
+                .track_focus(&focus_handles[i])
+                .tab_stop(i == active)
+                .h(px(32.))
+                .px(px(11.))
+                .flex()
+                .items_center()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .on_change(move |_, _, _, cx| {
+                    let _ = weak.update(cx, |this, cx| act(this, i, cx));
+                })
+                .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+                    let delta = match ev.keystroke.key.as_str() {
+                        "right" | "down" => 1isize,
+                        "left" | "up" => -1isize,
+                        "enter" | "space" => {
+                            act(this, i, cx);
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            return;
+                        }
+                        _ => return,
+                    };
+                    let next = (i as isize + delta).rem_euclid(len as isize) as usize;
+                    if next != i {
+                        act(this, next, cx);
+                        key_handles[next].focus(window, cx);
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }));
+            if is_active {
+                item = item.bg(theme.secondary);
+            }
+            if focused {
+                item = item.focus_ring_style(window, cx);
+            }
+            group = group.child(
+                item.child(
                     div()
                         .text_size(px(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(tc)
                         .child(*o),
-                )
-                .on_click(cx.listener(move |this, _ev, _w, cx| act(this, i, cx))),
+                ),
             );
         }
-        s.into_any_element()
+        group.into_any_element()
     }
 }

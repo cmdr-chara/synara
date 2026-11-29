@@ -343,8 +343,19 @@ fn run_startup_io() -> Option<std::sync::Arc<beta_diagnostics::BetaDiagnosticsRe
     beta_diagnostics
 }
 
+#[cfg(target_os = "macos")]
+fn prewarm_metal_renderer() {
+    if std::env::var_os("SYNARA_DISABLE_METAL_PREWARM").is_none() {
+        gpui_apple::metal_renderer::prewarm_renderer();
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn prewarm_metal_renderer() {}
+
 fn main() {
     startup_mark("main.entered");
+    prewarm_metal_renderer();
     disable_font_smoothing_dilation();
     // Environment mutation is not thread-safe once worker threads exist; the
     // shellenv probe is sub-millisecond warm, so keep it synchronous and move

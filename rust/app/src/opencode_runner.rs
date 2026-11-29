@@ -2488,6 +2488,14 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
         // child session id -> (child thread id, child message id, buffered text)
         let mut subagents: std::collections::HashMap<String, (String, String, String)> =
             std::collections::HashMap::new();
+        // child session id -> display title discovered from the spawning task
+        // tool part (input.description/subagent_type), upstream #2349 shape.
+        let mut subagent_titles: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        // child text part id -> length of part text already written, because
+        // message.part.updated carries full snapshots rather than deltas.
+        let mut subagent_part_len: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
         let mut reader = BufReader::new(sse);
         // Skip HTTP headers.
         let mut header_line = String::new();
@@ -2566,6 +2574,86 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                             }
                         } else {
                             text_buf.push_str(d);
+                        }
+                    }
+                }
+                "message.part.updated" => {
+                    let part = v
+                        .pointer("/properties/part")
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    let part_session = part.get("sessionID").and_then(Value::as_str).unwrap_or("");
+                    let part_type = part.get("type").and_then(Value::as_str).unwrap_or("");
+                    if part_type == "tool" {
+                        // Upstream: the spawning task tool part carries the
+                        // child session id in state.metadata plus the task
+                        // description used for the child thread title.
+                        let meta = part
+                            .pointer("/state/metadata")
+                            .cloned()
+                            .or_else(|| part.get("metadata").cloned())
+                            .unwrap_or(Value::Null);
+                        let child_sid = meta
+                            .get("sessionId")
+                            .and_then(Value::as_str)
+                            .or_else(|| meta.get("sessionID").and_then(Value::as_str))
+                            .unwrap_or("");
+                        if !child_sid.is_empty() && child_sid != session_id.as_str() {
+                            let input = part
+                                .pointer("/state/input")
+                                .cloned()
+                                .or_else(|| part.get("input").cloned())
+                                .unwrap_or(Value::Null);
+                            let title = input
+                                .get("description")
+                                .and_then(Value::as_str)
+                                .or_else(|| input.get("subagent_type").and_then(Value::as_str))
+                                .or_else(|| input.get("agent").and_then(Value::as_str))
+                                .unwrap_or("");
+                            if !title.trim().is_empty() {
+                                subagent_titles
+                                    .insert(child_sid.to_string(), title.trim().to_string());
+                            }
+                        }
+                    } else if part_type == "text"
+                        && !part_session.is_empty()
+                        && part_session != session_id.as_str()
+                    {
+                        let full_text = part.get("text").and_then(Value::as_str).unwrap_or("");
+                        if !full_text.is_empty() {
+                            if !subagents.contains_key(part_session) {
+                                let titled = subagent_titles.get(part_session).cloned();
+                                let ensured = match titled {
+                                    Some(t) => {
+                                        crate::subagent_threads::ensure_subagent_thread_titled(
+                                            thread_id, &t,
+                                        )
+                                    }
+                                    None => crate::subagent_threads::ensure_subagent_thread(
+                                        thread_id,
+                                        part_session,
+                                    ),
+                                };
+                                if let Some(ids) = ensured {
+                                    subagents.insert(
+                                        part_session.to_string(),
+                                        (ids.0, ids.1, String::new()),
+                                    );
+                                }
+                            }
+                            if let Some(entry) = subagents.get_mut(part_session) {
+                                let part_id = part
+                                    .get("id")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string();
+                                let seen = subagent_part_len.get(&part_id).copied().unwrap_or(0);
+                                if full_text.len() > seen {
+                                    let suffix = &full_text[seen..];
+                                    entry.2.push_str(suffix);
+                                    subagent_part_len.insert(part_id, full_text.len());
+                                }
+                            }
                         }
                     }
                 }
@@ -2825,8 +2913,16 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             events = [
                 {"type": "message.part.delta", "properties": {"sessionID": "root-session-1", "delta": "root text "}},
-                {"type": "message.part.delta", "properties": {"sessionID": "child-session-9", "delta": "child output part one "}},
-                {"type": "message.part.delta", "properties": {"sessionID": "child-session-9", "delta": "and part two"}},
+                {"type": "message.part.updated", "properties": {"part": {
+                    "id": "toolpart-1", "type": "tool", "sessionID": "root-session-1",
+                    "state": {"metadata": {"sessionId": "child-session-9"},
+                              "input": {"description": "Explore the codebase", "subagent_type": "explore"}}}}},
+                {"type": "message.part.updated", "properties": {"part": {
+                    "id": "childpart-1", "type": "text", "sessionID": "child-session-9",
+                    "text": "child output part one "}}},
+                {"type": "message.part.updated", "properties": {"part": {
+                    "id": "childpart-1", "type": "text", "sessionID": "child-session-9",
+                    "text": "child output part one and part two"}}},
                 {"type": "message.part.delta", "properties": {"sessionID": "root-session-1", "delta": "done"}},
                 {"type": "session.idle", "properties": {"sessionID": "root-session-1"}},
             ]
@@ -2963,7 +3059,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             panic!("subagent child thread never materialized; {diag}; fake server log:\n{log}");
         }
         let (child_tid, child_title) = child_found.unwrap();
-        assert!(child_title.contains("Subagent"), "title: {child_title}");
+        assert_eq!(child_title, "Explore the codebase");
 
         // Child text routed into the child thread transcript.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);

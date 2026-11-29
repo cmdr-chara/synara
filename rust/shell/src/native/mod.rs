@@ -144,6 +144,7 @@ mod icons {
     pub const FILTER_2: &[u8] = include_bytes!("../../assets/icons/filter-2.svg");
     pub const PLUS_MED: &[u8] = include_bytes!("../../assets/icons/plus-medium.svg");
     pub const PENCIL: &[u8] = include_bytes!("../../assets/icons/pencil.svg");
+    pub const EYE: &[u8] = include_bytes!("../../assets/icons/eye.svg");
     pub const TRASH: &[u8] = include_bytes!("../../assets/icons/trash-can.svg");
     pub const S_PEOPLE_ID_CARD: &[u8] = include_bytes!("../../assets/icons/people-id-card.svg");
     pub const S_COLOR_PALETTE: &[u8] = include_bytes!("../../assets/icons/color-palette.svg");

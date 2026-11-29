@@ -450,7 +450,7 @@ fn is_auth_required_error(e: &WsErr) -> bool {
 /// method, which is what a fresh CLI login would use.
 fn select_auth_method(provider: &str, methods: &[Value]) -> Option<String> {
     let preferred: &[&str] = match provider {
-        "devin" => &["cached_token", "windsurf-api-key"],
+        "devin" | "devinCloud" => &["cached_token", "windsurf-api-key"],
         "cursor" => &["cursor_login"],
         "antigravity" => &["gemini-api-key", "oauth-personal"],
         _ => &[],
@@ -706,6 +706,11 @@ fn resolve_devin_selected_model(model_selection: &Value) -> Option<String> {
 }
 
 fn selected_acp_model(provider: &str, model_selection: &Value) -> Option<String> {
+    if provider == "devinCloud" {
+        // `devin acp --cloud` delegates model choice to the cloud account;
+        // the CLI explicitly ignores --model there.
+        return None;
+    }
     if provider == "devin" {
         return resolve_devin_selected_model(model_selection);
     }
@@ -751,6 +756,14 @@ fn acp_launch_profile_ex(
                 &["SYNARA_DEVIN_CLI", "DEVIN_BINARY_PATH"][..],
                 &[".local/bin/devin", ".devin/bin/devin"][..],
                 vec!["acp".to_string()],
+                Vec::new(),
+            ),
+            "devinCloud" => (
+                "Devin Cloud",
+                "devin",
+                &["SYNARA_DEVIN_CLI", "DEVIN_BINARY_PATH"][..],
+                &[".local/bin/devin", ".devin/bin/devin"][..],
+                vec!["acp".to_string(), "--cloud".to_string()],
                 Vec::new(),
             ),
             "omp" => (
@@ -941,6 +954,7 @@ fn discover_acp_config_models(
 ) -> Result<Value, WsErr> {
     let launch = acp_launch_profile_ex(provider, "full-access", None, None, &[])
         .ok_or_else(|| err(format!("{provider} does not support ACP discovery")))?;
+    ensure_devin_cloud_cli_ready(provider, &launch)?;
     let mut command = Command::new(&launch.binary);
     command
         .args(&launch.args)
@@ -1075,8 +1089,42 @@ fn discover_acp_config_models(
 pub fn supports_provider(provider: &str) -> bool {
     matches!(
         provider,
-        "devin" | "omp" | "cursor" | "grok" | "droid" | "antigravity"
+        "devin" | "devinCloud" | "omp" | "cursor" | "grok" | "droid" | "antigravity"
     )
+}
+
+fn ensure_devin_cloud_cli_ready(provider: &str, launch: &AcpLaunchProfile) -> Result<(), WsErr> {
+    if provider != "devinCloud" {
+        return Ok(());
+    }
+    match Command::new(&launch.binary)
+        .args(["auth", "status"])
+        .stdin(Stdio::null())
+        .output()
+    {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => {
+            let detail = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            )
+            .to_ascii_lowercase();
+            if detail.contains("not logged in") || detail.contains("auth login") {
+                Err(err(
+                    "Devin Cloud uses the Devin CLI account. Run `devin auth login`, then retry.",
+                ))
+            } else {
+                Err(err(
+                    "Devin Cloud requires a Devin CLI version with `devin acp --cloud` support.",
+                ))
+            }
+        }
+        Err(e) => Err(err(format!(
+            "could not launch `{}` for Devin Cloud CLI authentication check: {e}",
+            launch.binary
+        ))),
+    }
 }
 
 /// Start an ACP provider before the first user prompt, authenticate/session-
@@ -1180,6 +1228,7 @@ pub fn prewarm_thread(provider: &str, thread_id: &str) -> Result<bool, WsErr> {
             .and_then(Value::as_str)
             .unwrap_or("")
     );
+    ensure_devin_cloud_cli_ready(provider, &launch)?;
     let mut command = Command::new(&launch.binary);
     command
         .args(&launch.args)
@@ -1226,10 +1275,11 @@ pub fn prewarm_thread(provider: &str, thread_id: &str) -> Result<bool, WsErr> {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let mcp_servers = if initialize_result
-            .pointer("/agentCapabilities/mcpCapabilities/http")
-            .and_then(Value::as_bool)
-            == Some(true)
+        let mcp_servers = if provider != "devinCloud"
+            && initialize_result
+                .pointer("/agentCapabilities/mcpCapabilities/http")
+                .and_then(Value::as_bool)
+                == Some(true)
         {
             json!([{"type":"http","name":"synara","url":crate::agent_gateway_mcp::agent_gateway_url(),"headers":[{"name":"Authorization","value":format!("Bearer {}",crate::agent_gateway_mcp::issue_thread_token(&thread_id))}]}])
         } else {
@@ -2921,10 +2971,14 @@ fn acp_mode_matches<'a>(
     })
 }
 
+fn devin_acp_provider(provider: &str) -> bool {
+    matches!(provider, "devin" | "devinCloud")
+}
+
 fn local_auto_gate_provider(provider: &str) -> bool {
     matches!(
         provider,
-        "devin" | "cursor" | "antigravity" | "grok" | "droid" | "omp"
+        "devin" | "devinCloud" | "cursor" | "antigravity" | "grok" | "droid" | "omp"
     )
 }
 
@@ -2936,7 +2990,7 @@ fn resolve_acp_mode(
     auto_engine: &str,
 ) -> Result<Option<String>, String> {
     let local_auto = auto_engine == "local" && local_auto_gate_provider(provider);
-    if runtime_mode == "auto" && provider != "devin" && !local_auto {
+    if runtime_mode == "auto" && !devin_acp_provider(provider) && !local_auto {
         return Err(format!(
             "Provider \"{provider}\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code and Devin."
         ));
@@ -2952,7 +3006,7 @@ fn resolve_acp_mode(
         .unwrap_or("")
         .to_string();
     let supervised = runtime_mode == "approval-required"
-        || (provider == "devin" && runtime_mode == "auto" && !local_auto);
+        || (devin_acp_provider(provider) && runtime_mode == "auto" && !local_auto);
     let required_by = if interaction_mode == "plan" {
         Some("plan interaction mode")
     } else if supervised {
@@ -3212,6 +3266,7 @@ fn run_turn(
             (p.child, p.rpc, stdin, Some(session_id))
         }
         None => {
+            ensure_devin_cloud_cli_ready(provider, &launch)?;
             let mut command = Command::new(&launch.binary);
             command
                 .args(&launch.args)
@@ -3284,10 +3339,11 @@ fn run_turn(
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            let mcp_servers = if initialize_result
-                .pointer("/agentCapabilities/mcpCapabilities/http")
-                .and_then(Value::as_bool)
-                == Some(true)
+            let mcp_servers = if provider != "devinCloud"
+                && initialize_result
+                    .pointer("/agentCapabilities/mcpCapabilities/http")
+                    .and_then(Value::as_bool)
+                    == Some(true)
             {
                 json!([{
                     "type": "http",
@@ -3382,7 +3438,7 @@ fn run_turn(
                     .unwrap_or("native"),
             ) {
                 Ok(Some(mode_id)) => {
-                    if provider == "devin"
+                    if devin_acp_provider(provider)
                         && matches!(ctx_mode.0.as_str(), "approval-required" | "auto")
                         && acp_mode_norm(&mode_id) != "smart"
                     {
@@ -4072,6 +4128,13 @@ mod tests {
 
     #[test]
     fn acp_provider_profiles_use_provider_native_commands() {
+        let cloud =
+            acp_launch_profile("devinCloud", "full-access", Some("account-default")).unwrap();
+        assert_eq!(cloud.args, vec!["acp", "--cloud"]);
+        assert_eq!(
+            selected_acp_model("devinCloud", &json!({"model":"swe-2"})),
+            None
+        );
         let devin = acp_launch_profile("devin", "full-access", Some("devin-1")).unwrap();
         assert_eq!(devin.args, vec!["acp", "--model", "devin-1"]);
 

@@ -1773,12 +1773,13 @@ impl Native {
                     &'static str,
                 )> = if cfg_providers.is_empty() {
                     vec![
+                        ("devin", "Devin", "Uses the Devin CLI sign-in", "", ""),
                         (
-                            "devin",
-                            "Devin",
-                            "Authenticated \u{b7} Devin API Key",
-                            "Pro",
-                            "Daily 100% left \u{b7} Weekly 93% left",
+                            "devinCloud",
+                            "Devin Cloud",
+                            "Uses the Devin CLI sign-in \u{b7} runs in the cloud",
+                            "",
+                            "",
                         ),
                         ("pi", "Pi", "Available", "", ""),
                     ]
@@ -1793,12 +1794,15 @@ impl Native {
                                 pid
                             };
                             match &*pid {
-                                "devin" => Some((
-                                    "devin",
-                                    "Devin",
-                                    "Authenticated \u{b7} Devin API Key",
-                                    "Pro",
-                                    "Daily 100% left \u{b7} Weekly 93% left",
+                                "devin" => {
+                                    Some(("devin", "Devin", "Uses the Devin CLI sign-in", "", ""))
+                                }
+                                "devinCloud" => Some((
+                                    "devinCloud",
+                                    "Devin Cloud",
+                                    "Uses the Devin CLI sign-in \u{b7} runs in the cloud",
+                                    "",
+                                    "",
                                 )),
                                 "pi" => Some(("pi", "Pi", "Available", "", "")),
                                 _ => None,
@@ -1950,6 +1954,12 @@ impl Native {
                             "devin",
                             "Devin",
                             "Connected \u{b7} Current v3000.14.30821",
+                            false,
+                        ),
+                        (
+                            "devinCloud",
+                            "Devin Cloud",
+                            "Uses the Devin CLI sign-in \u{b7} runs through cloud ACP",
                             false,
                         ),
                         ("omp", "Oh My Pi", "Unavailable", false),

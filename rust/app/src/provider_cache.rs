@@ -1482,7 +1482,7 @@ fn composer_capabilities(payload: &Value) -> Result<Value, WsErr> {
             json!({"provider":provider,"supportsSkillMentions":false,"supportsSkillDiscovery":false,"supportsNativeSlashCommandDiscovery":true,"supportsPluginMentions":false,"supportsPluginDiscovery":false,"supportsRuntimeModelList":true,"supportsThreadCompaction":true,"supportsThreadImport":false})
         }
         "devinCloud" => {
-            json!({"provider":provider,"supportsSkillMentions":false,"supportsSkillDiscovery":false,"supportsNativeSlashCommandDiscovery":false,"supportsPluginMentions":false,"supportsPluginDiscovery":false,"supportsRuntimeModelList":true,"supportsThreadCompaction":false,"supportsThreadImport":false})
+            json!({"provider":provider,"supportsSkillMentions":false,"supportsSkillDiscovery":false,"supportsNativeSlashCommandDiscovery":false,"supportsPluginMentions":false,"supportsPluginDiscovery":false,"supportsRuntimeModelList":true,"supportsThreadCompaction":true,"supportsThreadImport":false})
         }
         "droid" => {
             json!({"provider":provider,"supportsSkillMentions":false,"supportsSkillDiscovery":false,"supportsNativeSlashCommandDiscovery":true,"supportsPluginMentions":true,"supportsPluginDiscovery":true,"supportsRuntimeModelList":true,"supportsThreadCompaction":false,"supportsThreadImport":true})
@@ -1651,7 +1651,6 @@ fn stop_idle_runtime_session(payload: &Value) -> Result<Value, WsErr> {
         || crate::acp_runner::has_running_turn(thread_id)
         || crate::opencode_runner::has_running_turn(thread_id)
         || crate::pi_runner::has_running_turn(thread_id)
-        || crate::devin_cloud_runner::has_running_turn(thread_id)
         || crate::codex_runner::has_running_turn(thread_id)
     {
         return Err(err(
@@ -1664,10 +1663,9 @@ fn stop_idle_runtime_session(payload: &Value) -> Result<Value, WsErr> {
     match provider.as_deref().unwrap_or("") {
         "opencode" => crate::opencode_runner::drop_thread_resources(thread_id),
         "pi" => crate::pi_runner::drop_thread_resources(thread_id),
-        "devinCloud" => crate::devin_cloud_runner::drop_thread_resources(thread_id),
         "codex" => crate::codex_runner::drop_thread_resources(thread_id),
         "claudeAgent" => crate::claude_runner::drop_thread_resources(thread_id),
-        "devin" | "omp" | "cursor" | "grok" | "droid" | "antigravity" => {
+        "devin" | "devinCloud" | "omp" | "cursor" | "grok" | "droid" | "antigravity" => {
             crate::acp_runner::drop_thread_resources(thread_id)
         }
         _ => {}

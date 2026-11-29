@@ -431,20 +431,24 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str) -> Result<(), WsErr> 
             )?;
         }
 
-        // Seed the event-id set before entering the polling loop. Cloud
-        // history is cumulative, so without this baseline every follow-up
-        // turn would replay all earlier Devin messages into the new turn.
+        // Seed the event-id set before entering the polling loop only when
+        // continuing an existing cloud session. Cloud history is cumulative,
+        // so without this baseline every follow-up turn would replay earlier
+        // Devin messages; for a newly-created session, however, seeding would
+        // race the first fast answer and could hide it.
         let mut seen = HashSet::new();
-        if let Ok(details) = api_get(
-            &client,
-            &api_base,
-            &api_key,
-            &format!("/v1/sessions/{session_id}"),
-        ) {
-            if let Some(messages) = details.get("messages").and_then(Value::as_array) {
-                for message in messages {
-                    if let Some(id) = message.get("event_id").and_then(Value::as_str) {
-                        seen.insert(id.to_string());
+        if stored_session.is_some() {
+            if let Ok(details) = api_get(
+                &client,
+                &api_base,
+                &api_key,
+                &format!("/v1/sessions/{session_id}"),
+            ) {
+                if let Some(messages) = details.get("messages").and_then(Value::as_array) {
+                    for message in messages {
+                        if let Some(id) = message.get("event_id").and_then(Value::as_str) {
+                            seen.insert(id.to_string());
+                        }
                     }
                 }
             }
@@ -579,6 +583,9 @@ mod tests {
         assert!(is_assistant_message(&json!({"type":"devin_message"})));
         assert!(is_assistant_message(&json!({"type":"assistant_message"})));
         assert!(!is_assistant_message(&json!({"type":"user"})));
+        assert!(!is_assistant_message(
+            &json!({"type":"initial_user_message"})
+        ));
         assert!(!is_assistant_message(&json!({"type":"system"})));
     }
 

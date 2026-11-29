@@ -1362,7 +1362,7 @@ fn dynamic_discovery_result_uncached(
         "codex" => Some(codex_discovery_result(payload)),
         "devin" => Some(Ok(devin_discovery_result())),
         "devinCloud" => Some(Ok(json!({
-            "models": [{"slug":"cloud-default","name":"Devin Cloud"}],
+            "models": [{"slug":"account-default","name":"Account default"}],
             "source": "devin-cloud.static",
             "cached": false
         }))),

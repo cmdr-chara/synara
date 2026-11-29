@@ -2171,25 +2171,30 @@ fn fetch_decode_image(url: &str) -> Option<std::sync::Arc<RenderImage>> {
                 req = req.set("Cookie", cookie);
             }
         }
-        match req.call() {
-            Ok(resp) => {
-                let mut bytes = Vec::new();
-                resp.into_reader()
-                    .take(20 * 1024 * 1024)
-                    .read_to_end(&mut bytes)
-                    .ok()?;
-                break bytes;
-            }
-            Err(ureq::Error::Status(status, resp))
-                if (300..400).contains(&status) && redirects < 5 =>
-            {
-                let location = resp.header("Location")?;
-                let next = url::Url::parse(&current).ok()?.join(location).ok()?;
-                current = next.to_string();
-                redirects += 1;
-            }
+        let resp = match req.call() {
+            Ok(resp) => resp,
+            Err(ureq::Error::Status(_, resp)) => resp,
             Err(_) => return None,
+        };
+        if (300..400).contains(&resp.status()) {
+            if redirects >= 5 {
+                return None;
+            }
+            let location = resp.header("Location")?;
+            let next = url::Url::parse(&current).ok()?.join(location).ok()?;
+            current = next.to_string();
+            redirects += 1;
+            continue;
         }
+        if resp.status() != 200 {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        resp.into_reader()
+            .take(20 * 1024 * 1024)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        break bytes;
     };
     decode_bytes_to_render_image(&bytes)
 }

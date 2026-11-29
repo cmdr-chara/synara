@@ -699,6 +699,9 @@ fn auto_gate_download_worker() -> &'static std::sync::mpsc::Sender<AutoGateDownl
         let (tx, rx) = std::sync::mpsc::channel::<AutoGateDownloadJob>();
         std::thread::spawn(move || {
             while let Ok(job) = rx.recv() {
+                if job.is_closed() {
+                    continue;
+                }
                 let _ = job.send(crate::auto_gate::download_and_status());
             }
         });

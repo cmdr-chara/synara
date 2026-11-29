@@ -426,6 +426,7 @@ struct ParkedSession {
     /// provider|model|runtimeMode|cwd — any change invalidates the parked
     /// process because those are spawn-fixed in the CLI invocation.
     launch_key: String,
+    history: Arc<Mutex<Vec<String>>>,
 }
 
 static PARKED: LazyLock<Mutex<HashMap<String, ParkedSession>>> =
@@ -1330,6 +1331,7 @@ pub fn prewarm_thread(provider: &str, thread_id: &str) -> Result<bool, WsErr> {
                         rpc,
                         session_id,
                         launch_key,
+                        history: Arc::new(Mutex::new(Vec::new())),
                     },
                 );
             }
@@ -2148,15 +2150,63 @@ fn compact_tool_history_entry(call: &Value) -> String {
                 .map(str::to_string)
         })
         .unwrap_or_else(|| "in-progress".to_string());
-    let entry = format!(
+    format!(
         "{}({})
 -> {}",
-        tool, args, result
-    );
-    entry.chars().take(500).collect()
+        tool,
+        args.chars().take(240).collect::<String>(),
+        result
+            .chars()
+            .rev()
+            .take(240)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<String>()
+    )
+}
+
+fn full_tool_history_entry(call: &Value) -> String {
+    let tool = call
+        .get("title")
+        .or_else(|| call.get("kind"))
+        .and_then(Value::as_str)
+        .unwrap_or("tool");
+    let args = call
+        .get("rawInput")
+        .filter(|v| !v.is_null())
+        .map(|v| serde_json::to_string(v).unwrap_or_default())
+        .unwrap_or_default();
+    let result = call
+        .get("rawOutput")
+        .filter(|v| !v.is_null())
+        .or_else(|| call.get("result").filter(|v| !v.is_null()))
+        .or_else(|| call.get("output").filter(|v| !v.is_null()))
+        .or_else(|| call.get("content").filter(|v| !v.is_null()))
+        .map(|v| serde_json::to_string(v).unwrap_or_default())
+        .or_else(|| {
+            call.get("status")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "in-progress".to_string());
+    format!("{}({})\n-> {}", tool, args, result)
 }
 
 fn finish_turn_history(ctx: &ApprovalCtx) {
+    let retain = ctx.runtime_mode == "auto"
+        && local_auto_gate_provider(&ctx.provider)
+        && crate::server_settings::current()
+            .get("autoEngine")
+            .and_then(Value::as_str)
+            .unwrap_or("native")
+            == "local";
+    if !retain {
+        if let Ok(mut calls) = ctx.tool_calls.lock() {
+            calls.clear();
+        }
+        return;
+    }
     let entries = ctx
         .tool_calls
         .lock()
@@ -2667,7 +2717,7 @@ impl Rpc {
                     });
                     entries
                         .iter()
-                        .map(compact_tool_history_entry)
+                        .map(full_tool_history_entry)
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
@@ -3146,12 +3196,7 @@ fn run_turn(
     let (mut child, mut rpc, stdin, reused_session_id) = match parked {
         Some(mut p) => {
             let stdin = p.rpc.stdin.clone();
-            let history = p
-                .rpc
-                .approval_ctx
-                .as_ref()
-                .map(|ctx| ctx.history.clone())
-                .unwrap_or_else(|| Arc::new(Mutex::new(Vec::new())));
+            let history = p.history.clone();
             p.rpc.approval_ctx = Some(ApprovalCtx {
                 thread_id: thread_id.to_string(),
                 turn_id: turn_id.clone(),
@@ -3679,6 +3724,11 @@ fn run_turn(
         && !session_id_out.is_empty()
         && matches!(child.try_wait(), Ok(None));
     if parkable {
+        let history = rpc
+            .approval_ctx
+            .as_ref()
+            .map(|ctx| ctx.history.clone())
+            .unwrap_or_else(|| Arc::new(Mutex::new(Vec::new())));
         if let Ok(mut map) = PARKED.lock() {
             map.insert(
                 thread_id.to_string(),
@@ -3687,6 +3737,7 @@ fn run_turn(
                     rpc,
                     session_id: session_id_out.clone(),
                     launch_key,
+                    history,
                 },
             );
         } else {
@@ -3937,12 +3988,32 @@ mod tests {
     }
 
     #[test]
+    fn compact_history_preserves_result_separately_from_long_args() {
+        let entry = compact_tool_history_entry(&json!({
+            "title":"Edit",
+            "rawInput":{"patch":"x".repeat(700)},
+            "rawOutput":"applied successfully"
+        }));
+        assert!(entry.ends_with("applied successfully\""));
+    }
+
+    #[test]
+    fn full_history_leaves_current_result_after_long_args() {
+        let entry = full_tool_history_entry(&json!({
+            "title":"Edit",
+            "rawInput":{"patch":"x".repeat(700)},
+            "rawOutput":"applied successfully"
+        }));
+        assert!(entry.ends_with("applied successfully\""));
+    }
+
+    #[test]
     fn finish_turn_history_moves_bounded_entries_out_of_raw_map() {
         let ctx = ApprovalCtx {
             thread_id: "thread".into(),
             turn_id: "turn".into(),
             cancelled: Arc::new(AtomicBool::new(false)),
-            runtime_mode: "auto".into(),
+            runtime_mode: "full-access".into(),
             interaction_mode: "default".into(),
             provider: "devin".into(),
             user_request: "test".into(),
@@ -3955,8 +4026,7 @@ mod tests {
         );
         finish_turn_history(&ctx);
         assert!(ctx.tool_calls.lock().unwrap().is_empty());
-        assert_eq!(ctx.history.lock().unwrap().len(), 1);
-        assert!(ctx.history.lock().unwrap()[0].contains("\"ok\""));
+        assert!(ctx.history.lock().unwrap().is_empty());
     }
 
     #[test]

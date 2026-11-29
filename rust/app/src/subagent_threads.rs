@@ -72,7 +72,10 @@ pub(crate) fn ensure_subagent_thread_titled(
     if !working_dir.is_empty() {
         command.insert("workingDirectory".into(), json!(working_dir));
     }
-    crate::orchestration_engine::thread_create(&command).ok()?;
+    if let Err(e) = crate::orchestration_engine::thread_create(&command) {
+        eprintln!("subagent thread: thread.create rejected for parent {parent_thread_id}: {e:?}");
+        return None;
+    }
     Some((child_thread_id.clone(), uuid_v4()))
 }
 

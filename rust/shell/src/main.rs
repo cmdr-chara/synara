@@ -171,11 +171,24 @@ pub(crate) fn build_window_options(cx: &mut App) -> WindowOptions {
             window_material::current_translucency(),
             &serde_json::json!({}),
         ),
-        window_bounds: Some(WindowBounds::Maximized(Bounds::centered(
-            None,
-            size(px(1440.), px(900.)),
-            cx,
-        ))),
+        // New shell windows cascade instead of stacking exactly on top of
+        // one another: each additional window shifts 28px down-right from
+        // the centered position, wrapping after six steps.
+        window_bounds: {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static CASCADE: AtomicU32 = AtomicU32::new(0);
+            let step = CASCADE.fetch_add(1, Ordering::Relaxed) % 6;
+            let base = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+            let shift = px(28. * step as f32);
+            Some(if step == 0 {
+                WindowBounds::Maximized(base)
+            } else {
+                WindowBounds::Windowed(Bounds {
+                    origin: gpui::point(base.origin.x + shift, base.origin.y + shift),
+                    size: base.size,
+                })
+            })
+        },
         ..Default::default()
     }
 }

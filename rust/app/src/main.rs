@@ -16,6 +16,7 @@ mod beta_import;
 mod beta_operational_issue;
 mod browser_automation;
 mod browser_frame;
+mod canvas_fonts;
 mod checkpointing;
 mod claude_environment;
 mod claude_monitor;

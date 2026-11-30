@@ -37,6 +37,8 @@ pub fn handles(tag: &str) -> bool {
             | "canvas.restoreFrames"
             | "canvas.importImage"
             | "canvas.createFolder"
+            | "canvas.fontCatalog"
+            | "canvas.addFont"
             | "canvas.getAsset"
             | "canvas.putAsset"
     ) || (tag.starts_with("canvas.") && is_deferred(tag))
@@ -48,7 +50,6 @@ fn is_deferred(tag: &str) -> bool {
         "canvas.addFont"
             | "canvas.bindChat"
             | "canvas.copyAssets"
-            | "canvas.fontCatalog"
             | "canvas.restoreTurn"
             | "canvas.setChatSelection"
             | "canvas.submitRender"
@@ -1044,6 +1045,22 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
             crate::design_canvas::save_folder(&folder)?;
             Ok(json!({"folder": folder}))
         }
+        "canvas.fontCatalog" => Ok(crate::canvas_fonts::catalog()),
+        "canvas.addFont" => {
+            let work_id = payload
+                .get("workId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.addFont missing workId"))?;
+            let family = payload
+                .get("family")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.addFont missing family"))?;
+            let uploads = crate::canvas_fonts::download(family)?;
+            let mut work = load_work(work_id)?;
+            put_assets(&mut work, uploads)?;
+            save_work(&mut work)?;
+            Ok(json!({"work": work}))
+        }
         "canvas.getAsset" => {
             let key = payload
                 .get("sha256")
@@ -1352,8 +1369,13 @@ mod tests {
     #[test]
     fn deferred_methods_refuse_stably() {
         with_home(|| {
-            let out = handle("canvas.fontCatalog", &json!({}));
-            assert!(out.unwrap_err().0.contains("not implemented"));
+            for method in ["canvas.copyAssets", "canvas.subscribe"] {
+                let out = handle(method, &json!({}));
+                assert!(
+                    out.unwrap_err().0.contains("not implemented"),
+                    "{method} should refuse"
+                );
+            }
         });
     }
 }

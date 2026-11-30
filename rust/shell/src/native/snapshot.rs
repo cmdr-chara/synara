@@ -755,6 +755,50 @@ impl Native {
         .detach();
     }
 
+    /// Reply to a comment thread as the user, then reload the work.
+    pub(super) fn reply_canvas_comment(
+        &mut self,
+        work_id: String,
+        page_id: String,
+        thread_id: String,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let c2 = cell.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&c2) })
+                .await;
+            if let Some(client) = client {
+                let message_id = format!("m-{}", uuid::Uuid::new_v4().simple());
+                let payload = json!({
+                    "workId": work_id,
+                    "pageId": page_id,
+                    "operation": {"type": "reply", "threadId": thread_id, "messageId": message_id, "text": text},
+                });
+                let ok = cx
+                    .background_executor()
+                    .spawn(async move { client.call("canvas.changeComments", payload) })
+                    .await
+                    .is_some();
+                if ok {
+                    let _ = this.update(cx, |this, cx| {
+                        // Dropping the input entity re-creates it empty at the
+                        // next render (set_value needs a Window).
+                        this.canvas_comment_input = None;
+                        if let Some(work) = this.canvas_open.clone() {
+                            let wid = str_at(&work, "id").to_string();
+                            this.open_canvas_work(wid, cx);
+                        }
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn open_canvas_work(&mut self, work_id: String, cx: &mut Context<Self>) {
         self.canvas_loading = true;
         let client = self.client.clone();

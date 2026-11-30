@@ -30,7 +30,7 @@ pub(super) struct NativeChrome {
 impl Native {
     pub(super) fn build_chrome(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> NativeChrome {
         let theme = cx.theme().clone();
@@ -844,6 +844,53 @@ impl Native {
                                                 .child(kind),
                                         )
                                         .child(div().text_size(px(12.)).child(text)),
+                                );
+                            }
+                            // Reply composer: recreated empty after each
+                            // successful send (set_value needs a Window).
+                            if self.canvas_comment_input.is_none() {
+                                self.canvas_comment_input =
+                                    Some(cx.new(|cx| {
+                                        InputState::new(window, cx).placeholder("Reply…")
+                                    }));
+                            }
+                            if let Some(input) = self.canvas_comment_input.clone() {
+                                let wid3 = str_at(&work, "id").to_string();
+                                let pid3 = str_at(page, "id").to_string();
+                                let tid3 = ctid.clone();
+                                let input2 = input.clone();
+                                tv = tv.child(
+                                    h_flex()
+                                        .w_full()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(div().flex_1().child(Input::new(&input)))
+                                        .child(
+                                            div()
+                                                .id("design-comment-reply")
+                                                .cursor_pointer()
+                                                .px(px(6.))
+                                                .py(px(2.))
+                                                .rounded(px(4.))
+                                                .border_1()
+                                                .border_color(theme.border)
+                                                .text_size(px(11.))
+                                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                                    let text =
+                                                        input2.read(cx).value().trim().to_string();
+                                                    if text.is_empty() {
+                                                        return;
+                                                    }
+                                                    this.reply_canvas_comment(
+                                                        wid3.clone(),
+                                                        pid3.clone(),
+                                                        tid3.clone(),
+                                                        text,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child("Reply"),
+                                        ),
                                 );
                             }
                             design_area = design_area.child(tv);

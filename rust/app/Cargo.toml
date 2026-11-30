@@ -66,6 +66,11 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 rustls-pemfile = "2"
 synara-shellenv = { path = "../shellenv" }
 tidy = { version = "2.1.0", features = ["config"] }
+
+# Auto Gate ML model: onnxruntime's prebuilt static libs are /MD while
+# esaxx-rs (tokenizers) forces /MT, so the link is impossible on Windows.
+# The auto gate degrades to unavailable there in v1.
+[target.'cfg(unix)'.dependencies]
 ort = "2.0.0-rc.15"
 tokenizers = "0.21.1"
 

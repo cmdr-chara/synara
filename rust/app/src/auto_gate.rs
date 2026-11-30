@@ -156,10 +156,15 @@ impl ModelState {
     }
 }
 
+#[cfg(unix)]
+type ModelHandle = (tokenizers::Tokenizer, ort::session::Session);
+#[cfg(not(unix))]
+type ModelHandle = ();
+
 struct Backend {
     state: Mutex<ModelState>,
     counts: Mutex<(u64, u64, u64)>,
-    model: Mutex<Option<(tokenizers::Tokenizer, ort::session::Session)>>,
+    model: Mutex<Option<ModelHandle>>,
 }
 
 fn backend() -> &'static Backend {
@@ -281,7 +286,8 @@ pub fn ensure_ready() -> Result<(), WsErr> {
             }
         }
     }
-    let loaded = (|| -> Result<(tokenizers::Tokenizer, ort::session::Session), String> {
+    #[cfg(unix)]
+    let loaded = (|| -> Result<ModelHandle, String> {
         let tokenizer = tokenizers::Tokenizer::from_file(dir.join("tokenizer.json"))
             .map_err(|e| format!("tokenizer load failed: {e}"))?;
         let env = ort::init()
@@ -292,6 +298,9 @@ pub fn ensure_ready() -> Result<(), WsErr> {
             .map_err(|e| format!("model load failed: {e}"))?;
         Ok((tokenizer, session))
     })();
+    #[cfg(not(unix))]
+    let loaded: Result<ModelHandle, String> =
+        Err("auto gate model is unavailable on windows".into());
     match loaded {
         Ok(model) => {
             *backend().model.lock().map_err(|_| err("auto gate lock"))? = Some(model);
@@ -309,6 +318,12 @@ pub fn ensure_ready() -> Result<(), WsErr> {
     }
 }
 
+#[cfg(not(unix))]
+fn score_text(_text: &str) -> Result<f32, String> {
+    Err("auto gate model is unavailable on windows".into())
+}
+
+#[cfg(unix)]
 fn score_text(text: &str) -> Result<f32, String> {
     ensure_ready().map_err(|e| e.0)?;
     let mut guard = backend()

@@ -4595,6 +4595,24 @@ impl Native {
                         )
                         .child(
                             div()
+                                .id(ElementId::Name(format!("queued-steer-{i}").into()))
+                                .flex_none()
+                                .cursor_pointer()
+                                .px_2()
+                                .py(px(2.))
+                                .rounded_md()
+                                .text_size(px(12.))
+                                .text_color(theme.muted_foreground)
+                                .hover(|d| d.bg(theme.secondary))
+                                .child(crate::i18n::t("chat:queuedActions_steer"))
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    cx.stop_propagation();
+                                    this.steer_queued(i, cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
                                 .id(ElementId::Name(format!("queued-rm-{i}").into()))
                                 .flex_none()
                                 .cursor_pointer()

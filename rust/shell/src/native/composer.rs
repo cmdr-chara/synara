@@ -434,6 +434,39 @@ impl Native {
         .detach();
     }
 
+    /// Upstream queued-follow-up Steer action: pull the row out of the queue
+    /// and dispatch it immediately with dispatchMode steer, which interrupts
+    /// the live turn server-side and runs this message instead.
+    pub(super) fn steer_queued(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.queued_turns.len() {
+            return;
+        }
+        let text = self.queued_turns.remove(index);
+        let Some(tid) = self.selected_thread.clone() else {
+            return;
+        };
+        let mode = self.runtime_mode;
+        let imode = self.interaction_mode;
+        self.dispatch_cmd(
+            json!({
+                "type": "thread.turn.start",
+                "commandId": uuid(),
+                "threadId": tid,
+                "message": {
+                    "messageId": uuid(),
+                    "role": "user",
+                    "text": text,
+                    "attachments": [],
+                },
+                "dispatchMode": "steer",
+                "runtimeMode": mode,
+                "interactionMode": imode,
+                "createdAt": now_iso(),
+            }),
+            cx,
+        );
+    }
+
     /// Toggle one option of a blocking userInput question (upstream
     /// togglePendingUserInputOptionSelection): single-select replaces, a
     /// multi-select question keeps a set.

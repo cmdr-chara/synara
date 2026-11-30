@@ -40,6 +40,9 @@ pub fn handles(tag: &str) -> bool {
             | "canvas.fontCatalog"
             | "canvas.addFont"
             | "canvas.copyAssets"
+            | "canvas.bindChat"
+            | "canvas.turnActivity"
+            | "canvas.restoreTurn"
             | "canvas.getAsset"
             | "canvas.putAsset"
     ) || (tag.starts_with("canvas.") && is_deferred(tag))
@@ -48,12 +51,7 @@ pub fn handles(tag: &str) -> bool {
 fn is_deferred(tag: &str) -> bool {
     matches!(
         tag,
-        "canvas.bindChat"
-            | "canvas.restoreTurn"
-            | "canvas.setChatSelection"
-            | "canvas.submitRender"
-            | "canvas.subscribe"
-            | "canvas.turnActivity"
+        "canvas.setChatSelection" | "canvas.submitRender" | "canvas.subscribe"
     )
 }
 
@@ -1045,6 +1043,180 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
             Ok(json!({"folder": folder}))
         }
         "canvas.fontCatalog" => Ok(crate::canvas_fonts::catalog()),
+        "canvas.bindChat" => {
+            let work_id = payload
+                .get("workId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.bindChat missing workId"))?;
+            let thread_id = payload
+                .get("threadId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.bindChat missing threadId"))?;
+            let page_id = payload
+                .get("pageId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.bindChat missing pageId"))?;
+            let mut work = load_work(work_id)?;
+            if !work.pages.iter().any(|p| p.id == page_id) {
+                return Err(err("Canvas page not found."));
+            }
+            let mut chats: Vec<Value> = serde_json::from_value(
+                serde_json::to_value(&work.chat_thread_ids)
+                    .unwrap_or_else(|_| json!([]))
+                    .clone(),
+            )
+            .unwrap_or_default();
+            // Upstream stores structured {threadId,pageId,usedAt} entries in
+            // work.chats; the port keeps chatThreadIds for the legacy readers
+            // and the structured entries alongside.
+            let mut structured: Vec<Value> = work.chats.clone();
+            structured.retain(|c| c.get("threadId").and_then(Value::as_str) != Some(thread_id));
+            structured.push(json!({
+                "threadId": thread_id,
+                "pageId": page_id,
+                "usedAt": iso_now_ms(),
+            }));
+            if structured.len() > 200 {
+                structured = structured.split_off(structured.len() - 200);
+            }
+            work.chats = structured;
+            if !work.chat_thread_ids.iter().any(|t| t == thread_id) {
+                work.chat_thread_ids.push(thread_id.to_string());
+            }
+            let _ = &mut chats;
+            save_work(&mut work)?;
+            Ok(json!({"work": work}))
+        }
+        "canvas.turnActivity" => {
+            let thread_id = payload
+                .get("threadId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.turnActivity missing threadId"))?;
+            Ok(json!({
+                "activities": crate::canvas_turn_history::list(thread_id)?,
+            }))
+        }
+        "canvas.restoreTurn" => {
+            let thread_id = payload
+                .get("threadId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.restoreTurn missing threadId"))?;
+            let turn_id = payload
+                .get("turnId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.restoreTurn missing turnId"))?;
+            let work_id = payload
+                .get("workId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.restoreTurn missing workId"))?;
+            let entries = crate::canvas_turn_history::entries(thread_id, turn_id, work_id)?;
+            let mut work = load_work(work_id)?;
+            for entry in &entries {
+                let page_id = entry.get("pageId").and_then(Value::as_str).unwrap_or("");
+                if !work.pages.iter().any(|p| p.id == page_id) {
+                    return Err(err(
+                        "Cannot restore this canvas change because a page was deleted.",
+                    ));
+                }
+            }
+            for entry in &entries {
+                let page_id = entry
+                    .get("pageId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let before = entry
+                    .get("before")
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                let Some(page) = work.pages.iter_mut().find(|p| p.id == page_id) else {
+                    continue;
+                };
+                let mut frames: Vec<Value> = page
+                    .frames
+                    .iter()
+                    .map(|f| serde_json::to_value(f).unwrap_or(Value::Null))
+                    .collect();
+                let mut returned: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
+                for (id, before_frame) in &before {
+                    let pos = frames
+                        .iter()
+                        .position(|f| f.get("id").and_then(Value::as_str) == Some(id.as_str()));
+                    if before_frame.is_null() {
+                        if let Some(pos) = pos {
+                            frames.remove(pos);
+                        }
+                        continue;
+                    }
+                    let mut restored = before_frame.clone();
+                    let existing_revision = pos
+                        .and_then(|i| frames[i].get("revision"))
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    let before_revision = restored
+                        .get("revision")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    restored["revision"] = json!(before_revision.max(existing_revision) + 1);
+                    match pos {
+                        Some(i) => frames[i] = restored,
+                        None => {
+                            returned.insert(id.clone());
+                            frames.push(restored);
+                        }
+                    }
+                }
+                // frame order restore: put the survivors back into the
+                // recorded order, keeping unknown frames appended.
+                if let Some(order) = entry.get("frameOrder").and_then(Value::as_array) {
+                    let reordered: std::collections::HashSet<String> = entry
+                        .get("reorderedFrameIds")
+                        .and_then(Value::as_array)
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|v| v.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let position_of = |frames: &[Value], id: &str| {
+                        frames
+                            .iter()
+                            .position(|f| f.get("id").and_then(Value::as_str) == Some(id))
+                    };
+                    for (target_index, wanted) in order.iter().enumerate() {
+                        let Some(wanted_id) = wanted.as_str() else {
+                            continue;
+                        };
+                        if !reordered.contains(wanted_id) && !returned.contains(wanted_id) {
+                            continue;
+                        }
+                        let Some(current) = position_of(&frames, wanted_id) else {
+                            continue;
+                        };
+                        if current == target_index || target_index >= frames.len() {
+                            continue;
+                        }
+                        let frame = frames.remove(current);
+                        let insert_at = target_index.min(frames.len());
+                        frames.insert(insert_at, frame);
+                    }
+                }
+                let mut restored_frames = Vec::new();
+                for f in frames {
+                    match serde_json::from_value::<crate::design_canvas::DesignFrame>(f) {
+                        Ok(frame) => restored_frames.push(frame),
+                        Err(_) => return Err(err("canvas frame restore shape mismatch")),
+                    }
+                }
+                page.frames = restored_frames;
+            }
+            save_work(&mut work)?;
+            crate::canvas_turn_history::mark_restored(thread_id, turn_id, work_id)?;
+            Ok(json!({"work": work}))
+        }
+
         "canvas.copyAssets" => {
             let work_id = payload
                 .get("workId")

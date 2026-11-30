@@ -174,6 +174,9 @@ pub struct DesignWork {
     /// Linked chat thread ids (chat card surface reads these).
     #[serde(rename = "chatThreadIds", default)]
     pub chat_thread_ids: Vec<String>,
+    /// Upstream `chats`: structured `{threadId, pageId, usedAt}` bindings.
+    #[serde(rename = "chats", default, skip_serializing_if = "Vec::is_empty")]
+    pub chats: Vec<Value>,
     #[serde(rename = "coverFrameId", skip_serializing_if = "Option::is_none")]
     pub cover_frame_id: Option<String>,
     #[serde(rename = "pageDividers", default)]
@@ -482,6 +485,7 @@ pub fn empty_work(id: &str, title: &str) -> DesignWork {
         }],
         assets: Vec::new(),
         chat_thread_ids: Vec::new(),
+        chats: Vec::new(),
         cover_frame_id: None,
         page_dividers: Vec::new(),
     }

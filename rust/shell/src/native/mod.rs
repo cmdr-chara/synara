@@ -1546,6 +1546,7 @@ pub struct Native {
     pub(super) canvas_page_sel: Option<String>,
     /// Agent turn activities of the open work's bound chat thread.
     pub(super) canvas_turns: Vec<Value>,
+    pub(super) canvas_create_count: u32,
     pub(super) canvas_loading: bool,
     view_terminal: bool,
     /// Browser panel: embedded webview for dev-server preview.
@@ -3624,6 +3625,7 @@ impl Native {
                 canvas_open: None,
                 canvas_zoom: 1.0,
                 canvas_selection: None,
+                canvas_create_count: 0,
                 canvas_layer_sel: None,
                 canvas_layer_edit: None,
                 canvas_layer_edit_for: None,

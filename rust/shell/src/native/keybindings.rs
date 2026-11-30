@@ -442,6 +442,46 @@ impl Native {
                 }
             }
         }
+        // Paper-style canvas creation keys: with a design work open and no
+        // input focused, F drops a frame, R/T insert rect/text layers into
+        // the selected frame, V/Escape clear the selection (upstream Paper
+        // creation shortcuts).
+        if !m.platform && !m.control && !m.alt && !m.function && self.canvas_open.is_some() {
+            let other_focused = window
+                .focused(cx)
+                .map(|f| f != self.focus_handle)
+                .unwrap_or(false);
+            if !other_focused {
+                let key = event.keystroke.key.as_str();
+                let shift = m.shift;
+                match key {
+                    "f" if !shift => {
+                        self.create_canvas_frame(cx);
+                        cx.notify();
+                        return;
+                    }
+                    "r" if !shift => {
+                        self.create_canvas_layer("rect", cx);
+                        cx.notify();
+                        return;
+                    }
+                    "t" if !shift => {
+                        self.create_canvas_layer("text", cx);
+                        cx.notify();
+                        return;
+                    }
+                    "v" | "escape" if !shift => {
+                        if self.canvas_selection.is_some() || self.canvas_layer_sel.is_some() {
+                            self.canvas_selection = None;
+                            self.canvas_layer_sel = None;
+                            cx.notify();
+                            return;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         // ⌘S saves the open file while it is being edited (upstream
         // useCodeEditorSaveKeyDownHandler).
         if event.keystroke.modifiers.platform

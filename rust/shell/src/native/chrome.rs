@@ -739,6 +739,52 @@ impl Native {
                     }
                     design_area = design_area.child(tabs);
                 }
+                // Creation toolbar: Paper-style F/R/T tools as clickable
+                // rows so the shortcuts are discoverable (upstream Paper
+                // toolbar).
+                {
+                    let mut tools = h_flex()
+                        .w_full()
+                        .gap_1()
+                        .items_center()
+                        .pb_1();
+                    for (label, key_hint, action) in [
+                        ("Frame", "F", 0u8),
+                        ("Rect", "R", 1u8),
+                        ("Text", "T", 2u8),
+                    ] {
+                        tools = tools.child(
+                            div()
+                                .id(gpui::ElementId::Name(
+                                    format!("design-tool-{label}").into(),
+                                ))
+                                .cursor_pointer()
+                                .px_2()
+                                .py(px(2.))
+                                .rounded_sm()
+                                .border_1()
+                                .border_color(theme.border)
+                                .text_size(px(10.))
+                                .text_color(theme.muted_foreground)
+                                .child(format!("{label} · {key_hint}"))
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    match action {
+                                        0 => this.create_canvas_frame(cx),
+                                        1 => this.create_canvas_layer("rect", cx),
+                                        _ => this.create_canvas_layer("text", cx),
+                                    }
+                                    cx.notify();
+                                })),
+                        );
+                    }
+                    tools = tools.child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(theme.muted_foreground)
+                            .child("select a frame, then R/T add layers"),
+                    );
+                    design_area = design_area.child(tools);
+                }
                 let pan = self.canvas_pan;
                 let mut max_x: f32 = 0.0;
                 let mut max_y: f32 = 0.0;

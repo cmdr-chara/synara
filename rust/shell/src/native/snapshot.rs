@@ -846,6 +846,114 @@ impl Native {
         .detach();
     }
 
+    /// Paper-style keyboard creation: F drops a new blank frame on the
+    /// current page at a cascading offset, R/T insert a rectangle or text
+    /// layer into the selected frame (upstream Paper creation shortcuts).
+    pub(super) fn create_canvas_frame(&mut self, cx: &mut Context<Self>) {
+        let Some(work) = self.canvas_open.clone() else { return };
+        let work_id = str_at(&work, "id").to_string();
+        let pages = arr(&work, "pages");
+        if pages.is_empty() {
+            return;
+        }
+        let page_id = self
+            .canvas_page_sel
+            .clone()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| str_at(&pages[0], "id").to_string());
+        let n = self.canvas_create_count;
+        self.canvas_create_count = self.canvas_create_count.wrapping_add(1);
+        let x = 80.0 + (n % 6) as f64 * 36.0;
+        let y = 40.0 + (n % 6) as f64 * 36.0;
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let c2 = cell.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&c2) })
+                .await;
+            if let Some(client) = client {
+                let payload = json!({
+                    "workId": work_id.clone(),
+                    "pageId": page_id,
+                    "html": "<div></div>",
+                    "title": "Frame",
+                    "width": 375,
+                    "height": 480,
+                    "x": x,
+                    "y": y,
+                });
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { client.call("canvas.putFrame", payload) })
+                    .await;
+                let new_id = res
+                    .as_ref()
+                    .and_then(|v| v.get("frame"))
+                    .and_then(|f| f.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(fid) = new_id {
+                        this.canvas_selection = Some(fid);
+                    }
+                    this.open_canvas_work(work_id.clone(), cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn create_canvas_layer(&mut self, kind: &str, cx: &mut Context<Self>) {
+        let Some(work) = self.canvas_open.clone() else { return };
+        let Some(frame_id) = self.canvas_selection.clone() else { return };
+        let work_id = str_at(&work, "id").to_string();
+        let mut page_id = String::new();
+        'outer: for page in arr(&work, "pages") {
+            for frame in arr(page, "frames") {
+                if str_at(frame, "id") == frame_id {
+                    page_id = str_at(page, "id").to_string();
+                    break 'outer;
+                }
+            }
+        }
+        if page_id.is_empty() {
+            return;
+        }
+        let id = format!("shell-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+        let node = if kind == "rect" {
+            json!({
+                "element": null,
+                "id": id,
+                "tag": "div",
+                "attributes": {"style": "width:120px;height:80px;background-color:#3b82f6;border-radius:8px"},
+                "children": [],
+            })
+        } else {
+            json!({"text": null, "id": id, "textContent": "Text"})
+        };
+        // DesignLayer serde is externally tagged on "element"/"text": build
+        // the exact wire shape.
+        let node = if kind == "rect" {
+            json!({
+                "element": {
+                    "id": id,
+                    "tag": "div",
+                    "attributes": {"style": "width:120px;height:80px;background-color:#3b82f6;border-radius:8px"},
+                    "children": [],
+                }
+            })
+        } else {
+            let _ = node;
+            json!({"text": {"id": id, "text": "Text"}})
+        };
+        let op = json!({
+            "type": "insert_layers",
+            "layers": {"roots": [id], "nodes": [node]},
+        });
+        self.edit_canvas_layer(work_id, page_id, frame_id, op, cx);
+    }
+
     pub(super) fn reply_canvas_comment(
         &mut self,
         work_id: String,

@@ -19,7 +19,7 @@ pub use providers::*;
 /// are correlated by id through the reader thread; notifications are buffered
 /// for the UI to drain.
 pub struct LspClient {
-    stdin: Mutex<ChildStdin>,
+    stdin: Arc<Mutex<ChildStdin>>,
     pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>,
     notifications: Arc<Mutex<Vec<(String, Value)>>>,
     next_id: AtomicU64,
@@ -36,7 +36,7 @@ impl LspClient {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("{program}: {e}"))?;
-        let stdin = child.stdin.take().ok_or("lsp stdin missing")?;
+        let stdin = Arc::new(Mutex::new(child.stdin.take().ok_or("lsp stdin missing")?));
         let stdout = child.stdout.take().ok_or("lsp stdout missing")?;
 
         let pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -44,6 +44,7 @@ impl LspClient {
         {
             let pending = pending.clone();
             let notifications = notifications.clone();
+            let stdin_writer = stdin.clone();
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(stdout);
                 loop {
@@ -73,8 +74,46 @@ impl LspClient {
                     let Ok(msg) = serde_json::from_slice::<Value>(&buf) else {
                         continue;
                     };
+                    if std::env::var_os("SYNARA_LSP_LOG").is_some() {
+                        if let Ok(mut f) = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open("/tmp/lsp-trace.log")
+                        {
+                            use std::io::Write as _;
+                            let mut line = format!(
+                                "IN id={} method={} has_result={} has_error={}",
+                                msg.get("id").map(|i| i.to_string()).unwrap_or_default(),
+                                msg.get("method").and_then(Value::as_str).unwrap_or(""),
+                                msg.get("result").is_some(),
+                                msg.get("error").is_some(),
+                            );
+                            if let Some(r) = msg.get("result") {
+                                let s = r.to_string();
+                                line.push_str(&format!(" result={:.180}", s));
+                            }
+                            if let Some(e) = msg.get("error") {
+                                line.push_str(&format!(" err={:.140}", e));
+                            }
+                            let _ = writeln!(f, "{}", line);
+                        }
+                    }
                     if let Some(id) = msg.get("id").and_then(Value::as_u64) {
-                        if let Some(tx) = pending.lock().unwrap().remove(&id) {
+                        if msg.get("method").is_some() {
+                            // server→client request: answer null so the server
+                            // never blocks on us (workspace/configuration,
+                            // client/registerCapability — null = no override).
+                            let reply = serde_json::json!({"jsonrpc":"2.0","id":id,"result":null});
+                            let body = serde_json::to_vec(&reply).unwrap_or_default();
+                            if let Ok(mut w) = stdin_writer.lock() {
+                                use std::io::Write as _;
+                                let _ = w.write_all(
+                                    format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes(),
+                                );
+                                let _ = w.write_all(&body);
+                                let _ = w.flush();
+                            }
+                        } else if let Some(tx) = pending.lock().unwrap().remove(&id) {
                             let _ = tx.send(msg);
                         }
                     } else if let Some(method) = msg.get("method").and_then(Value::as_str) {
@@ -89,7 +128,7 @@ impl LspClient {
         }
 
         let client = Arc::new(Self {
-            stdin: Mutex::new(stdin),
+            stdin,
             pending,
             notifications,
             next_id: AtomicU64::new(1),
@@ -118,6 +157,22 @@ impl LspClient {
     }
 
     fn write_message(&self, msg: &Value) {
+        if std::env::var_os("SYNARA_LSP_LOG").is_some() {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open("/tmp/lsp-trace.log")
+            {
+                use std::io::Write as _;
+                let _ = writeln!(
+                    f,
+                    "OUT {} {} params={:.220}",
+                    msg.get("method").and_then(Value::as_str).unwrap_or(""),
+                    msg.get("id").and_then(Value::as_u64).unwrap_or(0),
+                    msg.get("params").map(|p| p.to_string()).unwrap_or_default()
+                );
+            }
+        }
         let body = serde_json::to_vec(msg).unwrap_or_default();
         if let Ok(mut stdin) = self.stdin.lock() {
             let _ = stdin.write_all(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes());

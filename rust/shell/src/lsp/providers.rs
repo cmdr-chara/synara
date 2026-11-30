@@ -61,8 +61,30 @@ impl CompletionProvider for LspCompletionProvider {
             let result = client
                 .request("textDocument/completion", params, REQUEST_TIMEOUT)
                 .map_err(anyhow::Error::msg)?;
+            let raw_items = match &result {
+                serde_json::Value::Array(a) => a.len(),
+                serde_json::Value::Object(o) => o
+                    .get("items")
+                    .and_then(serde_json::Value::as_array)
+                    .map_or(0, Vec::len),
+                _ => 0,
+            };
             let response: CompletionResponse =
                 serde_json::from_value(result).unwrap_or(CompletionResponse::Array(Vec::new()));
+            if std::env::var_os("SYNARA_LSP_LOG").is_some() {
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open("/tmp/lsp-trace.log")
+                {
+                    use std::io::Write as _;
+                    let converted = match &response {
+                        CompletionResponse::Array(a) => a.len(),
+                        CompletionResponse::List(l) => l.items.len(),
+                    };
+                    let _ = writeln!(f, "PROVIDER completion raw_items={} converted={}", raw_items, converted);
+                }
+            }
             Ok(response)
         })
     }

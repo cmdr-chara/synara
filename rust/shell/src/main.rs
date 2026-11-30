@@ -8,7 +8,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use gpui_webview::WebView;
 
-actions!(shell, [QuitApp, HideApp, HideOthers, ToggleAlwaysOnTop]);
+actions!(shell, [QuitApp, HideApp, HideOthers, ToggleAlwaysOnTop, NewWindow]);
 
 mod appsnap;
 mod backdrop;
@@ -142,10 +142,37 @@ fn install_menus(cx: &mut App) {
             MenuItem::action("Toggle Browser", native::ToggleBrowser),
             MenuItem::action("Toggle Computer", native::ToggleComputer),
             MenuItem::separator(),
+            MenuItem::action("New Window", NewWindow),
+            MenuItem::separator(),
             MenuItem::action("Always on Top", ToggleAlwaysOnTop)
                 .checked(ALWAYS_ON_TOP.load(std::sync::atomic::Ordering::Relaxed)),
         ]),
     ]);
+}
+
+fn build_window_options(cx: &mut App) -> WindowOptions {
+    WindowOptions {
+        // Electron parity: frameless transparent titlebar — the app's own
+        // top strip is the drag region and the traffic lights overlay it
+        // instead of a native 28px title band pushing the content down.
+        titlebar: Some(gpui::TitlebarOptions {
+            appears_transparent: true,
+            // Same cluster origin as upstream Electron: x=16, and y so the
+            // 14px lights center vertically in the 44px shell top band.
+            traffic_light_position: Some(gpui::point(px(16.), px(15.))),
+            ..Default::default()
+        }),
+        window_background: window_material::background_for_pack(
+            window_material::current_translucency(),
+            &serde_json::json!({}),
+        ),
+        window_bounds: Some(WindowBounds::Maximized(Bounds::centered(
+            None,
+            size(px(1440.), px(900.)),
+            cx,
+        ))),
+        ..Default::default()
+    }
 }
 
 fn boot_backend() -> backend::BackendLaunch {
@@ -528,6 +555,12 @@ fn main() {
         });
         cx.on_action(|_: &HideApp, cx| cx.hide());
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+        cx.on_action(|_: &NewWindow, cx| {
+            let options = build_window_options(cx);
+            if let Err(err) = gpui_kit::open_window(options, cx, Shell::new) {
+                eprintln!("new window failed: {err}");
+            }
+        });
         cx.on_action(|_: &ToggleAlwaysOnTop, cx| {
             let next = !ALWAYS_ON_TOP.load(std::sync::atomic::Ordering::Relaxed);
             if set_main_ns_window_always_on_top(next) {
@@ -537,28 +570,7 @@ fn main() {
         });
         let persisted_window = window_state::load();
         startup_mark("window.state.loaded");
-        let mut options = WindowOptions {
-            // Electron parity: frameless transparent titlebar — the app's own
-            // top strip is the drag region and the traffic lights overlay it
-            // instead of a native 28px title band pushing the content down.
-            titlebar: Some(gpui::TitlebarOptions {
-                appears_transparent: true,
-                // Same cluster origin as upstream Electron: x=16, and y so the
-                // 14px lights center vertically in the 44px shell top band.
-                traffic_light_position: Some(gpui::point(px(16.), px(15.))),
-                ..Default::default()
-            }),
-            window_background: window_material::background_for_pack(
-                window_material::current_translucency(),
-                &serde_json::json!({}),
-            ),
-            window_bounds: Some(WindowBounds::Maximized(Bounds::centered(
-                None,
-                size(px(1440.), px(900.)),
-                cx,
-            ))),
-            ..Default::default()
-        };
+        let mut options = build_window_options(cx);
         if let Some(bounds) = persisted_window.window_bounds {
             options.window_bounds = Some(bounds);
         }

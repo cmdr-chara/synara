@@ -997,8 +997,7 @@ impl Native {
                                     )
                                     .child(div().text_size(px(11.)).child(value))
                             };
-                            design_area = design_area.child(
-                                v_flex()
+                            let mut insp = v_flex()
                                     .w_full()
                                     .gap_1()
                                     .mt_2()
@@ -1015,8 +1014,105 @@ impl Native {
                                     .child(row("Frame", str_at(frame, "title").to_string()))
                                     .child(row("Position", format!("{fx:.0}, {fy:.0}")))
                                     .child(row("Size", format!("{fw:.0} × {fh:.0}")))
-                                    .child(row("Layers", format!("{node_count}"))),
-                            );
+                                    .child(row("Layers", format!("{node_count}")));
+                            // Layer tree: one row per node, indented by depth;
+                            // clicking a row selects the layer for inspection.
+                            let mut tree_rows: Vec<(String, usize, String, bool)> = Vec::new();
+                            let nodes_by_id: std::collections::HashMap<String, Value> =
+                                arr(layers, "nodes")
+                                    .iter()
+                                    .map(|n| {
+                                        (str_at(n, "id").to_string(), (*n).clone())
+                                    })
+                                    .collect();
+                            fn walk_layers(
+                                id: &str,
+                                depth: usize,
+                                nodes: &std::collections::HashMap<String, Value>,
+                                out: &mut Vec<(String, usize, String, bool)>,
+                            ) {
+                                let Some(node) = nodes.get(id) else { return };
+                                if depth > 32 {
+                                    return;
+                                }
+                                let is_text = str_at(node, "type") == "text";
+                                let label = if is_text {
+                                    let text = str_at(node, "text");
+                                    let trimmed: String = text.chars().take(28).collect();
+                                    format!("\x22{trimmed}\x22")
+                                } else {
+                                    format!("<{}>", str_at(node, "tag"))
+                                };
+                                out.push((id.to_string(), depth, label, is_text));
+                                for child in arr(node, "children") {
+                                    if let Some(cid) = child.as_str() {
+                                        walk_layers(cid, depth + 1, nodes, out);
+                                    }
+                                }
+                            }
+                            for root in arr(layers, "roots") {
+                                if let Some(rid) = root.as_str() {
+                                    walk_layers(rid, 0, &nodes_by_id, &mut tree_rows);
+                                }
+                            }
+                            if !tree_rows.is_empty() {
+                                let mut tree = v_flex().w_full().gap_0p5().mt_1();
+                                for (lid, depth, label, is_text) in tree_rows {
+                                    let selected =
+                                        self.canvas_layer_sel.as_deref() == Some(lid.as_str());
+                                    let mut row_el = div()
+                                        .w_full()
+                                        .pl(px(4.0 + depth as f32 * 10.0))
+                                        .py(px(1.0))
+                                        .rounded_sm()
+                                        .text_size(px(10.))
+                                        .cursor_pointer()
+                                        .id(gpui::ElementId::Name(
+                                            format!("layer-{lid}").into(),
+                                        ))
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.canvas_layer_sel = Some(lid.clone());
+                                            cx.notify();
+                                        }));
+                                    row_el = if selected {
+                                        row_el.bg(theme.accent).text_color(theme.accent_foreground)
+                                    } else if is_text {
+                                        row_el.text_color(theme.muted_foreground)
+                                    } else {
+                                        row_el
+                                    };
+                                    tree = tree.child(row_el.child(label));
+                                }
+                                insp = insp.child(tree);
+                                // Selected layer style declarations, read-only for now.
+                                if let Some(layer_id) = self.canvas_layer_sel.clone() {
+                                    if let Some(node) = nodes_by_id.get(&layer_id) {
+                                        let style = node
+                                            .get("attributes")
+                                            .and_then(|a| a.get("style"))
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("");
+                                        if !style.is_empty() {
+                                            let mut decls =
+                                                v_flex().w_full().gap_0p5().mt_1().pt_1();
+                                            for part in style.split(';') {
+                                                let part = part.trim();
+                                                if part.is_empty() {
+                                                    continue;
+                                                }
+                                                decls = decls.child(
+                                                    div()
+                                                        .text_size(px(10.))
+                                                        .text_color(theme.muted_foreground)
+                                                        .child(part.to_string()),
+                                                );
+                                            }
+                                            insp = insp.child(decls);
+                                        }
+                                    }
+                                }
+                            }
+                            design_area = design_area.child(insp);
                         }
                     }
                 }

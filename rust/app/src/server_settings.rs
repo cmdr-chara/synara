@@ -61,6 +61,7 @@ fn default_settings() -> Value {
             "droid": {"enabled": true, "binaryPath": "droid", "customModels": []},
             "opencode": {"enabled": true, "binaryPath": "opencode", "customModels": [], "serverUrl": "", "serverPasswordConfigured": false, "experimentalWebSockets": false},
             "pi": {"enabled": true, "binaryPath": "pi", "customModels": [], "agentDir": ""},
+            "copilot": {"enabled": true, "binaryPath": "copilot", "customModels": []},
             "omp": {"enabled": true, "binaryPath": "omp", "customModels": [], "agentDir": ""},
         },
         "providerInstances": {},

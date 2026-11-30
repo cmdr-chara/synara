@@ -1375,6 +1375,10 @@ fn dynamic_discovery_result_uncached(
                 Err(_) => antigravity_discovery_result(),
             })
         }
+        "copilot" => {
+            let cwd = payload.get("cwd").and_then(Value::as_str).unwrap_or("");
+            Some(crate::acp_runner::discover_copilot_models(cwd))
+        }
         "cursor" => {
             let cwd = payload.get("cwd").and_then(Value::as_str).unwrap_or("");
             Some(match crate::acp_runner::discover_cursor_models(cwd) {
@@ -1476,6 +1480,9 @@ fn composer_capabilities(payload: &Value) -> Result<Value, WsErr> {
             json!({"provider":provider,"supportsSkillMentions":true,"supportsSkillDiscovery":true,"supportsNativeSlashCommandDiscovery":false,"supportsPluginMentions":true,"supportsPluginDiscovery":true,"supportsRuntimeModelList":true,"supportsThreadCompaction":true,"supportsThreadImport":true})
         }
         "cursor" => {
+            json!({"provider":provider,"supportsSkillMentions":true,"supportsSkillDiscovery":true,"supportsNativeSlashCommandDiscovery":false,"supportsPluginMentions":false,"supportsPluginDiscovery":false,"supportsRuntimeModelList":true,"supportsThreadCompaction":false,"supportsThreadImport":true})
+        }
+        "copilot" => {
             json!({"provider":provider,"supportsSkillMentions":true,"supportsSkillDiscovery":true,"supportsNativeSlashCommandDiscovery":false,"supportsPluginMentions":false,"supportsPluginDiscovery":false,"supportsRuntimeModelList":true,"supportsThreadCompaction":false,"supportsThreadImport":true})
         }
         "devin" => {

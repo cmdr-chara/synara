@@ -1643,6 +1643,7 @@ impl Native {
                     "opencode" => "OpenCode",
                     "pi" => "Pi",
                     "omp" => "Oh My Pi",
+                    "copilot" => "Copilot",
                     other => other,
                 }
             }

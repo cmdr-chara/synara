@@ -11,6 +11,7 @@ pub const BUILT_IN_PROVIDER_KINDS: &[&str] = &[
     "codex",
     "claudeAgent",
     "cursor",
+    "copilot",
     "devin",
     "devinCloud",
     "antigravity",

@@ -729,6 +729,7 @@ fn model_args(provider: &str, model: Option<&str>) -> Vec<String> {
     match provider {
         "devin" => vec!["--model".into(), model.into()],
         "grok" | "droid" => vec!["-m".into(), model.into()],
+        "copilot" => vec!["--model".into(), model.into()],
         _ => Vec::new(),
     }
 }
@@ -806,6 +807,14 @@ fn acp_launch_profile_ex(
                 &[".local/bin/droid"][..],
                 vec!["exec".into(), "--output-format".into(), "acp".into()],
                 Vec::new(),
+            ),
+            "copilot" => (
+                "GitHub Copilot",
+                "copilot",
+                &["SYNARA_COPILOT_CLI", "COPILOT_BINARY_PATH"][..],
+                &[".local/bin/copilot"][..],
+                vec!["--acp".to_string()],
+                vec![("NO_BROWSER", "true")],
             ),
             "antigravity" => (
                 "Antigravity",
@@ -2139,6 +2148,43 @@ pub(crate) fn discover_cursor_models(cwd: &str) -> Result<Value, WsErr> {
     let _ = child.kill();
     let _ = child.wait();
     result
+}
+
+/// Copilot model discovery: the ACP server requires authentication before
+/// session/new, and there is no unauthenticated model-listing command. Until
+/// the user runs `copilot login`, degrade to the documented static catalog so
+/// the picker stays usable and the error at turn time is explicit.
+pub(crate) fn discover_copilot_models(cwd: &str) -> Result<Value, WsErr> {
+    let launch = acp_launch_profile_ex("copilot", "full-access", None, None, &[])
+        .ok_or_else(|| err("Copilot does not support ACP discovery"))?;
+    let binary_missing = std::process::Command::new(&launch.binary)
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| !s.success())
+        .unwrap_or(true);
+    if binary_missing {
+        return Err(err("Copilot CLI is not installed"));
+    }
+    let _ = cwd;
+    // Static catalog: the models Copilot CLI documents, led by `auto` which
+    // delegates the choice to the Copilot service. When authenticated ACP
+    // discovery becomes available this list is replaced by the live one.
+    Ok(json!({
+        "models": [
+            {"slug": "auto", "name": "Auto (Copilot picks)"},
+            {"slug": "gpt-5.6-sol", "name": "GPT-5.6 Sol"},
+            {"slug": "gpt-5.5", "name": "GPT-5.5"},
+            {"slug": "claude-sonnet-4.6", "name": "Claude Sonnet 4.6"},
+            {"slug": "claude-opus-4.6", "name": "Claude Opus 4.6"},
+            {"slug": "gemini-3-pro", "name": "Gemini 3 Pro"}
+        ],
+        "source": "copilot.static",
+        "cached": false,
+        "degraded": true,
+        "degradedReason": "Run `copilot login` to unlock the live model catalog"
+    }))
 }
 
 /// Discover provider-native slash commands advertised by an ACP session.

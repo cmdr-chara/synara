@@ -128,6 +128,7 @@ mod icons {
     pub const P_CURSOR: &[u8] = include_bytes!("../../assets/icons/cursor.svg");
     pub const P_GROK: &[u8] = include_bytes!("../../assets/icons/grok.svg");
     pub const P_PI: &[u8] = include_bytes!("../../assets/icons/pi.svg");
+    pub const P_COPILOT: &[u8] = include_bytes!("../../assets/icons/copilot.svg");
     pub const P_OPENCODE: &[u8] = include_bytes!("../../assets/icons/opencode.svg");
     pub const P_DROID: &[u8] = include_bytes!("../../assets/icons/droid.svg");
     pub const P_DEVIN: &[u8] = include_bytes!("../../assets/icons/devin.svg");
@@ -2113,7 +2114,7 @@ const AUTOM_KINDS: &[&str] = &["Once", "Interval", "Daily", "Weekdays", "Weekly"
 const AUTOM_DAYS: &[&str] = &["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 // Upstream DEFAULT_PROVIDER_ORDER (PROVIDER_DESCRIPTORS order).
-const PROVIDER_ORDER: [&str; 11] = [
+const PROVIDER_ORDER: [&str; 12] = [
     "codex",
     "claudeAgent",
     "cursor",
@@ -2125,6 +2126,7 @@ const PROVIDER_ORDER: [&str; 11] = [
     "devin",
     "devinCloud",
     "omp",
+    "copilot",
 ];
 
 const SETTINGS_SEARCH_ORDER: &[(&str, &str)] = &[
@@ -2201,6 +2203,7 @@ fn provider_icon(provider: &str) -> &'static [u8] {
         "cursor" => icons::P_CURSOR,
         "opencode" => icons::P_OPENCODE,
         "omp" => icons::P_OMP,
+        "copilot" => icons::P_COPILOT,
         "droid" => icons::P_DROID,
         "antigravity" => icons::P_ANTIGRAVITY,
         "grok" => icons::P_GROK,

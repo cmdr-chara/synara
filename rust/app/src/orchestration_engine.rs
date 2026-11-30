@@ -1416,6 +1416,7 @@ pub(crate) fn sanitize_provider_options(value: &Value) -> Value {
         "opencode",
         "pi",
         "omp",
+        "copilot",
     ];
     let mut out = obj.clone();
     let mut changed = false;

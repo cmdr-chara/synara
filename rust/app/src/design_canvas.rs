@@ -18,6 +18,7 @@ use crate::todo::{WsErr, iso_now_ms};
 
 pub const DESIGN_CANVAS_MAX_FRAMES: usize = 48;
 pub const DESIGN_CANVAS_MAX_SOURCE_BYTES: usize = 192 * 1024;
+pub const DESIGN_CANVAS_MAX_ASSETS: usize = 192;
 pub const DESIGN_CANVAS_MAX_LAYERS: usize = 3000;
 pub const DESIGN_CANVAS_MAX_DEPTH: usize = 64;
 pub const DESIGN_CANVAS_MAX_SVG_LAYERS: usize = 1000;
@@ -297,7 +298,7 @@ fn assets_dir() -> PathBuf {
     PathBuf::from(crate::todo::state_dir()).join("design-canvases/assets")
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(bytes);
     digest.iter().map(|b| format!("{b:02x}")).collect()

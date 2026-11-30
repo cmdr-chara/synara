@@ -446,6 +446,29 @@ impl Native {
         // input focused, F drops a frame, R/T insert rect/text layers into
         // the selected frame, V/Escape clear the selection (upstream Paper
         // creation shortcuts).
+        // Paper: ⌘D duplicates the selected layer (canvas only).
+        if m.platform
+            && !m.control
+            && !m.alt
+            && !m.function
+            && self.canvas_open.is_some()
+            && event.keystroke.key.as_str() == "d"
+        {
+            let other_focused = window
+                .focused(cx)
+                .map(|f| f != self.focus_handle)
+                .unwrap_or(false);
+            if !other_focused {
+                if let (Some(lid), Some((wid, pid, fid))) =
+                    (self.canvas_layer_sel.clone(), self.canvas_ids())
+                {
+                    let op = json!({"type": "duplicate", "nodeId": lid});
+                    self.edit_canvas_layer(wid, pid, fid, op, cx);
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         if !m.platform && !m.control && !m.alt && !m.function && self.canvas_open.is_some() {
             let other_focused = window
                 .focused(cx)
@@ -469,6 +492,38 @@ impl Native {
                         self.canvas_tool = if self.canvas_tool == 3 { 0 } else { 3 };
                         cx.notify();
                         return;
+                    }
+                    "backspace" | "delete" if !shift => {
+                        // Paper: Delete removes the selected layer.
+                        if let (Some(lid), Some((wid, pid, fid))) =
+                            (self.canvas_layer_sel.clone(), self.canvas_ids())
+                        {
+                            let op = json!({"type": "delete", "nodeId": lid});
+                            self.edit_canvas_layer(wid, pid, fid, op, cx);
+                            self.canvas_layer_sel = None;
+                            cx.notify();
+                            return;
+                        }
+                    }
+                    "up" | "down" | "left" | "right" => {
+                        // Paper: arrows nudge the selection by 1px, 8 with Shift.
+                        if let (Some((wid, pid, fid)), Some((fx, fy))) = (
+                            self.canvas_ids(),
+                            self.canvas_selection
+                                .clone()
+                                .and_then(|f| self.canvas_frame_pos(&f)),
+                        ) {
+                            let step = if shift { 8.0 } else { 1.0 };
+                            let (dx, dy) = match key {
+                                "up" => (0.0, -step),
+                                "down" => (0.0, step),
+                                "left" => (-step, 0.0),
+                                _ => (step, 0.0),
+                            };
+                            self.move_canvas_frame(wid, pid, fid, fx + dx, fy + dy, cx);
+                            cx.notify();
+                            return;
+                        }
                     }
                     "enter" | "return" if !shift => {
                         // Paper hierarchy navigation: Enter selects the first

@@ -846,6 +846,37 @@ impl Native {
         .detach();
     }
 
+    /// Resolve (workId, pageId, frameId) for the currently selected frame.
+    pub(super) fn canvas_ids(&self) -> Option<(String, String, String)> {
+        let work = self.canvas_open.as_ref()?;
+        let wid = str_at(work, "id").to_string();
+        let fid = self.canvas_selection.clone()?;
+        for page in arr(work, "pages") {
+            for frame in arr(&page, "frames") {
+                if str_at(frame, "id") == fid {
+                    return Some((wid, str_at(&page, "id").to_string(), fid));
+                }
+            }
+        }
+        None
+    }
+
+    /// Current x/y of a frame in the open work.
+    pub(super) fn canvas_frame_pos(&self, frame_id: &str) -> Option<(f64, f64)> {
+        let work = self.canvas_open.as_ref()?;
+        for page in arr(work, "pages") {
+            for frame in arr(&page, "frames") {
+                if str_at(frame, "id") == frame_id {
+                    return Some((
+                        get(frame, "x").as_f64().unwrap_or(0.0),
+                        get(frame, "y").as_f64().unwrap_or(0.0),
+                    ));
+                }
+            }
+        }
+        None
+    }
+
     pub(super) fn canvas_frame_layers(&self, frame_id: &str) -> Option<Value> {
         let work = self.canvas_open.as_ref()?;
         for page in arr(work, "pages") {

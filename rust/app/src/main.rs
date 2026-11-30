@@ -17,6 +17,7 @@ mod beta_import;
 mod beta_operational_issue;
 mod browser_automation;
 mod browser_frame;
+mod canvas_asset_http;
 mod canvas_fonts;
 mod canvas_turn_history;
 mod checkpointing;
@@ -352,6 +353,10 @@ async fn main() {
         .merge(native_ws::router())
         .merge(ws_relay::router())
         .merge(agent_gateway_mcp::router())
+        .route(
+            "/api/canvas-asset/{key}",
+            axum::routing::get(canvas_asset_http::canvas_asset),
+        )
         .route(
             "/api/local-image",
             axum::routing::get(local_image::local_image),

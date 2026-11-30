@@ -871,3 +871,127 @@ fn workspace_root(thread_id: &str) -> Option<String> {
     .ok()
     .flatten()
 }
+
+#[cfg(test)]
+mod roundtrip_tests {
+    /// End-to-end chain: create a work, put a frame, screenshot it — the
+    /// agent's core design loop through the real tool dispatch.
+    #[test]
+    fn screenshot_tool_roundtrip_produces_a_png() {
+        let _env_guard = crate::subagent_threads::INTEGRATION_ENV_LOCK
+            .lock()
+            .unwrap();
+        let unique = format!(
+            "synara-canvas-tool-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        );
+        let home = std::env::temp_dir().join(&unique);
+        std::fs::create_dir_all(home.join("userdata")).unwrap();
+        unsafe {
+            std::env::set_var("SYNARA_HOME", &home);
+            std::env::set_var("SYNARA_DESIGN_CANVAS", "1");
+        }
+
+        let created = super::call_canvas_tool(
+            "synara_create_canvas",
+            &serde_json::json!({"title": "Shot test"}),
+            None,
+        )
+        .expect("create canvas");
+        let work_id = created
+            .get("work")
+            .and_then(|w| w.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .or_else(|| {
+                created
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            })
+            .expect("work id in create response");
+        let page_id = created
+            .get("work")
+            .and_then(|w| w.get("pages"))
+            .and_then(serde_json::Value::as_array)
+            .and_then(|pages| pages.first())
+            .and_then(|p| p.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("page-1")
+            .to_string();
+
+        super::call_canvas_tool(
+            "synara_put_canvas_view",
+            &serde_json::json!({
+                "canvasId": work_id,
+                "pageId": page_id,
+                "frame": {"id": "frame-1", "title": "Login", "x": 0, "y": 0, "width": 320, "height": 240},
+                "html": "<div style=\"display:flex;flex-direction:column;padding:16px;background-color:#ffffff;width:320px;height:240px\"><span>Hello canvas</span></div>",
+            }),
+            None,
+        )
+        .expect("put canvas view");
+
+        let read = super::call_canvas_tool(
+            "synara_read_canvas",
+            &serde_json::json!({"canvasId": work_id}),
+            None,
+        )
+        .expect("read canvas");
+        let frame_id = read
+            .get("work")
+            .and_then(|w| w.get("pages"))
+            .and_then(serde_json::Value::as_array)
+            .and_then(|pages| pages.first())
+            .and_then(|p| p.get("frames"))
+            .and_then(serde_json::Value::as_array)
+            .and_then(|frames| frames.first())
+            .and_then(|f| f.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .expect("frame id after put")
+            .to_string();
+        let shot = super::call_canvas_tool(
+            "synara_screenshot_canvas",
+            &serde_json::json!({
+                "canvasId": work_id,
+                "pageId": page_id,
+                "frameId": frame_id,
+                "scale": 1,
+            }),
+            None,
+        )
+        .expect("screenshot canvas");
+        let png_b64 = shot
+            .get("png")
+            .and_then(serde_json::Value::as_str)
+            .expect("png in response");
+        use base64::Engine as _;
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(png_b64)
+            .expect("valid base64 png");
+        assert_eq!(&png[1..4], b"PNG");
+        assert!(
+            shot.get("width")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0)
+                > 0,
+            "positive width"
+        );
+        assert!(
+            shot.get("height")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0)
+                > 0,
+            "positive height"
+        );
+        unsafe {
+            std::env::remove_var("SYNARA_HOME");
+            std::env::remove_var("SYNARA_DESIGN_CANVAS");
+        }
+        std::fs::remove_dir_all(&home).ok();
+    }
+}

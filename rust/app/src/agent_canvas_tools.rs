@@ -136,6 +136,20 @@ pub(crate) fn canvas_tool_definitions() -> Vec<Value> {
             ),
         ),
         def(
+            "synara_read_design_code",
+            "Export a canvas frame or one layer as React code, with inline styles (format css) or Tailwind classes. Use layerId for a single layer.",
+            schema(
+                json!({
+                    "canvasId": {"type": "string"},
+                    "pageId": {"type": "string"},
+                    "frameId": {"type": "string"},
+                    "layerId": {"type": "string", "description": "Optional layer within the frame."},
+                    "format": {"type": "string", "enum": ["css", "tailwind"], "description": "Inline styles (css, default) or Tailwind classes."},
+                }),
+                &["canvasId", "pageId", "frameId"],
+            ),
+        ),
+        def(
             "synara_find_design_layers",
             "Find layers across a canvas work by tag, text content or style, e.g. every button or everything mentioning Checkout.",
             schema(
@@ -458,6 +472,51 @@ pub(crate) fn call_canvas_tool(
         "synara_read_design_layers" => {
             let work = load_work(arg(args, "canvasId")?).map_err(|e| e.0)?;
             frames_of_work(&work, arg(args, "pageId")?, arg(args, "frameId")?)
+        }
+        "synara_read_design_code" => {
+            let work = load_work(arg(args, "canvasId")?).map_err(|e| e.0)?;
+            let page_id = arg(args, "pageId")?;
+            let frame_id = arg(args, "frameId")?;
+            let page = work
+                .pages
+                .iter()
+                .find(|p| p.id == page_id)
+                .ok_or_else(|| format!("page {page_id} not found"))?;
+            let frame = page
+                .frames
+                .iter()
+                .find(|f| f.id == frame_id)
+                .ok_or_else(|| format!("frame {frame_id} not found"))?;
+            let frame_value = serde_json::to_value(frame)
+                .map_err(|e| format!("frame serialize: {e}"))?;
+            let layer_id = args.get("layerId").and_then(Value::as_str);
+            let format_arg = args
+                .get("format")
+                .and_then(Value::as_str)
+                .unwrap_or("css");
+            if format_arg != "css" && format_arg != "tailwind" {
+                return Err("format must be css or tailwind".to_string());
+            }
+            let title = frame.title.clone();
+            let code = crate::design_canvas_code::canvas_node_to_react(
+                &frame_value,
+                layer_id,
+                format_arg,
+                &title,
+            )
+            .ok_or_else(|| {
+                if let Some(layer) = layer_id {
+                    format!("layer {layer} not found in frame")
+                } else {
+                    "frame produced no exportable output".to_string()
+                }
+            })?;
+            Ok(json!({
+                "code": code,
+                "format": format_arg,
+                "frameId": frame_id,
+                "layerId": layer_id,
+            }))
         }
         "synara_find_design_layers" => {
             let work = load_work(arg(args, "canvasId")?).map_err(|e| e.0)?;

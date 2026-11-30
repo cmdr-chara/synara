@@ -1051,6 +1051,12 @@ impl Native {
                                 }),
                             )
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                // Creation/drawing tools consume canvas clicks
+                                // for their own gesture — they must not also
+                                // steal the selection.
+                                if this.canvas_tool != 0 {
+                                    return;
+                                }
                                 this.canvas_selection = Some(frame_id.clone());
                                 cx.notify();
                             }));

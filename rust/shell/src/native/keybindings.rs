@@ -546,6 +546,27 @@ impl Native {
                 return;
             }
         }
+        // Upstream copy-code: ⌘⇧C copies the frame as JSX/Tailwind source.
+        if m.platform
+            && m.shift
+            && !m.control
+            && !m.alt
+            && !m.function
+            && self.canvas_open.is_some()
+            && event.keystroke.key.as_str() == "c"
+        {
+            let other_focused = window
+                .focused(cx)
+                .map(|f| f != self.focus_handle)
+                .unwrap_or(false);
+            if !other_focused {
+                if let Some((wid, pid, fid)) = self.canvas_ids() {
+                    self.copy_canvas_code(wid, pid, fid, cx);
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         // Paper: ⌘C copies the selected layer as HTML source.
         if m.platform
             && !m.control

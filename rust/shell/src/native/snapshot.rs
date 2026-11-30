@@ -830,6 +830,50 @@ impl Native {
         self.edit_canvas_layer_quiet(work_id, page_id, frame_id, operation, cx);
     }
 
+    /// Upstream copy-code: export the frame as JSX source and put it on
+    /// the clipboard (canvas.read_design_code with the tailwind format).
+    pub(super) fn copy_canvas_code(
+        &mut self,
+        work_id: String,
+        page_id: String,
+        frame_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let cell = self.client.clone();
+        cx.spawn(async move |_this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let c2 = cell.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&c2) })
+                .await;
+            if let Some(client) = client {
+                let payload = json!({
+                    "workId": work_id,
+                    "pageId": page_id,
+                    "frameId": frame_id,
+                    "format": "tailwind",
+                });
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { client.call("canvas.read_design_code", payload) })
+                    .await;
+                if let Some(value) = result {
+                    let code = value
+                        .get("code")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    if let Some(code) = code {
+                        cx.update(|cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(code));
+                        });
+                    }
+                }
+            }
+            anyhow::Ok(())
+        })
+        .detach();
+    }
+
     /// Paper pen tool: commit the collected anchors as an SVG polyline
     /// layer in the selected frame, normalized to the stroke bounding box.
     pub(super) fn commit_canvas_pen(&mut self, cx: &mut Context<Self>) {

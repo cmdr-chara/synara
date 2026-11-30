@@ -446,6 +446,69 @@ impl Native {
         // input focused, F drops a frame, R/T insert rect/text layers into
         // the selected frame, V/Escape clear the selection (upstream Paper
         // creation shortcuts).
+        // Paper: ⌘⌥L/T/R/J set text alignment on the selected layer.
+        if m.platform
+            && !m.control
+            && m.alt
+            && !m.function
+            && self.canvas_open.is_some()
+            && matches!(event.keystroke.key.as_str(), "l" | "t" | "r" | "j")
+        {
+            let other_focused = window
+                .focused(cx)
+                .map(|f| f != self.focus_handle)
+                .unwrap_or(false);
+            if !other_focused {
+                if let (Some(lid), Some((wid, pid, fid))) =
+                    (self.canvas_layer_sel.clone(), self.canvas_ids())
+                {
+                    let align = match event.keystroke.key.as_str() {
+                        "l" => "left",
+                        "t" => "center",
+                        "r" => "right",
+                        _ => "justify",
+                    };
+                    if let Some(layers) = self.canvas_frame_layers(&fid) {
+                        if let Some(node) = layers
+                            .get("nodes")
+                            .and_then(Value::as_array)
+                            .and_then(|ns| {
+                                ns.iter()
+                                    .find(|n| {
+                                        n.get("id").and_then(Value::as_str) == Some(lid.as_str())
+                                    })
+                                    .cloned()
+                            })
+                        {
+                            let style = node
+                                .get("attributes")
+                                .and_then(|a| a.get("style"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            let mut decls: Vec<String> = style
+                                .split(';')
+                                .map(str::trim)
+                                .filter(|d| !d.is_empty())
+                                .filter(|d| !d.to_ascii_lowercase().starts_with("text-align"))
+                                .map(str::to_string)
+                                .collect();
+                            decls.push(format!("text-align:{align}"));
+                            let op = json!({
+                                "type": "set_attributes",
+                                "nodeId": lid,
+                                "attributes": {"style": decls.join(";")},
+                            });
+                            self.edit_canvas_layer(wid, pid, fid, op, cx);
+                            cx.notify();
+                            return;
+                        }
+                    }
+                }
+                cx.notify();
+                return;
+            }
+        }
         // Paper: ⌘B/⌘I/⌘U toggle bold/italic/underline on the selected layer.
         if m.platform
             && !m.control
@@ -871,6 +934,73 @@ impl Native {
                             self.canvas_layer_sel = None;
                             cx.notify();
                             return;
+                        }
+                    }
+                    "n" if !m.platform && !m.alt => {
+                        // Paper: N steps frame selection forward, ⇧N backward.
+                        if let Some(work) = self.canvas_open.clone() {
+                            let mut ids: Vec<String> = Vec::new();
+                            if let Some(pages) = work.get("pages").and_then(Value::as_array) {
+                                for page in pages {
+                                    if let Some(frames) =
+                                        page.get("frames").and_then(Value::as_array)
+                                    {
+                                        for frame in frames {
+                                            if let Some(id) =
+                                                frame.get("id").and_then(Value::as_str)
+                                            {
+                                                ids.push(id.to_string());
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if !ids.is_empty() {
+                                let cur = self
+                                    .canvas_selection
+                                    .as_ref()
+                                    .and_then(|s| ids.iter().position(|i| i == s));
+                                let next = match cur {
+                                    Some(i) => {
+                                        let len = ids.len() as i64;
+                                        let step = if shift { -1i64 } else { 1i64 };
+                                        ((i as i64 + step).rem_euclid(len)) as usize
+                                    }
+                                    None => 0,
+                                };
+                                self.canvas_selection = Some(ids[next].clone());
+                                self.canvas_layer_sel = None;
+                                cx.notify();
+                                return;
+                            }
+                        }
+                    }
+                    "pageup" | "pagedown" if !m.platform => {
+                        // Paper: PageUp/PageDown cycle the work's pages.
+                        if let Some(work) = self.canvas_open.clone() {
+                            if let Some(pages) = work.get("pages").and_then(Value::as_array) {
+                                let ids: Vec<String> = pages
+                                    .iter()
+                                    .filter_map(|p| {
+                                        p.get("id").and_then(Value::as_str).map(str::to_string)
+                                    })
+                                    .collect();
+                                if ids.len() > 1 {
+                                    let cur = self
+                                        .canvas_page_sel
+                                        .as_ref()
+                                        .and_then(|s| ids.iter().position(|i| i == s))
+                                        .unwrap_or(0);
+                                    let len = ids.len() as i64;
+                                    let step = if key == "pagedown" { 1i64 } else { -1i64 };
+                                    let next = ((cur as i64 + step).rem_euclid(len)) as usize;
+                                    self.canvas_page_sel = Some(ids[next].clone());
+                                    self.canvas_selection = None;
+                                    self.canvas_layer_sel = None;
+                                    cx.notify();
+                                    return;
+                                }
+                            }
                         }
                     }
                     "up" | "down" | "left" | "right" => {

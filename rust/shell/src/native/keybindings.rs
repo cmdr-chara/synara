@@ -470,7 +470,33 @@ impl Native {
                         cx.notify();
                         return;
                     }
+                    "enter" | "return" if !shift => {
+                        // Paper hierarchy navigation: Enter selects the first
+                        // child of the current layer.
+                        if let (Some(lid), Some(fid)) =
+                            (self.canvas_layer_sel.clone(), self.canvas_selection.clone())
+                        {
+                            if let Some(next) = self.canvas_layer_child(&fid, &lid) {
+                                self.canvas_layer_sel = Some(next);
+                                cx.notify();
+                                return;
+                            }
+                        }
+                    }
                     "v" | "escape" if !shift => {
+                        // Escape climbs to the parent layer first; only when
+                        // already at the top does it clear the selection.
+                        if key != "v" {
+                            if let (Some(lid), Some(fid)) =
+                                (self.canvas_layer_sel.clone(), self.canvas_selection.clone())
+                            {
+                                if let Some(parent) = self.canvas_layer_parent(&fid, &lid) {
+                                    self.canvas_layer_sel = Some(parent);
+                                    cx.notify();
+                                    return;
+                                }
+                            }
+                        }
                         if self.canvas_selection.is_some() || self.canvas_layer_sel.is_some() {
                             self.canvas_selection = None;
                             self.canvas_layer_sel = None;

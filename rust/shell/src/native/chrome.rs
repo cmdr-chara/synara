@@ -946,9 +946,22 @@ impl Native {
                         let layer_clicker: super::canvas_render::LayerClickHandler =
                             std::rc::Rc::new({
                                 let ent = cx.entity();
-                                move |lid: String, _w, cx_app| {
+                                let layers_for_click = layers.clone();
+                                move |lid: String, deep: bool, _w, cx_app| {
+                                    // Paper selection semantics: plain click
+                                    // selects the top-level layer inside the
+                                    // frame; ⌘/ctrl-click deep-selects the
+                                    // nested hit layer.
+                                    let target = if deep {
+                                        lid.clone()
+                                    } else {
+                                        super::canvas_render::root_ancestor(
+                                            &layers_for_click,
+                                            &lid,
+                                        )
+                                    };
                                     let _ = ent.update(cx_app, |this, cx| {
-                                        this.canvas_layer_sel = Some(lid.clone());
+                                        this.canvas_layer_sel = Some(target.clone());
                                         cx.notify();
                                     });
                                 }

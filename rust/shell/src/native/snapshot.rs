@@ -846,6 +846,28 @@ impl Native {
         .detach();
     }
 
+    pub(super) fn canvas_frame_layers(&self, frame_id: &str) -> Option<Value> {
+        let work = self.canvas_open.as_ref()?;
+        for page in arr(work, "pages") {
+            for frame in arr(&page, "frames") {
+                if str_at(frame, "id") == frame_id {
+                    return Some(get(frame, "layers").clone());
+                }
+            }
+        }
+        None
+    }
+
+    pub(super) fn canvas_layer_parent(&self, frame_id: &str, layer_id: &str) -> Option<String> {
+        let layers = self.canvas_frame_layers(frame_id)?;
+        super::canvas_render::layer_parent(&layers, layer_id)
+    }
+
+    pub(super) fn canvas_layer_child(&self, frame_id: &str, layer_id: &str) -> Option<String> {
+        let layers = self.canvas_frame_layers(frame_id)?;
+        super::canvas_render::layer_first_child(&layers, layer_id)
+    }
+
     /// Paper-style keyboard creation: F drops a new blank frame on the
     /// current page at a cascading offset, R/T insert a rectangle or text
     /// layer into the selected frame (upstream Paper creation shortcuts).

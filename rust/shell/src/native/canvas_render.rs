@@ -278,7 +278,87 @@ pub fn render_layers_with_assets(
 /// Click handler invoked with the layer id when a layer is clicked in the
 /// canvas surface. Passed down from the view so the pure renderer stays
 /// free of gpui context plumbing.
-pub type LayerClickHandler = std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub type LayerClickHandler = std::rc::Rc<dyn Fn(String, bool, &mut Window, &mut App)>;
+
+/// Walk the layer forest upward from `id` and return its top-level root
+/// ancestor (the direct child of the frame root list). Falls back to `id`
+/// itself when it already is a root or the chain is broken.
+pub fn root_ancestor(layers: &Value, id: &str) -> String {
+    let nodes = layers.get("nodes").and_then(Value::as_array);
+    let roots: Vec<&str> = layers
+        .get("roots")
+        .and_then(Value::as_array)
+        .map(|r| r.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if roots.contains(&id) {
+        return id.to_string();
+    }
+    let Some(nodes) = nodes else { return id.to_string() };
+    let parent_of = |needle: &str| -> Option<String> {
+        for node in nodes {
+            if node.get("type").and_then(Value::as_str) != Some("element") {
+                continue;
+            }
+            let nid = node.get("id").and_then(Value::as_str).unwrap_or("");
+            let children = node
+                .get("children")
+                .and_then(Value::as_array)
+                .map(|c| c.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+                .unwrap_or_default();
+            if children.contains(&needle) {
+                return Some(nid.to_string());
+            }
+        }
+        None
+    };
+    let mut cur = id.to_string();
+    for _ in 0..64 {
+        if roots.iter().any(|r| *r == cur) {
+            return cur;
+        }
+        match parent_of(&cur) {
+            Some(p) => cur = p,
+            None => return id.to_string(),
+        }
+    }
+    cur
+}
+
+/// Parent of a layer in the forest, if any.
+pub fn layer_parent(layers: &Value, id: &str) -> Option<String> {
+    let nodes = layers.get("nodes").and_then(Value::as_array)?;
+    for node in nodes {
+        if node.get("type").and_then(Value::as_str) != Some("element") {
+            continue;
+        }
+        let nid = node.get("id").and_then(Value::as_str).unwrap_or("");
+        let children = node
+            .get("children")
+            .and_then(Value::as_array)
+            .map(|c| c.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+            .unwrap_or_default();
+        if children.contains(&id) {
+            return Some(nid.to_string());
+        }
+    }
+    None
+}
+
+/// First child of an element layer, if any.
+pub fn layer_first_child(layers: &Value, id: &str) -> Option<String> {
+    let nodes = layers.get("nodes").and_then(Value::as_array)?;
+    for node in nodes {
+        if node.get("id").and_then(Value::as_str) == Some(id) {
+            return node
+                .get("children")
+                .and_then(Value::as_array)
+                .and_then(|c| c.first())
+                .and_then(Value::as_str)
+                .map(str::to_string);
+        }
+    }
+    None
+}
 
 pub fn render_layers_scaled(
     layers: &Value,
@@ -364,7 +444,11 @@ fn wrap_layer_click(el: gpui_kit::gpui::Div, id: &str, rcx: &RenderCtx) -> AnyEl
                 format!("cl-{lid}").into(),
             ))
             .cursor_pointer()
-            .on_click(move |_ev, _w, cx| cb(lid.clone(), _w, cx))
+            .on_click(move |ev, _w, cx| {
+                let m = ev.modifiers();
+                let deep = m.platform || m.control;
+                cb(lid.clone(), deep, _w, cx)
+            })
             .into_any_element();
     }
     el.into_any_element()

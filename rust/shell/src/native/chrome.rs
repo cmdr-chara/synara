@@ -697,13 +697,73 @@ impl Native {
                         )
                         .child(zoom_btn("+", 0.25, "design-zoom-in")),
                 );
+                // Page switcher: upstream shows one page at a time; single-page
+                // works skip the tab strip entirely.
+                let pages_for_tabs = arr(&work, "pages");
+                if pages_for_tabs.len() > 1 {
+                    let mut tabs = h_flex().w_full().gap_1().items_center();
+                    let first_id = pages_for_tabs
+                        .first()
+                        .map(|p| str_at(p, "id").to_string())
+                        .unwrap_or_default();
+                    let current = self
+                        .canvas_page_sel
+                        .clone()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(first_id);
+                    for page in pages_for_tabs.iter() {
+                        let pid = str_at(page, "id").to_string();
+                        let title = {
+                            let t = str_at(page, "title").to_string();
+                            if t.is_empty() { "Page".to_string() } else { t }
+                        };
+                        let active = pid == current;
+                        let mut tab = div()
+                            .id(gpui::ElementId::Name(format!("design-page-{pid}").into()))
+                            .cursor_pointer()
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .text_size(px(11.))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.canvas_page_sel = Some(pid.clone());
+                                cx.notify();
+                            }))
+                            .child(title);
+                        tab = if active {
+                            tab.bg(theme.accent).text_color(theme.accent_foreground)
+                        } else {
+                            tab.text_color(theme.muted_foreground)
+                        };
+                        tabs = tabs.child(tab);
+                    }
+                    design_area = design_area.child(tabs);
+                }
+                let pan = self.canvas_pan;
                 let mut max_x: f32 = 0.0;
                 let mut max_y: f32 = 0.0;
                 let zoom2 = zoom;
                 let mut surface = div()
                     .relative()
                     .flex()
+                    .on_mouse_down(
+                        gpui::MouseButton::Middle,
+                        cx.listener(|this, ev: &gpui::MouseDownEvent, _w, cx| {
+                            let mx: f32 = ev.position.x.into();
+                            let my: f32 = ev.position.y.into();
+                            this.canvas_pan_drag =
+                                Some((mx, my, this.canvas_pan.0, this.canvas_pan.1));
+                            cx.notify();
+                        }),
+                    )
                     .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, _w, cx| {
+                        if let Some((sx, sy, px0, py0)) = this.canvas_pan_drag {
+                            let mx: f32 = ev.position.x.into();
+                            let my: f32 = ev.position.y.into();
+                            this.canvas_pan = (px0 + (mx - sx) / zoom2, py0 + (my - sy) / zoom2);
+                            cx.notify();
+                            return;
+                        }
                         if let Some((fid, pid, sx, sy, ox, oy, dx, dy)) = this.canvas_drag.clone() {
                             let mx: f32 = ev.position.x.into();
                             let my: f32 = ev.position.y.into();
@@ -715,6 +775,14 @@ impl Native {
                             }
                         }
                     }))
+                    .on_mouse_up(
+                        gpui::MouseButton::Middle,
+                        cx.listener(|this, _ev: &gpui::MouseUpEvent, _w, cx| {
+                            if this.canvas_pan_drag.take().is_some() {
+                                cx.notify();
+                            }
+                        }),
+                    )
                     .on_mouse_up(
                         gpui::MouseButton::Left,
                         cx.listener(|this, _ev: &gpui::MouseUpEvent, _w, cx| {
@@ -737,7 +805,23 @@ impl Native {
                             }
                         }),
                     );
+                let pages_arr = arr(&work, "pages");
+                let active_page: Option<String> = if pages_arr.len() > 1 {
+                    let sel = self.canvas_page_sel.clone();
+                    let first = pages_arr
+                        .first()
+                        .map(|p| str_at(p, "id").to_string())
+                        .unwrap_or_default();
+                    Some(sel.filter(|s| !s.is_empty()).unwrap_or(first))
+                } else {
+                    None
+                };
                 for page in arr(&work, "pages") {
+                    if let Some(ap) = &active_page {
+                        if str_at(page, "id") != ap {
+                            continue;
+                        }
+                    }
                     for frame in arr(page, "frames") {
                         let frame_title = str_at(frame, "title").to_string();
                         let fw = get(frame, "width").as_f64().unwrap_or(375.0) as f32;
@@ -836,8 +920,8 @@ impl Native {
                         surface = surface.child(
                             div()
                                 .absolute()
-                                .left(px(fx * zoom))
-                                .top(px(fy * zoom))
+                                .left(px((fx + pan.0) * zoom))
+                                .top(px((fy + pan.1) * zoom))
                                 .child(
                                     v_flex()
                                         .gap_1()

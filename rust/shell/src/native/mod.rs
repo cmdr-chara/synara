@@ -1538,6 +1538,12 @@ pub struct Native {
     /// Live frame drag: origin mouse position (window px), the frame's
     /// original canvas position and the current unzoomed delta.
     pub(super) canvas_drag: Option<(String, String, f32, f32, f32, f32, f32, f32)>,
+    /// Viewport pan offset in design units; middle-drag on the canvas moves it.
+    pub(super) canvas_pan: (f32, f32),
+    /// (start mouse x, y, pan x, pan y) while a pan drag is active.
+    pub(super) canvas_pan_drag: Option<(f32, f32, f32, f32)>,
+    /// Selected page when a work has several; None shows the first.
+    pub(super) canvas_page_sel: Option<String>,
     pub(super) canvas_loading: bool,
     view_terminal: bool,
     /// Browser panel: embedded webview for dev-server preview.
@@ -3622,6 +3628,9 @@ impl Native {
                 canvas_comment_sel: None,
                 canvas_comment_input: None,
                 canvas_drag: None,
+                canvas_pan: (0.0, 0.0),
+                canvas_pan_drag: None,
+                canvas_page_sel: None,
                 canvas_loading: false,
                 view_terminal: false,
                 view_browser: false,

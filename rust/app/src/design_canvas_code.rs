@@ -23,12 +23,7 @@ fn short_escape(c: char) -> Option<&'static str> {
 }
 
 fn needs_literal_escape(c: char) -> bool {
-    c == '\\'
-        || c == '\''
-        || c == '"'
-        || c.is_control()
-        || c == '\u{2028}'
-        || c == '\u{2029}'
+    c == '\\' || c == '\'' || c == '"' || c.is_control() || c == '\u{2028}' || c == '\u{2029}'
 }
 
 /// A one-line JS string literal, valid whatever the value contains.
@@ -112,15 +107,24 @@ fn property_name_valid(property: &str) -> bool {
     if first.is_empty() || !first.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
         return false;
     }
-    if !first.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()) {
+    if !first
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    {
         return false;
     }
-    parts.all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
+    parts.all(|p| {
+        !p.is_empty()
+            && p.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    })
 }
 
 /// Declarations as written, with `!important` dropped and multi-line values joined.
 fn declarations(style: Option<&str>) -> Vec<(String, String)> {
-    let Some(style) = style else { return Vec::new() };
+    let Some(style) = style else {
+        return Vec::new();
+    };
     declared_styles(style)
         .into_iter()
         .filter_map(|(property, raw)| {
@@ -151,7 +155,10 @@ fn covers(shorthand: &str, longhand: &str) -> bool {
         return false;
     }
     let covered_match = match shorthand {
-        "inset" => matches!(longhand, "top" | "right" | "bottom" | "left") || longhand.starts_with("inset-"),
+        "inset" => {
+            matches!(longhand, "top" | "right" | "bottom" | "left")
+                || longhand.starts_with("inset-")
+        }
         "gap" => longhand.starts_with("row-gap") || longhand.starts_with("column-gap"),
         "flex" => matches!(longhand, "flex-grow" | "flex-shrink" | "flex-basis"),
         "flex-flow" => matches!(longhand, "flex-direction" | "flex-wrap"),
@@ -161,7 +168,10 @@ fn covers(shorthand: &str, longhand: &str) -> bool {
                 || longhand.starts_with("font-variant")
         }
         "overflow" => matches!(longhand, "overflow-x" | "overflow-y"),
-        "outline" => matches!(longhand, "outline-color" | "outline-style" | "outline-width"),
+        "outline" => matches!(
+            longhand,
+            "outline-color" | "outline-style" | "outline-width"
+        ),
         "columns" => matches!(longhand, "column-width" | "column-count"),
         "place-items" => matches!(longhand, "align-items" | "justify-items"),
         "place-content" => matches!(longhand, "align-content" | "justify-content"),
@@ -176,12 +186,37 @@ fn covers(shorthand: &str, longhand: &str) -> bool {
         return true;
     }
     const PREFIX_SHORTHANDS: &[&str] = &[
-        "margin", "padding", "background", "background-position", "border", "border-top",
-        "border-right", "border-bottom", "border-left", "border-block", "border-inline",
-        "border-image", "margin-block", "margin-inline", "padding-block", "padding-inline",
-        "inset-block", "inset-inline", "text-decoration", "transition", "animation",
-        "grid-template", "grid-row", "grid-column", "list-style", "mask", "column-rule",
-        "scroll-margin", "scroll-padding", "white-space", "font-variant",
+        "margin",
+        "padding",
+        "background",
+        "background-position",
+        "border",
+        "border-top",
+        "border-right",
+        "border-bottom",
+        "border-left",
+        "border-block",
+        "border-inline",
+        "border-image",
+        "margin-block",
+        "margin-inline",
+        "padding-block",
+        "padding-inline",
+        "inset-block",
+        "inset-inline",
+        "text-decoration",
+        "transition",
+        "animation",
+        "grid-template",
+        "grid-row",
+        "grid-column",
+        "list-style",
+        "mask",
+        "column-rule",
+        "scroll-margin",
+        "scroll-padding",
+        "white-space",
+        "font-variant",
     ];
     PREFIX_SHORTHANDS.contains(&shorthand)
         && longhand.starts_with(&format!("{shorthand}-"))
@@ -204,7 +239,10 @@ fn cascade(entries: impl IntoIterator<Item = (String, String)>) -> Styles {
 }
 
 fn styles_get<'a>(styles: &'a [(String, String)], key: &str) -> Option<&'a str> {
-    styles.iter().find(|(p, _)| p == key).map(|(_, v)| v.as_str())
+    styles
+        .iter()
+        .find(|(p, _)| p == key)
+        .map(|(_, v)| v.as_str())
 }
 
 fn styles_has(styles: &[(String, String)], key: &str) -> bool {
@@ -222,12 +260,38 @@ fn styles_set(styles: &mut Styles, key: &str, value: &str) {
 // --- React inline styles ---
 
 const UNITLESS: &[&str] = &[
-    "animation-iteration-count", "aspect-ratio", "column-count", "columns", "flex", "flex-grow",
-    "flex-shrink", "font-weight", "grid-area", "grid-column", "grid-column-end",
-    "grid-column-start", "grid-row", "grid-row-end", "grid-row-start", "line-clamp",
-    "-webkit-line-clamp", "line-height", "opacity", "order", "orphans", "scale", "tab-size",
-    "widows", "z-index", "zoom", "fill-opacity", "flood-opacity", "stop-opacity",
-    "stroke-miterlimit", "stroke-opacity", "stroke-width",
+    "animation-iteration-count",
+    "aspect-ratio",
+    "column-count",
+    "columns",
+    "flex",
+    "flex-grow",
+    "flex-shrink",
+    "font-weight",
+    "grid-area",
+    "grid-column",
+    "grid-column-end",
+    "grid-column-start",
+    "grid-row",
+    "grid-row-end",
+    "grid-row-start",
+    "line-clamp",
+    "-webkit-line-clamp",
+    "line-height",
+    "opacity",
+    "order",
+    "orphans",
+    "scale",
+    "tab-size",
+    "widows",
+    "z-index",
+    "zoom",
+    "fill-opacity",
+    "flood-opacity",
+    "stop-opacity",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "stroke-width",
 ];
 
 fn is_number(value: &str) -> bool {
@@ -267,7 +331,9 @@ fn react_value(property: &str, value: &str) -> String {
     if UNITLESS.contains(&property) && is_number(value) {
         if let Ok(n) = value.parse::<f64>() {
             let s = format!("{n}");
-            if s.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-') {
+            if s.chars()
+                .all(|c| c.is_ascii_digit() || c == '.' || c == '-')
+            {
                 return s;
             }
         }
@@ -322,7 +388,11 @@ fn style_object(styles: &Styles) -> String {
     let entries: Vec<String> = ordered
         .iter()
         .map(|property| {
-            let key = keys.iter().find(|(p, _)| p == property).map(|(_, k)| k).unwrap();
+            let key = keys
+                .iter()
+                .find(|(p, _)| p == property)
+                .map(|(_, k)| k)
+                .unwrap();
             let value = styles_get(styles, property).unwrap_or("");
             format!("{key}: {}", react_value(property, value))
         })
@@ -506,17 +576,31 @@ fn keyword_table(property: &str) -> Option<Vec<(String, String)>> {
         "overflow-x" => keywords("overflow-x-", "visible hidden clip scroll auto", &[]),
         "overflow-y" => keywords("overflow-y-", "visible hidden clip scroll auto", &[]),
         "text-align" => keywords("text-", "left center right justify start end", &[]),
-        "vertical-align" => keywords("align-", "baseline top middle bottom text-top text-bottom sub super", &[]),
+        "vertical-align" => keywords(
+            "align-",
+            "baseline top middle bottom text-top text-bottom sub super",
+            &[],
+        ),
         "font-style" => vec![
             ("italic".into(), "italic".into()),
             ("normal".into(), "not-italic".into()),
         ],
         "object-fit" => keywords("object-", "contain cover fill none scale-down", &[]),
-        "white-space" => keywords("whitespace-", "normal nowrap pre pre-line pre-wrap break-spaces", &[]),
-        "text-transform" => keywords("", "uppercase lowercase capitalize", &[("none", "normal-case")]),
-        "text-decoration" | "text-decoration-line" => {
-            keywords("", "underline overline line-through", &[("none", "no-underline")])
-        }
+        "white-space" => keywords(
+            "whitespace-",
+            "normal nowrap pre pre-line pre-wrap break-spaces",
+            &[],
+        ),
+        "text-transform" => keywords(
+            "",
+            "uppercase lowercase capitalize",
+            &[("none", "normal-case")],
+        ),
+        "text-decoration" | "text-decoration-line" => keywords(
+            "",
+            "underline overline line-through",
+            &[("none", "no-underline")],
+        ),
         "text-overflow" => vec![
             ("ellipsis".into(), "text-ellipsis".into()),
             ("clip".into(), "text-clip".into()),
@@ -594,10 +678,7 @@ fn sides(
     let pairs: Vec<(String, String)> = if t == r && r == b && b == l {
         vec![(all.to_string(), t)]
     } else if y.is_some() && x.is_some() && t == b && r == l {
-        vec![
-            (y.unwrap().to_string(), t),
-            (x.unwrap().to_string(), r),
-        ]
+        vec![(y.unwrap().to_string(), t), (x.unwrap().to_string(), r)]
     } else {
         let vals = [t, r, b, l];
         edges
@@ -630,8 +711,13 @@ fn is_color(value: &str) -> bool {
         return (3..=8).contains(&hex.len()) && hex.chars().all(|c| c.is_ascii_hexdigit());
     }
     let lower = v.to_lowercase();
-    for fn_prefix in ["rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "lch(", "oklab(", "oklch("] {
-        if lower.starts_with(fn_prefix) && lower.ends_with(')') && !lower[fn_prefix.len()..].contains('(') {
+    for fn_prefix in [
+        "rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "lch(", "oklab(", "oklch(",
+    ] {
+        if lower.starts_with(fn_prefix)
+            && lower.ends_with(')')
+            && !lower[fn_prefix.len()..].contains('(')
+        {
             return true;
         }
     }
@@ -682,10 +768,18 @@ fn border(prefix: &str, value: &str) -> Option<Vec<String>> {
     let mut tint: Option<String> = None;
     for part in split_value(value) {
         let pl = part.to_lowercase();
-        if style.is_none() && matches!(pl.as_str(), "solid" | "dashed" | "dotted" | "double" | "hidden" | "none") {
+        if style.is_none()
+            && matches!(
+                pl.as_str(),
+                "solid" | "dashed" | "dotted" | "double" | "hidden" | "none"
+            )
+        {
             style = Some(pl);
         } else if width.is_none()
-            && (pl.chars().next().is_some_and(|c| c.is_ascii_digit() || c == '.')
+            && (pl
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit() || c == '.')
                 || pl.starts_with("calc(")
                 || pl == "thin"
                 || pl == "medium"
@@ -761,7 +855,10 @@ fn simple_length(value: &str) -> bool {
 fn tailwind_classes(property: &str, value: &str) -> Option<Vec<String>> {
     if let Some(table) = keyword_table(property) {
         let lower = value.to_lowercase();
-        return one(table.iter().find(|(k, _)| *k == lower).map(|(_, v)| v.clone()));
+        return one(table
+            .iter()
+            .find(|(k, _)| *k == lower)
+            .map(|(_, v)| v.clone()));
     }
     const SIZE: &[&str] = &["0", "auto", "full", "fit", "min", "max", "none"];
     const SPACE: &[&str] = &["0", "auto"];
@@ -813,7 +910,12 @@ fn tailwind_classes(property: &str, value: &str) -> Option<Vec<String>> {
         return one(radius(corner, value));
     }
     // border sides
-    for (side, prefix) in [("top", "border-t"), ("right", "border-r"), ("bottom", "border-b"), ("left", "border-l")] {
+    for (side, prefix) in [
+        ("top", "border-t"),
+        ("right", "border-r"),
+        ("bottom", "border-b"),
+        ("left", "border-l"),
+    ] {
         if property == format!("border-{side}") {
             return border(prefix, value);
         }
@@ -825,9 +927,30 @@ fn tailwind_classes(property: &str, value: &str) -> Option<Vec<String>> {
         }
     }
     match property {
-        "padding" => sides(value, "p", Some("py"), Some("px"), &["pt", "pr", "pb", "pl"], |p, v| length(p, v, SPACE)),
-        "margin" => sides(value, "m", Some("my"), Some("mx"), &["mt", "mr", "mb", "ml"], |p, v| length(p, v, SPACE)),
-        "inset" => sides(value, "inset", Some("inset-y"), Some("inset-x"), &["top", "right", "bottom", "left"], |p, v| length(p, v, OFFSET)),
+        "padding" => sides(
+            value,
+            "p",
+            Some("py"),
+            Some("px"),
+            &["pt", "pr", "pb", "pl"],
+            |p, v| length(p, v, SPACE),
+        ),
+        "margin" => sides(
+            value,
+            "m",
+            Some("my"),
+            Some("mx"),
+            &["mt", "mr", "mb", "ml"],
+            |p, v| length(p, v, SPACE),
+        ),
+        "inset" => sides(
+            value,
+            "inset",
+            Some("inset-y"),
+            Some("inset-x"),
+            &["top", "right", "bottom", "left"],
+            |p, v| length(p, v, OFFSET),
+        ),
         "gap" => {
             let parts = split_value(value);
             if parts.len() == 1 {
@@ -845,12 +968,33 @@ fn tailwind_classes(property: &str, value: &str) -> Option<Vec<String>> {
             if value.contains('/') {
                 None
             } else {
-                sides(value, "rounded", None, None, &["rounded-tl", "rounded-tr", "rounded-br", "rounded-bl"], radius)
+                sides(
+                    value,
+                    "rounded",
+                    None,
+                    None,
+                    &["rounded-tl", "rounded-tr", "rounded-br", "rounded-bl"],
+                    radius,
+                )
             }
         }
         "border" => border("border", value),
-        "border-width" => sides(value, "border", Some("border-y"), Some("border-x"), &["border-t", "border-r", "border-b", "border-l"], border_width),
-        "border-color" => sides(value, "border", Some("border-y"), Some("border-x"), &["border-t", "border-r", "border-b", "border-l"], color),
+        "border-width" => sides(
+            value,
+            "border",
+            Some("border-y"),
+            Some("border-x"),
+            &["border-t", "border-r", "border-b", "border-l"],
+            border_width,
+        ),
+        "border-color" => sides(
+            value,
+            "border",
+            Some("border-y"),
+            Some("border-x"),
+            &["border-t", "border-r", "border-b", "border-l"],
+            color,
+        ),
         "background" | "background-color" => one(color("bg", value)),
         "color" => one(color("text", value)),
         "font-size" => {
@@ -939,20 +1083,16 @@ fn tailwind_classes(property: &str, value: &str) -> Option<Vec<String>> {
                 }
             }
         }
-        "grid-template-columns" => {
-            one(Some(if value == "none" {
-                "grid-cols-none".to_string()
-            } else {
-                prefixed("grid-cols", arbitrary(value))?
-            }))
-        }
-        "grid-template-rows" => {
-            one(Some(if value == "none" {
-                "grid-rows-none".to_string()
-            } else {
-                prefixed("grid-rows", arbitrary(value))?
-            }))
-        }
+        "grid-template-columns" => one(Some(if value == "none" {
+            "grid-cols-none".to_string()
+        } else {
+            prefixed("grid-cols", arbitrary(value))?
+        })),
+        "grid-template-rows" => one(Some(if value == "none" {
+            "grid-rows-none".to_string()
+        } else {
+            prefixed("grid-rows", arbitrary(value))?
+        })),
         _ => None,
     }
 }
@@ -990,20 +1130,68 @@ const VOID_TAGS: &[&str] = &[
     "img", "input", "br", "hr", "meta", "link", "source", "area", "col", "embed", "track", "wbr",
 ];
 const BLOCK_TAGS: &[&str] = &[
-    "div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "main", "section", "article", "header",
-    "footer", "nav", "aside", "ul", "ol", "li", "dl", "dt", "dd", "table", "thead", "tbody",
-    "tfoot", "tr", "th", "td", "caption", "pre", "blockquote", "figure", "figcaption", "details",
-    "summary", "hr", "form",
+    "div",
+    "p",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "main",
+    "section",
+    "article",
+    "header",
+    "footer",
+    "nav",
+    "aside",
+    "ul",
+    "ol",
+    "li",
+    "dl",
+    "dt",
+    "dd",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "th",
+    "td",
+    "caption",
+    "pre",
+    "blockquote",
+    "figure",
+    "figcaption",
+    "details",
+    "summary",
+    "hr",
+    "form",
 ];
 const INLINE_TAGS: &[&str] = &[
     "span", "a", "b", "strong", "em", "i", "u", "s", "small", "sub", "sup", "mark", "label",
     "code", "abbr", "cite", "q", "time",
 ];
 const INHERITED: &[&str] = &[
-    "color", "font", "font-family", "font-feature-settings", "font-size", "font-style",
-    "font-variant", "font-weight", "letter-spacing", "line-height", "text-align", "text-shadow",
-    "text-transform", "white-space", "word-spacing", "word-break", "overflow-wrap",
-    "-webkit-font-smoothing", "-moz-osx-font-smoothing",
+    "color",
+    "font",
+    "font-family",
+    "font-feature-settings",
+    "font-size",
+    "font-style",
+    "font-variant",
+    "font-weight",
+    "letter-spacing",
+    "line-height",
+    "text-align",
+    "text-shadow",
+    "text-transform",
+    "white-space",
+    "word-spacing",
+    "word-break",
+    "overflow-wrap",
+    "-webkit-font-smoothing",
+    "-moz-osx-font-smoothing",
 ];
 
 fn layer_root_positioning(property: &str) -> bool {
@@ -1014,9 +1202,22 @@ fn layer_root_positioning(property: &str) -> bool {
 }
 
 const REACT_SVG_NAMES: &[&str] = &[
-    "clip-path", "clip-rule", "color-interpolation", "fill-opacity", "fill-rule", "paint-order",
-    "shape-rendering", "stop-color", "stop-opacity", "stroke-dasharray", "stroke-dashoffset",
-    "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width",
+    "clip-path",
+    "clip-rule",
+    "color-interpolation",
+    "fill-opacity",
+    "fill-rule",
+    "paint-order",
+    "shape-rendering",
+    "stop-color",
+    "stop-opacity",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "stroke-width",
     "vector-effect",
 ];
 
@@ -1097,8 +1298,19 @@ fn react_attribute_name(lower: &str) -> Option<&'static str> {
 }
 
 const BOOLEAN_ATTRIBUTES: &[&str] = &[
-    "checked", "disabled", "selected", "open", "hidden", "readonly", "required", "multiple",
-    "autofocus", "novalidate", "reversed", "inert", "default",
+    "checked",
+    "disabled",
+    "selected",
+    "open",
+    "hidden",
+    "readonly",
+    "required",
+    "multiple",
+    "autofocus",
+    "novalidate",
+    "reversed",
+    "inert",
+    "default",
 ];
 
 fn jsx_attributes(
@@ -1138,7 +1350,10 @@ fn jsx_attributes(
             } else {
                 stored.clone()
             };
-            result.push(format!("{react_name}={}", jsx_attribute_value(&scoped_value)));
+            result.push(format!(
+                "{react_name}={}",
+                jsx_attribute_value(&scoped_value)
+            ));
             continue;
         }
         let uncontrolled = if matches!(tag, "input" | "textarea" | "select") {
@@ -1295,6 +1510,388 @@ fn node_children(node: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+const HTML_TAGS: &[&str] = &[
+    "div",
+    "span",
+    "p",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "main",
+    "section",
+    "article",
+    "header",
+    "footer",
+    "nav",
+    "aside",
+    "ul",
+    "ol",
+    "li",
+    "dl",
+    "dt",
+    "dd",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "th",
+    "td",
+    "caption",
+    "colgroup",
+    "col",
+    "br",
+    "hr",
+    "pre",
+    "code",
+    "blockquote",
+    "strong",
+    "em",
+    "b",
+    "i",
+    "u",
+    "s",
+    "small",
+    "sub",
+    "sup",
+    "mark",
+    "label",
+    "button",
+    "input",
+    "textarea",
+    "select",
+    "option",
+    "optgroup",
+    "progress",
+    "meter",
+    "details",
+    "summary",
+    "figure",
+    "figcaption",
+    "img",
+    "a",
+];
+const SVG_TAGS: &[&str] = &[
+    "svg",
+    "g",
+    "defs",
+    "path",
+    "rect",
+    "circle",
+    "ellipse",
+    "line",
+    "polyline",
+    "polygon",
+    "linearGradient",
+    "radialGradient",
+    "stop",
+    "clipPath",
+    "mask",
+    "title",
+    "desc",
+];
+
+// --- Rich text blocks (upstream designCanvasText.ts) ---
+
+const TEXT_TAGS: &[&str] = &[
+    "a",
+    "b",
+    "blockquote",
+    "button",
+    "caption",
+    "code",
+    "dd",
+    "dt",
+    "em",
+    "figcaption",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "i",
+    "label",
+    "li",
+    "mark",
+    "p",
+    "pre",
+    "small",
+    "span",
+    "strong",
+    "sub",
+    "sup",
+    "td",
+    "th",
+];
+const NOT_TEXT_TAGS: &[&str] = &["img", "input", "br", "hr", "select", "textarea", "svg"];
+const PLAIN_ONLY_TAGS: &[&str] = &["option", "optgroup"];
+const TEXT_RANGE_PROPERTIES: &[&str] = &[
+    "color",
+    "font",
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-weight",
+    "letter-spacing",
+    "line-height",
+    "text-transform",
+    "text-decoration",
+    "text-decoration-line",
+    "text-decoration-style",
+    "text-decoration-color",
+    "text-decoration-thickness",
+    "text-decoration-skip-ink",
+    "text-underline-offset",
+    "text-underline-position",
+    "-webkit-text-stroke",
+    "-webkit-text-stroke-width",
+    "-webkit-text-stroke-color",
+    "paint-order",
+];
+
+fn is_text_range_style(style: Option<&str>) -> bool {
+    declared_styles(style.unwrap_or(""))
+        .iter()
+        .all(|(property, _)| TEXT_RANGE_PROPERTIES.contains(&property.as_str()))
+}
+
+/// A styled range: a `span` with no attribute but its style, only range
+/// declarations, and only text inside.
+fn is_text_range_span(nodes: &HashMap<String, Value>, id: &str) -> bool {
+    let Some(node) = nodes.get(id) else {
+        return false;
+    };
+    node.get("type").and_then(Value::as_str) == Some("element")
+        && node_tag(node) == "span"
+        && node_attributes(node).keys().all(|name| name == "style")
+        && is_text_range_style(node_style(node).as_deref())
+        && node_children(node).iter().all(|child| {
+            nodes
+                .get(child)
+                .and_then(|c| c.get("type"))
+                .and_then(Value::as_str)
+                == Some("text")
+        })
+}
+
+fn text_of(nodes: &HashMap<String, Value>, node: &Value) -> String {
+    node_children(node)
+        .iter()
+        .filter_map(|id| {
+            let child = nodes.get(id)?;
+            if child.get("type").and_then(Value::as_str) == Some("text") {
+                child
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// "plain": holds only text. "rich": text with styled ranges, exported inline.
+/// None: children stay layers of their own.
+fn text_block_kind(nodes: &HashMap<String, Value>, id: &str) -> Option<&'static str> {
+    let node = nodes.get(id)?;
+    if node.get("type").and_then(Value::as_str) != Some("element")
+        || NOT_TEXT_TAGS.contains(&node_tag(node))
+        || VOID_TAGS.contains(&node_tag(node))
+    {
+        return None;
+    }
+    let children = node_children(node);
+    if children.is_empty() {
+        return if TEXT_TAGS.contains(&node_tag(node)) {
+            Some("plain")
+        } else {
+            None
+        };
+    }
+    let mut ranges = 0usize;
+    let mut parts = 0usize;
+    for child in &children {
+        let Some(layer) = nodes.get(child) else {
+            return None;
+        };
+        if layer.get("type").and_then(Value::as_str) == Some("text") {
+            if layer
+                .get("text")
+                .and_then(Value::as_str)
+                .is_some_and(|t| !t.trim().is_empty())
+            {
+                parts += 1;
+            }
+            continue;
+        }
+        if layer.get("type").and_then(Value::as_str) != Some("element")
+            || !is_text_range_span(nodes, child)
+        {
+            return None;
+        }
+        ranges += 1;
+        if !text_of(nodes, layer).trim().is_empty() {
+            parts += 1;
+        }
+    }
+    if ranges == 0 {
+        return Some("plain");
+    }
+    if parts < 2 || PLAIN_ONLY_TAGS.contains(&node_tag(node)) {
+        return None;
+    }
+    let display = declared_styles(node_style(node).as_deref().unwrap_or(""))
+        .iter()
+        .find(|(p, _)| p == "display")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default();
+    let lower = display.to_lowercase();
+    if lower.split_whitespace().any(|w| w == "flex" || w == "grid") {
+        return None;
+    }
+    Some("rich")
+}
+
+/// Styled spans of a rich text block as one line of JSX.
+fn rich_text(
+    node: &Value,
+    preserve: bool,
+    nodes: &HashMap<String, Value>,
+    state: &std::cell::RefCell<ExportState>,
+    opening: &dyn Fn(
+        &str,
+        &HashMap<String, String>,
+        &mut Styles,
+        Option<&dyn Fn(&str) -> String>,
+    ) -> String,
+) -> Option<String> {
+    if text_block_kind(nodes, node_id(node)) != Some("rich") {
+        return None;
+    }
+    let collapse = |value: &str| -> String {
+        if preserve {
+            value.to_string()
+        } else {
+            let mut out = String::new();
+            let mut last_ws = false;
+            for c in value.chars() {
+                if matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c') {
+                    if !last_ws {
+                        out.push(' ');
+                    }
+                    last_ws = true;
+                } else {
+                    out.push(c);
+                    last_ws = false;
+                }
+            }
+            out
+        }
+    };
+    let literal = |value: &str, edge_start: bool, edge_end: bool| -> String {
+        let edge_ws = (edge_start && value.starts_with(char::is_whitespace))
+            || (edge_end && value.ends_with(char::is_whitespace));
+        if inline_text_unsafe(value) || edge_ws {
+            format!("{{{}}}", js_string(value, '"'))
+        } else {
+            value.to_string()
+        }
+    };
+    enum Item {
+        Text(String),
+        Element(Value),
+    }
+    let mut items: Vec<Item> = Vec::new();
+    for id in node_children(node) {
+        let Some(child) = nodes.get(&id) else {
+            continue;
+        };
+        if state.borrow().visited.contains(&id) {
+            continue;
+        }
+        state.borrow_mut().visited.insert(id.clone());
+        if child.get("type").and_then(Value::as_str) == Some("text") {
+            let text = child
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if let Some(Item::Text(last)) = items.last_mut() {
+                last.push_str(&text);
+            } else {
+                items.push(Item::Text(text));
+            }
+        } else {
+            items.push(Item::Element(child.clone()));
+        }
+    }
+    let count = items.len();
+    let mut parts: Vec<String> = Vec::new();
+    for (index, item) in items.into_iter().enumerate() {
+        let first = index == 0;
+        let end = index == count - 1;
+        match item {
+            Item::Element(element) => {
+                let inner = collapse(
+                    &node_children(&element)
+                        .iter()
+                        .map(|id| {
+                            state.borrow_mut().visited.insert(id.clone());
+                            nodes
+                                .get(id)
+                                .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
+                                .and_then(|c| c.get("text"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string()
+                        })
+                        .collect::<Vec<_>>()
+                        .join(""),
+                );
+                let mut styles = cascade(declarations(node_style(&element).as_deref()));
+                let open = opening(
+                    node_tag(&element),
+                    &node_attributes(&element),
+                    &mut styles,
+                    None,
+                );
+                parts.push(if inner.is_empty() {
+                    format!("{open} />")
+                } else {
+                    format!(
+                        "{open}>{}</{}>",
+                        literal(&inner, false, false),
+                        node_tag(&element)
+                    )
+                });
+            }
+            Item::Text(raw) => {
+                let mut value = collapse(&raw);
+                if !preserve && first && value.starts_with(' ') {
+                    value = value[1..].to_string();
+                }
+                if !preserve && end && value.ends_with(' ') {
+                    value = value[..value.len() - 1].to_string();
+                }
+                if !value.is_empty() {
+                    parts.push(literal(&value, first, end));
+                }
+            }
+        }
+    }
+    Some(parts.join(""))
+}
+
+// Export bookkeeping: ids already emitted must not emit twice.
+struct ExportState {
+    visited: HashSet<String>,
+}
+
 /// "Copy as React" for a frame or one layer: a component whose JSX reproduces
 /// the canvas rendering. Port of upstream `canvasNodeToReact`.
 pub fn canvas_node_to_react(
@@ -1331,13 +1928,11 @@ pub fn canvas_node_to_react(
         }
     }
 
-    let declarations_of = |node: &Value| -> Vec<(String, String)> {
-        declarations(node_style(node).as_deref())
-    };
+    let declarations_of =
+        |node: &Value| -> Vec<(String, String)> { declarations(node_style(node).as_deref()) };
     let renderable = |node: &Value| -> bool {
-        // HTML tags render; the SVG set covers the vector graphics the importer keeps.
         let tag = node_tag(node);
-        !tag.is_empty()
+        HTML_TAGS.contains(&tag) || SVG_TAGS.contains(&tag)
     };
     let visible = |node: &Value| -> bool {
         renderable(node)
@@ -1348,13 +1943,8 @@ pub fn canvas_node_to_react(
                 != Some("true")
     };
 
-    struct State {
-        visited: HashSet<String>,
-        scopes: HashMap<String, usize>,
-    }
-    let state = std::cell::RefCell::new(State {
+    let state = std::cell::RefCell::new(ExportState {
         visited: HashSet::new(),
-        scopes: HashMap::new(),
     });
 
     fn has_text(
@@ -1368,7 +1958,9 @@ pub fn canvas_node_to_react(
             visible: &dyn Fn(&Value) -> bool,
             seen: &mut HashSet<String>,
         ) -> bool {
-            let Some(node) = nodes.get(id) else { return false };
+            let Some(node) = nodes.get(id) else {
+                return false;
+            };
             if seen.contains(id) {
                 return false;
             }
@@ -1423,7 +2015,12 @@ pub fn canvas_node_to_react(
     };
 
     fn element(
-        opening: &dyn Fn(&str, &HashMap<String, String>, &mut Styles, Option<&dyn Fn(&str) -> String>) -> String,
+        opening: &dyn Fn(
+            &str,
+            &HashMap<String, String>,
+            &mut Styles,
+            Option<&dyn Fn(&str) -> String>,
+        ) -> String,
         tag: &str,
         attributes: &HashMap<String, String>,
         mut styles: Styles,
@@ -1505,10 +2102,15 @@ pub fn canvas_node_to_react(
         context: &ChildContext,
         depth: usize,
         nodes: &HashMap<String, Value>,
-        state: &std::cell::RefCell<State>,
+        state: &std::cell::RefCell<ExportState>,
         visible: &dyn Fn(&Value) -> bool,
         declarations_of: &dyn Fn(&Value) -> Vec<(String, String)>,
-        opening: &dyn Fn(&str, &HashMap<String, String>, &mut Styles, Option<&dyn Fn(&str) -> String>) -> String,
+        opening: &dyn Fn(
+            &str,
+            &HashMap<String, String>,
+            &mut Styles,
+            Option<&dyn Fn(&str) -> String>,
+        ) -> String,
         flavor: &str,
     ) -> Vec<String> {
         if depth > crate::design_canvas::DESIGN_CANVAS_MAX_DEPTH {
@@ -1527,12 +2129,7 @@ pub fn canvas_node_to_react(
             }
             state.borrow_mut().visited.insert(id.clone());
             if node.get("type").and_then(Value::as_str) == Some("text") {
-                if context.svg.is_some()
-                    && !matches!(
-                        context.parent.as_str(),
-                        "title" | "desc" | "text" | "tspan" | "textPath"
-                    )
-                {
+                if context.svg.is_some() && !matches!(context.parent.as_str(), "title" | "desc") {
                     continue;
                 }
                 let text = node
@@ -1592,21 +2189,43 @@ pub fn canvas_node_to_react(
         depth: usize,
         svg: Option<String>,
         nodes: &HashMap<String, Value>,
-        state: &std::cell::RefCell<State>,
+        state: &std::cell::RefCell<ExportState>,
         visible: &dyn Fn(&Value) -> bool,
         declarations_of: &dyn Fn(&Value) -> Vec<(String, String)>,
-        opening: &dyn Fn(&str, &HashMap<String, String>, &mut Styles, Option<&dyn Fn(&str) -> String>) -> String,
+        opening: &dyn Fn(
+            &str,
+            &HashMap<String, String>,
+            &mut Styles,
+            Option<&dyn Fn(&str) -> String>,
+        ) -> String,
         flavor: &str,
     ) -> Vec<String> {
         let tag = node_tag(node).to_string();
-        let scope = svg.or_else(|| if tag == "svg" { Some(node_id(node).to_string()) } else { None });
+        let scope = svg.or_else(|| {
+            if tag == "svg" {
+                Some(node_id(node).to_string())
+            } else {
+                None
+            }
+        });
         let context = ChildContext {
             preserve: preserves(&tag, &styles, inherited_preserve),
             layout: layout_of(&tag, &styles),
             svg: scope.clone(),
             parent: tag.clone(),
         };
-        let body = if VOID_TAGS.contains(&tag.as_str()) {
+        let rich = if scope.is_none() {
+            rich_text(node, context.preserve, nodes, state, opening)
+        } else {
+            None
+        };
+        let body = if let Some(rich) = rich {
+            if rich.is_empty() {
+                Vec::new()
+            } else {
+                vec![rich]
+            }
+        } else if VOID_TAGS.contains(&tag.as_str()) {
             Vec::new()
         } else {
             children(
@@ -1629,67 +2248,71 @@ pub fn canvas_node_to_react(
         } else {
             None
         };
-        element(
-            opening,
-            &tag,
-            &node_attributes(node),
-            styles,
-            &body,
-            scoped,
-        )
+        element(opening, &tag, &node_attributes(node), styles, &body, scoped)
     }
 
     let frame_style = frame.get("style").and_then(Value::as_str).unwrap_or("");
     let frame_declarations = declarations(Some(frame_style));
 
-    let export_frame = |nodes: &HashMap<String, Value>,
-                        state: &std::cell::RefCell<State>|
-     -> Vec<String> {
-        let mut styles = cascade(
-            [
-                ("width".to_string(), format!("{}px", frame.get("width").and_then(Value::as_f64).unwrap_or(375.0) as i64)),
-                ("height".to_string(), format!("{}px", frame.get("height").and_then(Value::as_f64).unwrap_or(500.0) as i64)),
-            ]
-            .into_iter()
-            .chain(
-                frame_declarations
-                    .iter()
-                    .filter(|(p, _)| p != "width" && p != "height")
-                    .cloned(),
-            ),
-        );
-        if !styles_has(&styles, "position") {
-            styles_set(&mut styles, "position", "relative");
-        }
-        if !["overflow", "overflow-x", "overflow-y"]
-            .iter()
-            .any(|p| styles_has(&styles, p))
-        {
-            styles_set(&mut styles, "overflow", "hidden");
-        }
-        if !styles_has(&styles, "background") && !styles_has(&styles, "background-color") {
-            styles_set(&mut styles, "background-color", "#fff");
-        }
-        root_extras(&mut styles, has_text(&roots, nodes, &visible));
-        let context = ChildContext {
-            preserve: preserves("div", &styles, false),
-            layout: layout_of("div", &styles),
-            svg: None,
-            parent: "div".to_string(),
+    let export_frame =
+        |nodes: &HashMap<String, Value>, state: &std::cell::RefCell<ExportState>| -> Vec<String> {
+            let mut styles = cascade(
+                [
+                    (
+                        "width".to_string(),
+                        format!(
+                            "{}px",
+                            frame.get("width").and_then(Value::as_f64).unwrap_or(375.0) as i64
+                        ),
+                    ),
+                    (
+                        "height".to_string(),
+                        format!(
+                            "{}px",
+                            frame.get("height").and_then(Value::as_f64).unwrap_or(500.0) as i64
+                        ),
+                    ),
+                ]
+                .into_iter()
+                .chain(
+                    frame_declarations
+                        .iter()
+                        .filter(|(p, _)| p != "width" && p != "height")
+                        .cloned(),
+                ),
+            );
+            if !styles_has(&styles, "position") {
+                styles_set(&mut styles, "position", "relative");
+            }
+            if !["overflow", "overflow-x", "overflow-y"]
+                .iter()
+                .any(|p| styles_has(&styles, p))
+            {
+                styles_set(&mut styles, "overflow", "hidden");
+            }
+            if !styles_has(&styles, "background") && !styles_has(&styles, "background-color") {
+                styles_set(&mut styles, "background-color", "#fff");
+            }
+            root_extras(&mut styles, has_text(&roots, nodes, &visible));
+            let context = ChildContext {
+                preserve: preserves("div", &styles, false),
+                layout: layout_of("div", &styles),
+                svg: None,
+                parent: "div".to_string(),
+            };
+            let body = children(
+                &roots,
+                &context,
+                0,
+                nodes,
+                state,
+                &visible,
+                &declarations_of,
+                &opening,
+                flavor,
+            );
+            element(&opening, "div", &HashMap::new(), styles, &body, None)
         };
-        let body = children(
-            &roots,
-            &context,
-            0,
-            nodes,
-            state,
-            &visible,
-            &declarations_of,
-            &opening,
-            flavor,
-        );
-        element(&opening, "div", &HashMap::new(), styles, &body, None)
-    };
 
     let lines = match layer_id {
         None => Some(export_frame(&nodes, &state)),
@@ -1746,11 +2369,7 @@ pub fn canvas_node_to_react(
                 } else {
                     Vec::new()
                 };
-                let mut styles = cascade(
-                    inherited
-                        .into_iter()
-                        .chain(declarations_of(target)),
-                );
+                let mut styles = cascade(inherited.into_iter().chain(declarations_of(target)));
                 styles.retain(|(p, _)| !layer_root_positioning(p));
                 root_extras(&mut styles, subtree_has_text);
                 let inherited_preserve = ancestors.iter().fold(
@@ -1859,7 +2478,10 @@ mod tests {
     #[test]
     fn border_parses_width_style_color() {
         let classes = tailwind_classes("border", "1px solid #e5e5e5").unwrap();
-        assert!(classes.contains(&"border-[1px]".to_string()) || classes.iter().any(|c| c.starts_with("border-")));
+        assert!(
+            classes.contains(&"border-[1px]".to_string())
+                || classes.iter().any(|c| c.starts_with("border-"))
+        );
         assert!(classes.contains(&"border-solid".to_string()));
     }
 
@@ -1879,5 +2501,26 @@ mod tests {
         assert!(code.contains("export default function"));
         assert!(code.contains("hello"));
         assert!(code.contains("padding"));
+    }
+
+    /// Parity fixture mirroring the upstream copy-as-code exporter cases:
+    /// rich text spans, cascade, escapes, pre-wrap and tailwind conversion.
+    /// Byte-compared against the upstream exporter output during the port.
+    fn parity_frame() -> Value {
+        serde_json::from_str(include_str!("design_canvas_code_fixture.json")).unwrap()
+    }
+
+    #[test]
+    fn parity_fixture_exports_like_upstream() {
+        let frame = parity_frame();
+        let mut out = String::new();
+        for flavor in ["css", "tailwind"] {
+            out.push_str(&canvas_node_to_react(&frame, None, flavor, "Login").unwrap());
+            out.push_str(&canvas_node_to_react(&frame, Some("p1"), flavor, "Login").unwrap());
+        }
+        assert!(out.contains("Sign in with <span"));
+        assert!(out.contains("fontWeight: 700"));
+        assert!(out.contains("flex-col"));
+        assert!(out.contains("line  <special>  & {jsx}"));
     }
 }

@@ -446,6 +446,28 @@ impl Native {
         // input focused, F drops a frame, R/T insert rect/text layers into
         // the selected frame, V/Escape clear the selection (upstream Paper
         // creation shortcuts).
+        // Paper: ⌘Z undo / ⌘⇧Z redo of layer edits.
+        if m.platform
+            && !m.control
+            && !m.alt
+            && !m.function
+            && self.canvas_open.is_some()
+            && event.keystroke.key.as_str() == "z"
+        {
+            let other_focused = window
+                .focused(cx)
+                .map(|f| f != self.focus_handle)
+                .unwrap_or(false);
+            if !other_focused {
+                if m.shift {
+                    self.redo_canvas_layer(cx);
+                } else {
+                    self.undo_canvas_layer(cx);
+                }
+                cx.notify();
+                return;
+            }
+        }
         // Paper: ⌘C copies the selected layer as HTML source.
         if m.platform
             && !m.control

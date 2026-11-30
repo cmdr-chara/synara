@@ -321,6 +321,35 @@ pub fn apply_layer_edits(frame: &mut DesignFrame, input: &Value) -> Result<Value
                 };
                 frame_style_changed = true;
             }
+            "replace_layers" => {
+                // Wholesale tree swap — the shell's undo/redo restores a
+                // snapshot it captured before the edit being reverted.
+                let tree_value = op
+                    .get("layers")
+                    .cloned()
+                    .ok_or_else(|| err("replace_layers missing layers"))?;
+                let nodes_value = tree_value
+                    .get("nodes")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut nodes = Vec::new();
+                for n in &nodes_value {
+                    let layer: DesignLayer = serde_json::from_value(n.clone())
+                        .map_err(|e| err(format!("replace_layers node: {e}")))?;
+                    nodes.push(layer);
+                }
+                let roots = tree_value
+                    .get("roots")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|r| r.as_str().map(str::to_string))
+                    .collect();
+                frame.layers = crate::design_canvas::DesignLayerTree { roots, nodes };
+                applied.push(op.clone());
+            }
             "insert_layers" => {
                 let parent = op.get("parentId").and_then(Value::as_str);
                 let before = op.get("beforeId").and_then(Value::as_str);

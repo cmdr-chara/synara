@@ -1551,6 +1551,11 @@ pub struct Native {
     pub(super) canvas_tool: u8,
     /// Active drag-draw in canvas coordinates: start x/y, current x/y.
     pub(super) canvas_draw: Option<(f32, f32, f32, f32)>,
+    /// Undo/redo of layer-tree snapshots, keyed per open frame: the tree is
+    /// captured before every mutation (upstream canvasHistory keeps inverse
+    /// ops; snapshots are the shell-side equivalent over replace_layers).
+    pub(super) canvas_undo: Vec<(String, serde_json::Value)>,
+    pub(super) canvas_redo: Vec<(String, serde_json::Value)>,
     /// Surface origin in window coordinates, captured each frame by the
     /// zero-size canvas tracker at the surface top-left.
     pub(super) canvas_surface_origin: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
@@ -3635,6 +3640,8 @@ impl Native {
                 canvas_create_count: 0,
                 canvas_tool: 0,
                 canvas_draw: None,
+                canvas_undo: Vec::new(),
+                canvas_redo: Vec::new(),
                 canvas_surface_origin: std::rc::Rc::new(std::cell::Cell::new((0.0, 0.0))),
                 canvas_layer_sel: None,
                 canvas_layer_edit: None,

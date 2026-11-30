@@ -819,6 +819,66 @@ impl Native {
         operation: Value,
         cx: &mut Context<Self>,
     ) {
+        // Capture the pre-edit tree for undo before the mutation leaves.
+        if let Some(tree) = self.canvas_frame_layers(&frame_id) {
+            self.canvas_undo.push((frame_id.clone(), tree));
+            if self.canvas_undo.len() > 50 {
+                self.canvas_undo.remove(0);
+            }
+            self.canvas_redo.clear();
+        }
+        self.edit_canvas_layer_quiet(work_id, page_id, frame_id, operation, cx);
+    }
+
+    /// Paper undo: restore the last pre-edit layer tree of the frame.
+    pub(super) fn undo_canvas_layer(&mut self, cx: &mut Context<Self>) {
+        let Some((wid, pid, fid)) = self.canvas_ids() else {
+            return;
+        };
+        loop {
+            match self.canvas_undo.pop() {
+                Some((ufid, _)) if ufid != fid => continue,
+                Some((_, prev)) => {
+                    if let Some(cur) = self.canvas_frame_layers(&fid) {
+                        self.canvas_redo.push((fid.clone(), cur));
+                    }
+                    let op = json!({"type": "replace_layers", "layers": prev});
+                    self.edit_canvas_layer_quiet(wid, pid, fid, op, cx);
+                }
+                None => {}
+            }
+            break;
+        }
+    }
+
+    pub(super) fn redo_canvas_layer(&mut self, cx: &mut Context<Self>) {
+        let Some((wid, pid, fid)) = self.canvas_ids() else {
+            return;
+        };
+        loop {
+            match self.canvas_redo.pop() {
+                Some((rfid, _)) if rfid != fid => continue,
+                Some((_, next)) => {
+                    if let Some(cur) = self.canvas_frame_layers(&fid) {
+                        self.canvas_undo.push((fid.clone(), cur));
+                    }
+                    let op = json!({"type": "replace_layers", "layers": next});
+                    self.edit_canvas_layer_quiet(wid, pid, fid, op, cx);
+                }
+                None => {}
+            }
+            break;
+        }
+    }
+
+    pub(super) fn edit_canvas_layer_quiet(
+        &mut self,
+        work_id: String,
+        page_id: String,
+        frame_id: String,
+        operation: Value,
+        cx: &mut Context<Self>,
+    ) {
         let cell = self.client.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let c2 = cell.clone();

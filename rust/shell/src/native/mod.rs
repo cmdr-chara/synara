@@ -1544,6 +1544,8 @@ pub struct Native {
     pub(super) canvas_pan_drag: Option<(f32, f32, f32, f32)>,
     /// Selected page when a work has several; None shows the first.
     pub(super) canvas_page_sel: Option<String>,
+    /// Agent turn activities of the open work's bound chat thread.
+    pub(super) canvas_turns: Vec<Value>,
     pub(super) canvas_loading: bool,
     view_terminal: bool,
     /// Browser panel: embedded webview for dev-server preview.
@@ -3631,6 +3633,7 @@ impl Native {
                 canvas_pan: (0.0, 0.0),
                 canvas_pan_drag: None,
                 canvas_page_sel: None,
+                canvas_turns: Vec::new(),
                 canvas_loading: false,
                 view_terminal: false,
                 view_browser: false,

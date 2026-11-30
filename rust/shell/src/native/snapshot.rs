@@ -951,6 +951,94 @@ impl Native {
                     this.canvas_open = v.get("work").cloned();
                     if let Some(work) = this.canvas_open.clone() {
                         this.prefetch_canvas_assets(&work, cx);
+                        // Agent turn cards: activities are keyed by chat
+                        // thread; the work's first bound chat is the one the
+                        // upstream panel reads.
+                        let thread = work
+                            .get("chats")
+                            .and_then(Value::as_array)
+                            .and_then(|chats| chats.first())
+                            .and_then(|c| c.get("threadId"))
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                            .or_else(|| {
+                                work.get("chatThreadIds")
+                                    .and_then(Value::as_array)
+                                    .and_then(|ids| ids.first())
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string)
+                            });
+                        if let Some(thread_id) = thread {
+                            this.fetch_canvas_turns(thread_id, cx);
+                        } else {
+                            this.canvas_turns = Vec::new();
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn fetch_canvas_turns(&mut self, thread_id: String, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let cell = client.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&cell) })
+                .await;
+            let Some(client) = client else { return };
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    client.call("canvas.turnActivity", json!({"threadId": thread_id}))
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                if let Some(v) = res {
+                    this.canvas_turns = v
+                        .get("activities")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Restore one agent turn's frames through canvas.restoreTurn, then
+    /// reload the work so the canvas shows the reverted state.
+    pub(super) fn restore_canvas_turn(
+        &mut self,
+        thread_id: String,
+        turn_id: String,
+        work_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let cell = client.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&cell) })
+                .await;
+            let Some(client) = client else { return };
+            let payload = json!({
+                "threadId": thread_id,
+                "turnId": turn_id,
+                "workId": work_id,
+            });
+            cx.background_executor()
+                .spawn(async move { client.call("canvas.restoreTurn", payload) })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                if let Some(work) = this.canvas_open.clone() {
+                    if let Some(id) = work.get("id").and_then(Value::as_str) {
+                        this.open_canvas_work(id.to_string(), cx);
                     }
                 }
                 cx.notify();

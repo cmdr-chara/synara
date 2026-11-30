@@ -1340,8 +1340,8 @@ impl Native {
                         surface = surface.child(
                             div()
                                 .absolute()
-                                .left(px(tx * zoom))
-                                .top(px(ty * zoom))
+                                .left(px((tx + pan.0) * zoom))
+                                .top(px((ty + pan.1) * zoom))
                                 .child(
                                     div()
                                         .id(gpui::ElementId::Name(
@@ -1374,6 +1374,102 @@ impl Native {
                 }
                 surface = surface.w(px(max_x.max(600.))).h(px(max_y.max(400.)));
                 design_area = design_area.child(surface);
+                // Agent turn cards: what the agent did to this work per turn,
+                // with restore when the turn is still restorable (upstream
+                // CanvasTurnCard).
+                if !self.canvas_turns.is_empty() {
+                    let mut turns_el = v_flex()
+                        .w_full()
+                        .gap_1()
+                        .mt_2()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.muted_foreground)
+                                .child("Agent turns"),
+                        );
+                    for activity in self.canvas_turns.iter().rev().take(20) {
+                        let created = arr(activity, "createdFrameIds").len();
+                        let updated = arr(activity, "updatedFrameIds").len();
+                        let turn_id = str_at(activity, "turnId").to_string();
+                        let thread_id = str_at(activity, "threadId").to_string();
+                        let work_id = str_at(activity, "workId").to_string();
+                        let restorable =
+                            get(activity, "restorable").as_bool().unwrap_or(false);
+                        let restored = !str_at(activity, "restoredAt").is_empty()
+                            && !get(activity, "restoredAt").is_null();
+                        let when = str_at(activity, "updatedAt").to_string();
+                        let when_short = when.chars().take(16).collect::<String>();
+                        let mut parts = Vec::new();
+                        if created > 0 {
+                            parts.push(format!("{created} created"));
+                        }
+                        if updated > 0 {
+                            parts.push(format!("{updated} updated"));
+                        }
+                        let summary = if parts.is_empty() {
+                            "Canvas changes".to_string()
+                        } else {
+                            parts.join(", ")
+                        };
+                        let mut row_el = h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_size(px(11.))
+                                    .child(summary),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(theme.muted_foreground)
+                                    .child(when_short),
+                            );
+                        if restorable && !restored {
+                            row_el = row_el.child(
+                                div()
+                                    .id(gpui::ElementId::Name(
+                                        format!("turn-restore-{turn_id}").into(),
+                                    ))
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py(px(1.))
+                                    .rounded_sm()
+                                    .border_1()
+                                    .border_color(theme.border)
+                                    .text_size(px(10.))
+                                    .child("Restore")
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.restore_canvas_turn(
+                                            thread_id.clone(),
+                                            turn_id.clone(),
+                                            work_id.clone(),
+                                            cx,
+                                        );
+                                    })),
+                            );
+                        } else if restored {
+                            row_el = row_el.child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(theme.muted_foreground)
+                                    .child("Restored"),
+                            );
+                        }
+                        turns_el = turns_el.child(row_el);
+                    }
+                    design_area = design_area.child(turns_el);
+                }
             } else {
                 design_area = design_area.child(
                     div()

@@ -50,7 +50,14 @@ impl CompletionProvider for LspCompletionProvider {
         cx: &mut App,
     ) -> Task<anyhow::Result<CompletionResponse>> {
         let mut params = text_document_position(text, &self.uri, offset);
-        if let Some(character) = trigger.trigger_character.clone() {
+        // Upstream passes the typed query as trigger_character; the LSP spec
+        // allows only single characters, so forward it solely when it is one.
+        if let Some(character) = trigger
+            .trigger_character
+            .as_ref()
+            .filter(|c| c.chars().count() == 1)
+            .cloned()
+        {
             params["context"] = json!({
                 "triggerKind": 2,
                 "triggerCharacter": character,

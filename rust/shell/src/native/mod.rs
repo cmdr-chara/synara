@@ -3862,6 +3862,7 @@ impl Native {
             {
                 crate::i18n::set_language_preference(lang);
             }
+            crate::rtl::sync_layout_direction(cx);
             // Keep the component theme in step with the system appearance, not
             // only when settings load: the chrome follows it (`dark_ui`), so a
             // late or changed appearance left theme text dark-on-dark.

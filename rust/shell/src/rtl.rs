@@ -6,14 +6,24 @@
 //! the only RTL locale upstream ships. Physical helpers keep their meaning;
 //! the design canvas spatial surface deliberately stays physical.
 
-use gpui_kit::{AbsoluteLength, DefiniteLength, Div, JustifyContent, Length, Styled, div};
+use gpui_kit::base::LayoutDirection;
+use gpui_kit::{AbsoluteLength, App, DefiniteLength, Div, JustifyContent, Length, Styled, div};
 
 pub fn is_rtl() -> bool {
-    crate::i18n::current_locale().starts_with("ar")
+    is_rtl_locale(&crate::i18n::current_locale())
 }
 
 pub fn is_rtl_locale(locale: &str) -> bool {
-    locale.split(['-', '_']).next().unwrap_or_default() == "ar"
+    LayoutDirection::from_locale(locale).is_rtl()
+}
+
+/// Pushes the active i18n locale's direction into gpui-base's official
+/// `LayoutDirection` global, so gpui-kit components and the shell's own
+/// logical helpers mirror consistently. Called at startup and whenever the
+/// language preference changes.
+pub fn sync_layout_direction(cx: &mut App) {
+    let direction = LayoutDirection::from_locale(&crate::i18n::current_locale());
+    direction.set_global(cx);
 }
 
 /// A horizontal flex row whose first child sits on the start edge.
@@ -109,7 +119,7 @@ pub fn root_text_align<T: Styled>(el: T) -> T {
 }
 
 pub fn direction_for(locale: &str) -> &'static str {
-    if is_rtl_locale(locale) { "rtl" } else { "ltr" }
+    if LayoutDirection::from_locale(locale).is_rtl() { "rtl" } else { "ltr" }
 }
 
 #[cfg(test)]

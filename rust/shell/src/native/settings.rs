@@ -959,6 +959,7 @@ impl Native {
     /// Upstream PR #2311 language preference: client-local key, applied live.
     pub(super) fn set_language(&mut self, pref: &str, cx: &mut Context<Self>) {
         crate::i18n::set_language_preference(pref);
+        crate::rtl::sync_layout_direction(cx);
         self.set_setting_key("language", serde_json::json!(pref), cx);
     }
 

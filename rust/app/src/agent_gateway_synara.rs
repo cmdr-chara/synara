@@ -28,7 +28,7 @@ fn def(name: &str, description: &str, input_schema: Value) -> Value {
 }
 
 pub(crate) fn synara_tool_definitions() -> Vec<Value> {
-    vec![
+    let mut tools = vec![
         def(
             "synara_list_todos",
             "List the user's to-dos from the Tasks list. Completed ones are hidden unless includeCompleted is true. Returns at most 200 and reports truncated when there are more; notes are cut to 500 characters unless todoId selects one to-do.",
@@ -704,7 +704,9 @@ pub(crate) fn synara_tool_definitions() -> Vec<Value> {
             "List the user's automations: scheduled or event-driven agent runs, with their status and schedule.",
             schema(json!({}), &[]),
         ),
-    ]
+    ];
+    tools.extend(crate::agent_canvas_tools::canvas_tool_definitions());
+    tools
 }
 
 fn arg_str(args: &Value, key: &str) -> Option<String> {
@@ -4313,6 +4315,9 @@ pub(crate) fn call_synara_tool(
 ) -> Result<Value, String> {
     enforce_thread_scope(args, caller_thread)?;
     match name {
+        name if name.starts_with("synara_canvas_") => {
+            crate::agent_canvas_tools::call_canvas_tool(name, args, caller_thread)
+        }
         "synara_list_todos" => list_todos(args, caller_thread),
         "synara_create_todo" => create_todo(args, caller_thread),
         "synara_update_todo" => update_todo(args, caller_thread),

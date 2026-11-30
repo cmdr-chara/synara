@@ -2,6 +2,7 @@
 mod account;
 mod account_usage;
 mod acp_runner;
+mod agent_canvas_tools;
 mod agent_gateway_mcp;
 mod agent_gateway_synara;
 mod attachments_http;

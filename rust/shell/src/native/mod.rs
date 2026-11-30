@@ -1067,6 +1067,18 @@ fn icon_btn(
 
 /// Upstream ProviderIcon at 16px: Claude, Antigravity and Oh My Pi are
 /// full-colour marks; the rest render the mono glyph in `ink`.
+pub(crate) fn asset_dir() -> std::path::PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let resources = dir.join("../Resources/assets");
+            if resources.is_dir() {
+                return resources;
+            }
+        }
+    }
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets")
+}
+
 fn provider_icon_16(pid: &str, mono: &'static [u8], ink: Hsla) -> gpui::AnyElement {
     let file = match pid {
         "claudeAgent" | "claude" => Some("claude"),
@@ -1075,10 +1087,7 @@ fn provider_icon_16(pid: &str, mono: &'static [u8], ink: Hsla) -> gpui::AnyEleme
         _ => None,
     };
     match file {
-        Some(file) => gpui::img(std::path::PathBuf::from(format!(
-            "{}/assets/icons/{file}.svg",
-            env!("CARGO_MANIFEST_DIR")
-        )))
+        Some(file) => gpui::img(asset_dir().join(format!("icons/{file}.svg")))
         .size(px(16.))
         .into_any_element(),
         None => svg_icon(mono)

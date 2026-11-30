@@ -3164,11 +3164,7 @@ impl Native {
                                             .items_center()
                                             .justify_center()
                                             .child(
-                                                gpui::img(std::path::PathBuf::from(format!(
-                                                    "{}/assets/icons/brands/{}.svg",
-                                                    env!("CARGO_MANIFEST_DIR"),
-                                                    *icon
-                                                )))
+                                                gpui::img(super::asset_dir().join(format!("icons/brands/{}.svg", *icon)))
                                                 .size(px(20.)),
                                             ),
                                     )

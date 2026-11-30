@@ -1774,9 +1774,23 @@ impl Native {
             && !event.keystroke.modifiers.shift
             && !event.keystroke.modifiers.control
             && !event.keystroke.modifiers.alt
-            && self.editing_file
+            && self.active_file_ref().is_some_and(|f| f.editing)
         {
             self.save_file(cx);
+            return;
+        }
+        // ⌘F searches inside the open file while the files editor is up
+        // (upstream Monaco find widget); otherwise it falls through to the
+        // transcript find command.
+        if event.keystroke.modifiers.platform
+            && event.keystroke.key.as_str() == "f"
+            && !event.keystroke.modifiers.shift
+            && !event.keystroke.modifiers.control
+            && !event.keystroke.modifiers.alt
+            && self.view_files
+            && !self.open_files.is_empty()
+        {
+            self.toggle_file_find(cx);
             return;
         }
         // While the recorder dialog is open every key is input for it.

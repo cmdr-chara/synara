@@ -1314,6 +1314,20 @@ static SHORTCUT_ROWS: [(&str, &str, &str, &str); 71] = [
     ("Jump to space 1\u{2013}9", "Switch straight to a tab of the space switcher. 1 is always Void.", "\u{2325}\u{2318}1\u{2013}9", "space.jump.1 space.jump.2 space.jump.3 space.jump.4 space.jump.5 space.jump.6 space.jump.7 space.jump.8 space.jump.9"),
 ];
 
+/// One open file tab in the native editor: text, save metadata, per-file
+/// editor entity and dirty/editing state (upstream keeps one Monaco model
+/// per open file).
+#[derive(Clone)]
+pub(crate) struct OpenFile {
+    pub path: String,
+    pub text: String,
+    pub meta: (String, String, String),
+    pub editor: Option<Entity<EditorState>>,
+    pub dirty: bool,
+    pub editing: bool,
+    pub synced: Option<String>,
+}
+
 pub struct Native {
     focus_handle: FocusHandle,
     client: SharedClient,
@@ -1351,12 +1365,10 @@ pub struct Native {
     /// Drop stale `projects.listDirectories` replies: fast typing issues
     /// one browse per keystroke and replies can land out of order.
     mention_seq: u64,
-    open_file: Option<(String, String)>,
-    open_file_meta: Option<(String, String, String)>,
-    file_editor: Option<Entity<EditorState>>,
-    editor_synced: Option<String>,
-    editing_file: bool,
-    file_dirty: bool,
+    open_files: Vec<OpenFile>,
+    active_file: usize,
+    file_browser_open: bool,
+    file_find_open: bool,
     open_in_menu: bool,
     files_loading: bool,
     git_status: Option<Value>,
@@ -3514,12 +3526,10 @@ impl Native {
                 mention_dir: String::new(),
                 mention_entries: Vec::new(),
                 mention_seq: 0,
-                open_file: None,
-                open_file_meta: None,
-                file_editor: None,
-                editor_synced: None,
-                editing_file: false,
-                file_dirty: false,
+                open_files: Vec::new(),
+                active_file: 0,
+                file_browser_open: false,
+                file_find_open: false,
                 open_in_menu: false,
                 files_loading: false,
                 git_status: None,

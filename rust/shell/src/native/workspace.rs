@@ -1463,40 +1463,99 @@ impl Native {
         // ---- files browser / viewer ----
         let mut files_pane = v_flex().flex_1().h_full().p_4().gap_1();
         if self.view_files {
-            if let Some((path, text)) = self.open_file.clone() {
-                if self.file_editor.is_none() {
+            if !self.open_files.is_empty() && !self.file_browser_open {
+                let fi = self.active_file.min(self.open_files.len() - 1);
+                if self.open_files[fi].editor.is_none() {
                     let ed = cx.new(|cx| EditorState::new(window, cx));
-                    cx.subscribe_in(&ed, window, |this: &mut Self, _state, event, _w, cx| {
+                    let path_for_dirty = self.open_files[fi].path.clone();
+                    cx.subscribe_in(&ed, window, move |this: &mut Self, _state, event, _w, cx| {
                         if let InputEvent::Change = event {
-                            this.file_dirty = true;
+                            if let Some(f) =
+                                this.open_files.iter_mut().find(|f| f.path == path_for_dirty)
+                            {
+                                f.dirty = true;
+                            }
                             cx.notify();
                         }
                     })
                     .detach();
-                    self.file_editor = Some(ed);
+                    self.open_files[fi].editor = Some(ed);
                 }
-                let editor = self.file_editor.clone().unwrap();
-                let sync_key = format!(
-                    "{}:{}",
-                    path,
-                    self.open_file_meta
-                        .as_ref()
-                        .map(|m| m.0.as_str())
-                        .unwrap_or("")
-                );
-                if !self.editing_file && self.editor_synced.as_deref() != Some(&sync_key) {
+                let of = self.open_files[fi].clone();
+                let path = of.path.clone();
+                let text = of.text.clone();
+                let editor = of.editor.clone().unwrap();
+                let sync_key = format!("{}:{}", path, of.meta.0.as_str());
+                if !of.editing && of.synced.as_deref() != Some(&sync_key) {
                     let lang = Self::editor_language(&path);
                     let t = text.clone();
                     editor.update(cx, |s, cx| {
                         s.set_highlighter(lang, cx);
                         s.set_value(t, window, cx);
                     });
-                    self.editor_synced = Some(sync_key);
+                    self.open_files[fi].synced = Some(sync_key);
                 }
                 let p = path.clone();
-                let editing = self.editing_file;
+                let editing = of.editing;
+                let dirty = of.dirty;
+
+                // ---- tab strip: one tab per open file, dirty dot, close x ----
+                if self.open_files.len() > 1 {
+                    let mut tabs = crate::rtl::h_flex_dir().gap_1().pb_1();
+                    for (ti, tf) in self.open_files.iter().enumerate() {
+                        let name = tf
+                            .path
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or(tf.path.as_str())
+                            .to_string();
+                        let is_active = ti == fi;
+                        let label = if tf.dirty { format!("{name} ●") } else { name };
+                        let mut tab = div()
+                            .id(ElementId::Name(format!("filetab-{ti}").into()))
+                            .cursor_pointer()
+                            .px_2()
+                            .py(px(2.))
+                            .rounded_md()
+                            .text_xs()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .child(label);
+                        if is_active {
+                            tab = tab.bg(theme.accent).text_color(theme.accent_foreground);
+                        } else {
+                            tab = tab.text_color(theme.muted_foreground);
+                        }
+                        tab = tab.on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.activate_file(ti, cx);
+                        }));
+                        tab = tab.child(
+                            div()
+                                .id(ElementId::Name(format!("filetab-x-{ti}").into()))
+                                .cursor_pointer()
+                                .text_color(theme.muted_foreground)
+                                .child("x")
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.close_file_at(ti, cx);
+                                })),
+                        );
+                        tabs = tabs.child(tab);
+                    }
+                    files_pane = files_pane.child(tabs);
+                }
                 let mut header = crate::rtl::h_flex_dir()
                     .gap_2()
+                    .child(
+                        Button::new("back-to-files")
+                            .ghost()
+                            .label("‹")
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                this.file_browser_open = true;
+                                cx.notify();
+                            })),
+                    )
                     .child(
                         Button::new("close-file")
                             .ghost()
@@ -1510,8 +1569,14 @@ impl Native {
                             .text_color(theme.muted_foreground)
                             .child(p),
                     );
+                header = header.child(
+                    Button::new("find-in-file")
+                        .ghost()
+                        .label(crate::i18n::t("workspace:primaryActions_search"))
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_file_find(cx))),
+                );
                 if editing {
-                    if self.file_dirty {
+                    if dirty {
                         header = header.child(
                             div()
                                 .text_xs()
@@ -1528,8 +1593,11 @@ impl Native {
                         )
                         .child(Button::new("cancel-edit").ghost().label(crate::i18n::t("common:form_cancel")).on_click(
                             cx.listener(|this, _ev, _w, cx| {
-                                this.editing_file = false;
-                                this.editor_synced = None;
+                                let i = this.active_file;
+                                if let Some(f) = this.open_files.get_mut(i) {
+                                    f.editing = false;
+                                    f.synced = None;
+                                }
                                 cx.notify();
                             }),
                         ));
@@ -1545,12 +1613,16 @@ impl Native {
                     );
                     header = header.child(Button::new("edit-file").ghost().label(crate::i18n::t("desktop:profile_edit")).on_click(
                         cx.listener(|this, _ev, _w, cx| {
-                            this.editing_file = true;
+                            let i = this.active_file;
+                            if let Some(f) = this.open_files.get_mut(i) {
+                                f.editing = true;
+                            }
                             cx.notify();
                         }),
                     ));
                 }
-                files_pane = files_pane.child(header).child(
+                files_pane = files_pane.child(header);
+                files_pane = files_pane.child(
                     div()
                         .flex_1()
                         .h_full()

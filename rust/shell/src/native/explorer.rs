@@ -219,9 +219,21 @@ impl Native {
         .detach();
     }
 
+    pub(super) fn active_file_ref(&self) -> Option<&crate::native::OpenFile> {
+        self.open_files.get(self.active_file)
+    }
+
+    pub(super) fn activate_file(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if idx >= self.open_files.len() || idx == self.active_file {
+            return;
+        }
+        self.active_file = idx;
+        self.watch_open_file(cx);
+        cx.notify();
+    }
+
     pub(super) fn load_dir(&mut self, dir: String, cx: &mut Context<Self>) {
         self.files_loading = true;
-        self.open_file = None;
         self.tree_entries.clear();
         self.expanded_dirs.clear();
         self.tree_loading.clear();
@@ -295,12 +307,30 @@ impl Native {
             let _ = this.update(cx, |this: &mut Self, cx| {
                 if let Some(v) = v {
                     let text = str_at(&v, "contents").to_string();
-                    this.open_file_meta = Some((
+                    let meta = (
                         str_at(&v, "version").to_string(),
                         str_at(&v, "encoding").to_string(),
                         str_at(&v, "lineEnding").to_string(),
-                    ));
-                    this.open_file = Some((path, text));
+                    );
+                    if let Some(idx) = this.open_files.iter().position(|f| f.path == path) {
+                        let f = &mut this.open_files[idx];
+                        f.text = text;
+                        f.meta = meta;
+                        f.synced = None;
+                        this.active_file = idx;
+                    } else {
+                        this.open_files.push(crate::native::OpenFile {
+                            path,
+                            text,
+                            meta,
+                            editor: None,
+                            dirty: false,
+                            editing: false,
+                            synced: None,
+                        });
+                        this.active_file = this.open_files.len() - 1;
+                    }
+                    this.file_browser_open = false;
                     this.watch_open_file(cx);
                 }
                 cx.notify();
@@ -383,12 +413,7 @@ impl Native {
             let path = str_at(entry, "path").to_string();
             let is_dir = str_at(entry, "kind") == "directory";
             let expanded = is_dir && self.expanded_dirs.contains(&path);
-            let selected = !is_dir
-                && self
-                    .open_file
-                    .as_ref()
-                    .map(|(p, _)| p == &path)
-                    .unwrap_or(false);
+            let selected = !is_dir && self.active_file_ref().is_some_and(|f| f.path == path);
             let indent = px(8. + depth as f32 * 12.);
             let entry_c = entry.clone();
             let path_c = path.clone();
@@ -475,7 +500,7 @@ impl Native {
     /// triggers a re-read so the viewer stays live.
     pub(super) fn watch_open_file(&mut self, cx: &mut Context<Self>) {
         self.stop_file_watch();
-        let Some((path, _)) = self.open_file.clone() else {
+        let Some(path) = self.active_file_ref().map(|f| f.path.clone()) else {
             return;
         };
         let cell = self.client.clone();
@@ -540,14 +565,15 @@ impl Native {
                 let still_open = this
                     .update(cx, |this: &mut Self, cx| {
                         if let Some(v) = v {
-                            if this.open_file.as_ref().is_some_and(|(p, _)| *p == path) {
-                                let text = str_at(&v, "contents").to_string();
-                                this.open_file_meta = Some((
+                            if let Some(f) =
+                                this.open_files.iter_mut().find(|f| f.path == path)
+                            {
+                                f.text = str_at(&v, "contents").to_string();
+                                f.meta = (
                                     str_at(&v, "version").to_string(),
                                     str_at(&v, "encoding").to_string(),
                                     str_at(&v, "lineEnding").to_string(),
-                                ));
-                                this.open_file = Some((path.clone(), text));
+                                );
                             }
                         }
                         cx.notify();
@@ -572,14 +598,23 @@ impl Native {
     }
 
     pub(super) fn close_file(&mut self, cx: &mut Context<Self>) {
-        self.file_dirty = false;
+        self.close_file_at(self.active_file, cx);
+    }
+
+    pub(super) fn close_file_at(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if idx >= self.open_files.len() {
+            return;
+        }
         self.open_in_menu = false;
         self.stop_file_watch();
-        self.open_file = None;
-        self.open_file_meta = None;
-        self.file_editor = None;
-        self.editor_synced = None;
-        self.editing_file = false;
+        self.open_files.remove(idx);
+        if self.open_files.is_empty() {
+            self.active_file = 0;
+            self.file_find_open = false;
+        } else {
+            self.active_file = idx.min(self.open_files.len() - 1);
+            self.watch_open_file(cx);
+        }
         cx.notify();
     }
 
@@ -605,15 +640,19 @@ impl Native {
 
     /// Save the edited file back via projects.writeFile, guarded by the
     /// version reported by the last read.
+    /// Save the edited file back via projects.writeFile, guarded by the
+    /// version reported by the last read.
     pub(super) fn save_file(&mut self, cx: &mut Context<Self>) {
-        let Some((path, _)) = self.open_file.clone() else {
+        let Some(f) = self.active_file_ref() else {
             return;
         };
-        let Some(editor) = self.file_editor.clone() else {
+        let path = f.path.clone();
+        let meta = f.meta.clone();
+        let Some(editor) = f.editor.clone() else {
             return;
         };
         let contents = editor.read(cx).value().to_string();
-        let (version, encoding, line_ending) = self.open_file_meta.clone().unwrap_or_default();
+        let (version, encoding, line_ending) = meta;
         let dir = path
             .rsplit_once('/')
             .map(|(d, _)| d.to_string())
@@ -645,21 +684,43 @@ impl Native {
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
                 if let Some(v) = v {
-                    if let Some(ed) = &this.file_editor {
-                        let text = ed.read(cx).value().to_string();
-                        this.open_file = Some((p, text));
+                    if let Some(f) = this.open_files.iter_mut().find(|f| f.path == p) {
+                        if let Some(ed) = &f.editor {
+                            f.text = ed.read(cx).value().to_string();
+                        }
+                        if let Some(ver) = v.get("version").and_then(|x| x.as_str()) {
+                            f.meta.0 = ver.to_string();
+                            f.synced = Some(ver.to_string());
+                        }
+                        f.editing = false;
+                        f.dirty = false;
                     }
-                    let meta = this.open_file_meta.get_or_insert_default();
-                    if let Some(ver) = v.get("version").and_then(|x| x.as_str()) {
-                        meta.0 = ver.to_string();
-                        this.editor_synced = Some(ver.to_string());
-                    }
-                    this.editing_file = false;
-                    this.file_dirty = false;
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    // ---- in-file search (upstream Monaco Ctrl+F) ----
+
+    pub(super) fn toggle_file_find(&mut self, cx: &mut Context<Self>) {
+        self.file_find_open = !self.file_find_open;
+        if let Some(f) = self.open_files.get(self.active_file) {
+            if let Some(ed) = f.editor.clone() {
+                let opening = self.file_find_open;
+                ed.update(cx, |s, cx| {
+                    let active = s.search_session().is_active();
+                    if opening {
+                        if !active {
+                            s.open_search(false, cx);
+                        }
+                    } else if active {
+                        s.close_search(cx);
+                    }
+                });
+            }
+        }
+        cx.notify();
     }
 }

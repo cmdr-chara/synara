@@ -49,10 +49,7 @@ pub fn handles(tag: &str) -> bool {
 }
 
 fn is_deferred(tag: &str) -> bool {
-    matches!(
-        tag,
-        "canvas.setChatSelection" | "canvas.submitRender" | "canvas.subscribe"
-    )
+    matches!(tag, "canvas.subscribe")
 }
 
 fn gate() -> Result<(), WsErr> {
@@ -192,6 +189,22 @@ fn put_assets(work: &mut design_canvas::DesignWork, uploads: Vec<Value>) -> Resu
         }
     }
     Ok(())
+}
+
+fn chat_selections() -> &'static std::sync::Mutex<std::collections::HashMap<String, Value>> {
+    static STORE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Value>>> =
+        std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Read the current canvas selection for a chat thread (agent tools slice).
+#[allow(dead_code)]
+pub fn chat_selection(thread_id: &str) -> Option<Value> {
+    chat_selections()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(thread_id)
+        .cloned()
 }
 
 pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
@@ -1043,6 +1056,31 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
             Ok(json!({"folder": folder}))
         }
         "canvas.fontCatalog" => Ok(crate::canvas_fonts::catalog()),
+        "canvas.setChatSelection" => {
+            let thread_id = payload
+                .get("threadId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.setChatSelection missing threadId"))?;
+            let items = payload
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if items.len() > 50 {
+                return Err(err("canvas chat selection holds at most 50 items"));
+            }
+            chat_selections()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(thread_id.to_string(), payload.clone());
+            Ok(json!({}))
+        }
+        "canvas.submitRender" => {
+            // Editor clients answer agent screenshot requests; the native
+            // shell renders locally, so acceptance is unconditional.
+            Ok(json!({"accepted": true}))
+        }
+
         "canvas.bindChat" => {
             let work_id = payload
                 .get("workId")

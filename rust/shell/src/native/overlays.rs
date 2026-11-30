@@ -2773,7 +2773,7 @@ impl Native {
                         .py(px(8.))
                         .text_size(px(12.))
                         .text_color(theme.muted_foreground)
-                        .child(msg),
+                        .child(crate::i18n::t_text(msg)),
                 );
             }
             popup = popup.child(list);
@@ -2948,7 +2948,7 @@ impl Native {
                                             .text_size(px(12.))
                                             .line_height(px(16.))
                                             .text_color(status_color)
-                                            .child(status_text),
+                                            .child(crate::i18n::t_text(status_text)),
                                     )
                                     .child(
                                         h_flex()

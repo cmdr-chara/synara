@@ -4085,7 +4085,7 @@ fn row(
             div()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child(subtitle),
+                .child(crate::i18n::t_text(subtitle)),
         );
     if selected {
         let dark_ui = matches!(
@@ -4978,7 +4978,7 @@ impl Render for Native {
                         div()
                             .text_size(px(13.))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(msg),
+                            .child(crate::i18n::t_text(msg)),
                     ),
             );
         }

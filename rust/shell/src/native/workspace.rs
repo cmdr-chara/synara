@@ -5113,7 +5113,7 @@ impl Native {
                                                             div()
                                                                 .text_size(px(11.))
                                                                 .text_color(accent.opacity(0.72))
-                                                                .child(msg),
+                                                                .child(crate::i18n::t_text(msg)),
                                                         ),
                                                 ),
                                         )

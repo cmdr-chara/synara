@@ -830,6 +830,29 @@ impl Native {
         self.edit_canvas_layer_quiet(work_id, page_id, frame_id, operation, cx);
     }
 
+    /// Replace the work's design-token map (canvas.update) and refresh.
+    pub(super) fn set_canvas_tokens(&mut self, work_id: String, tokens: Value, cx: &mut Context<Self>) {
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let c2 = cell.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&c2) })
+                .await;
+            if let Some(client) = client {
+                let payload = json!({"id": work_id.clone(), "tokens": tokens});
+                let _ = client.call("canvas.update", payload);
+                cx.update(|cx| {
+                    this.update(cx, |this, cx| {
+                        this.open_canvas_work(work_id.clone(), cx);
+                    })
+                });
+            }
+            anyhow::Ok(())
+        })
+        .detach();
+    }
+
     /// Upstream copy-code: export the frame as JSX source and put it on
     /// the clipboard (canvas.read_design_code with the tailwind format).
     pub(super) fn copy_canvas_code(

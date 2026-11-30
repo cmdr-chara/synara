@@ -1242,6 +1242,117 @@ impl Native {
                         }
                     }
                 }
+                // Paper-style design tokens: flat name=value pairs stored on
+                // the work, referenced in layer styles as var(--name).
+                {
+                    let tokens = work
+                        .get("tokens")
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .unwrap_or_default();
+                    let wid_tok = str_at(&work, "id").to_string();
+                    let mut sec = v_flex().w_full().gap_1().mt_2().child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme.muted_foreground)
+                            .child("Tokens"),
+                    );
+                    let mut names: Vec<String> = tokens.keys().cloned().collect();
+                    names.sort();
+                    for name in names {
+                        let val = tokens
+                            .get(&name)
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let mut all = tokens.clone();
+                        let wid_del = wid_tok.clone();
+                        let name_del = name.clone();
+                        sec = sec.child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .child(format!("{name} = {val}")),
+                                )
+                                .child(
+                                    div()
+                                        .id(format!("token-del-{name}"))
+                                        .cursor_pointer()
+                                        .text_size(px(11.))
+                                        .text_color(theme.muted_foreground)
+                                        .child("×")
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            let mut next = all.clone();
+                                            next.remove(&name_del);
+                                            this.set_canvas_tokens(
+                                                wid_del.clone(),
+                                                Value::Object(next),
+                                                cx,
+                                            );
+                                            cx.notify();
+                                        })),
+                                ),
+                        );
+                    }
+                    if self.canvas_token_input.is_none() {
+                        self.canvas_token_input = Some(cx.new(|cx| {
+                            InputState::new(window, cx).placeholder("name = value")
+                        }));
+                    }
+                    if let Some(input) = self.canvas_token_input.clone() {
+                        let all = tokens.clone();
+                        let wid_add = wid_tok.clone();
+                        sec = sec.child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .gap_2()
+                                .child(div().flex_1().child(Input::new(&input)))
+                                .child(
+                                    div()
+                                        .id("token-add")
+                                        .cursor_pointer()
+                                        .px(px(6.))
+                                        .py(px(2.))
+                                        .rounded(px(4.))
+                                        .border_1()
+                                        .border_color(theme.border)
+                                        .text_size(px(11.))
+                                        .child("Add")
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            let text =
+                                                input.read(cx).value().trim().to_string();
+                                            let mut parts = text.splitn(2, '=');
+                                            let (Some(k), Some(v)) =
+                                                (parts.next(), parts.next())
+                                            else {
+                                                return;
+                                            };
+                                            let k = k.trim().trim_start_matches('-').to_string();
+                                            let v = v.trim().to_string();
+                                            if k.is_empty() || v.is_empty() {
+                                                return;
+                                            }
+                                            let mut obj = all.clone();
+                                            obj.insert(k, Value::String(v));
+                                            this.set_canvas_tokens(
+                                                wid_add.clone(),
+                                                Value::Object(obj),
+                                                cx,
+                                            );
+                                            // Fresh empty input for the next entry.
+                                            this.canvas_token_input = None;
+                                            cx.notify();
+                                        })),
+                                ),
+                        );
+                    }
+                    design_area = design_area.child(sec);
+                }
                 if let Some(sel) = self.canvas_selection.clone() {
                     for page in arr(&work, "pages") {
                         for frame in arr(page, "frames") {

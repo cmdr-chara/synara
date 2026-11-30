@@ -1554,7 +1554,7 @@ impl Native {
                     div()
                         .flex_1()
                         .h_full()
-                        .child(Editor::new(&editor).readonly(!editing)),
+                        .child(Editor::new(&editor).readonly(!editing).h_full()),
                 );
                 if self.open_in_menu {
                     // Upstream "Open in editor" (EditorActionPicker): launches

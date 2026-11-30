@@ -588,7 +588,8 @@ impl Native {
         let ext = path.rsplit('.').next().unwrap_or("");
         match ext {
             "rs" => "rust",
-            "ts" | "tsx" => "typescript",
+            "ts" => "typescript",
+            "tsx" => "tsx",
             "js" | "jsx" | "mjs" | "cjs" => "javascript",
             "json" => "json",
             "md" => "markdown",
@@ -597,7 +598,7 @@ impl Native {
             "yaml" | "yml" => "yaml",
             "html" => "html",
             "css" => "css",
-            "sh" | "bash" | "zsh" => "shell",
+            "sh" | "bash" | "zsh" => "bash",
             _ => "",
         }
     }

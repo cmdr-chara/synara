@@ -886,6 +886,165 @@ add("type_into_desktop", "type into the desktop, Enter sends",
     tr="masaüstüne yazın, Enter gönderir",
     ar="اكتب في سطح المكتب، Enter للإرسال")
 
+
+# --- Interpolated display strings ({} placeholders kept; %S means the format arg) ---
+add("active_n", "Active · %S",
+    it="Attive · %S", de="Aktiv · %S", fr="Actives · %S", es="Activas · %S", **{"es-419":"Activas · %S"},
+    **{"pt-BR":"Ativas · %S"}, pl="Aktywne · %S", ru=" · %S", uk=" · %S",
+    ja=" · %S", ko="활성 · %S", **{"zh-CN":" · %S","zh-TW":" · %S"}, th="กำลังทำงาน · %S", tr="Etkin · %S", ar="نشط · %S")
+add("done_n", "Done · %S",
+    it="Completate · %S", de="Fertig · %S", fr="Terminées · %S", es="Completadas · %S", **{"es-419":"Completadas · %S"},
+    **{"pt-BR":"Concluídas · %S"}, pl="Ukończone · %S", ru=" · %S", uk=" · %S",
+    ja=" · %S", ko="완료 · %S", **{"zh-CN":" · %S","zh-TW":" · %S"}, th="เสร็จสิ้น · %S", tr="Tamamlandı · %S", ar="مكتمل · %S")
+add("sidechat_x", "Sidechat: %S",
+    it="Chat laterale: %S", de="Sidechat: %S", fr="Discussion parallèle : %S", es="Chat lateral: %S", **{"es-419":"Chat lateral: %S"},
+    **{"pt-BR":"Conversa lateral: %S"}, pl="Czat poboczny: %S", ru=" : %S", uk=" : %S",
+    ja=": %S", ko="사이드챗: %S", **{"zh-CN":":%S","zh-TW":":%S"}, th="แชทย่อย: %S", tr="Yan sohbet: %S", ar="دردشة جانبية: %S")
+add("comments_status", "Comments · %S",
+    it="Commenti · %S", de="Kommentare · %S", fr="Commentaires · %S", es="Comentarios · %S", **{"es-419":"Comentarios · %S"},
+    **{"pt-BR":"Comentários · %S"}, pl="Komentarze · %S", ru=" · %S", uk=" · %S",
+    ja=" · %S", ko="댓글 · %S", **{"zh-CN":" · %S","zh-TW":" · %S"}, th="ความคิดเห็น · %S", tr="Yorumlar · %S", ar="التعليقات · %S")
+add("x_created", "%S created",
+    it="creato %S", de="%S erstellt", fr="créé le %S", es="creado %S", **{"es-419":"creado %S"},
+    **{"pt-BR":"criado %S"}, pl="utworzono %S", ru=" %S", uk=" %S",
+    ja="%S ", ko="%S 생성됨", **{"zh-CN":" %S","zh-TW":" %S"}, th="สร้างเมื่อ %S", tr="%S oluşturuldu", ar="أُنشئ في %S")
+add("frames_n", "%S frames",
+    it="%S frame", de="%S Frames", fr="%S cadres", es="%S marcos", **{"es-419":"%S marcos"},
+    **{"pt-BR":"%S quadros"}, pl="%S klatek", ru="%S ", uk="%S ",
+    ja="%S ー", ko="%S 프레임", **{"zh-CN":"%S ","zh-TW":"%S "}, th="%S เฟรม", tr="%S çerçeve", ar="%S إطارات")
+add("bugs_n", "Bugs %S",
+    it="Bug %S", de="Fehler %S", fr="Bugs %S", es="Errores %S", **{"es-419":"Errores %S"},
+    **{"pt-BR":"Bugs %S"}, pl="Błędy %S", ru=" %S", uk=" %S",
+    ja=" %S", ko="버그 %S", **{"zh-CN":" %S","zh-TW":" %S"}, th="บั๊ก %S", tr="Hatalar %S", ar="الأخطاء %S")
+add("commits_n", "Commits %S",
+    it="Commit %S", de="Commits %S", fr="Commits %S", es="Commits %S", **{"es-419":"Commits %S"},
+    **{"pt-BR":"Commits %S"}, pl="Commity %S", ru=" %S", uk=" %S",
+    ja=" %S", ko="커밋 %S", **{"zh-CN":" %S","zh-TW":" %S"}, th="คอมมิต %S", tr="Commit'ler %S", ar="الالتزامات %S")
+add("merge_pr_n", "Merge %S pull requests",
+    it="Fondi %S pull request", de="%S Pull Requests mergen", fr="Fusionner %S pull requests", es="Fusionar %S pull requests", **{"es-419":"Fusionar %S pull requests"},
+    **{"pt-BR":"Fazer merge de %S pull requests"}, pl="Scal %S pull requestów", ru=" %S -", uk=" %S -",
+    ja="%S ー", ko="풀 리퀘스트 %S개 병합", **{"zh-CN":" %S ","zh-TW":" %S "}, th="ผสาน pull request %S รายการ", tr="%S pull request'i birleştir", ar="دمج %S طلبات سحب")
+add("merge_n", "Merge %S",
+    it="Fondi %S", de="%S mergen", fr="Fusionner %S", es="Fusionar %S", **{"es-419":"Fusionar %S"},
+    **{"pt-BR":"Fazer merge de %S"}, pl="Scal %S", ru=" %S", uk=" %S",
+    ja="%S ー", ko="%S 병합", **{"zh-CN":" %S","zh-TW":" %S"}, th="ผสาน %S", tr="%S birleştir", ar="دمج %S")
+add("conflicts_with", "Conflicts with %S",
+    it="In conflitto con %S", de="Konflikte mit %S", fr="Conflits avec %S", es="Conflictos con %S", **{"es-419":"Conflictos con %S"},
+    **{"pt-BR":"Conflitos com %S"}, pl="Konflikty z %S", ru="  %S", uk="  %S",
+    ja="%S ", ko="%S과(와) 충돌", **{"zh-CN":" %S ","zh-TW":" %S "}, th="ขัดแย้งกับ %S", tr="%S ile çakışıyor", ar="تعارضات مع %S")
+add("committed_sha", "Committed %S",
+    it="Commit %S creato", de="%S committed", fr="Commit %S créé", es="Commit %S creado", **{"es-419":"Commit %S creado"},
+    **{"pt-BR":"Commit %S criado"}, pl="Zatwierdzono %S", ru=" %S", uk=" %S",
+    ja="%S ", ko="%S 커밋됨", **{"zh-CN":" %S","zh-TW":" %S"}, th="คอมมิต %S แล้ว", tr="%S commit edildi", ar="تم الالتزام %S")
+add("committed_sha_pushed", "Committed %S and pushed",
+    it="Commit %S creato e pushato", de="%S committed und gepusht", fr="Commit %S créé et poussé", es="Commit %S creado y enviado", **{"es-419":"Commit %S creado y enviado"},
+    **{"pt-BR":"Commit %S criado e enviado"}, pl="Zatwierdzono i wypchnięto %S", ru="   %S", uk="   %S",
+    ja="%S ", ko="%S 커밋 후 푸시됨", **{"zh-CN":" %S","zh-TW":" %S"}, th="คอมมิตและพุช %S แล้ว", tr="%S commit edildi ve push edildi", ar="تم الالتزام والدفع %S")
+add("created_pr_n", "Created PR%S",
+    it="Creata PR%S", de="PR%S erstellt", fr="PR%S créée", es="PR%S creada", **{"es-419":"PR%S creada"},
+    **{"pt-BR":"PR%S criado"}, pl="Utworzono PR%S", ru=" PR%S", uk=" PR%S",
+    ja="PR%S ", ko="PR%S 생성됨", **{"zh-CN":" PR%S","zh-TW":" PR%S"}, th="สร้าง PR%S แล้ว", tr="PR%S oluşturuldu", ar="تم إنشاء PR%S")
+add("matches_n", "%S matches",
+    it="%S corrispondenze", de="%S Treffer", fr="%S correspondances", es="%S coincidencias", **{"es-419":"%S coincidencias"},
+    **{"pt-BR":"%S correspondências"}, pl="%S dopasowań", ru="%S ", uk="%S ",
+    ja="%S ", ko="%S개 일치", **{"zh-CN":"%S ","zh-TW":"%S "}, th="ตรงกัน %S รายการ", tr="%S eşleşme", ar="%S تطابقات")
+add("tasks_n", "%S tasks",
+    it="%S compiti", de="%S Aufgaben", fr="%S tâches", es="%S tareas", **{"es-419":"%S tareas"},
+    **{"pt-BR":"%S tarefas"}, pl="%S zadań", ru="%S ", uk="%S ",
+    ja="%S ", ko="작업 %S개", **{"zh-CN":"%S ","zh-TW":"%S "}, th="%S งาน", tr="%S görev", ar="%S مهام")
+add("new_version", "New v%S",
+    it="Nuova v%S", de="Neu v%S", fr="Nouvelle v%S", es="Nueva v%S", **{"es-419":"Nueva v%S"},
+    **{"pt-BR":"Nova v%S"}, pl="Nowa v%S", ru=" v%S", uk=" v%S",
+    ja=" v%S", ko="새 v%S", **{"zh-CN":" v%S","zh-TW":" v%S"}, th="v%S ใหม่", tr="Yeni v%S", ar="جديد v%S")
+add("importing_i_total", "Importing %S of %S2: %S3",
+    it="Importazione di %S su %S2: %S3",
+    de="Importiere %S von %S2: %S3",
+    fr="Import de %S sur %S2 : %S3",
+    es="Importando %S de %S2: %S3",
+    **{"es-419":"Importando %S de %S2: %S3"},
+    **{"pt-BR":"Importando %S de %S2: %S3"},
+    pl="Importowanie %S z %S2: %S3",
+    ru=" %S  %S2: %S3",
+    uk=" %S  %S2: %S3",
+    ja="%S2  %S ー: %S3",
+    ko="%S2개 중 %S개 가져오는 중: %S3",
+    **{"zh-CN":" %S ， %S2 :%S3","zh-TW":" %S ， %S2 :%S3"},
+    th="กำลังนำเข้า %S จาก %S2: %S3",
+    tr="%S2 içinden %S içe aktarılıyor: %S3",
+    ar="استيراد %S من %S2: %S3")
+add("pct_used", "%S% used",
+    it="%S% usato", de="%S% verwendet", fr="%S% utilisé", es="%S% usado", **{"es-419":"%S% usado"},
+    **{"pt-BR":"%S% usado"}, pl="%S% użyte", ru=" %S%", uk=" %S%",
+    ja="%S% ", ko="%S% 사용됨", **{"zh-CN":" %S%","zh-TW":" %S%"}, th="ใช้แล้ว %S%", tr="%S% kullanıldı", ar="مستخدم %S%")
+add("once_at", "Once · %S",
+    it="Una volta · %S", de="Einmal · %S", fr="Une fois · %S", es="Una vez · %S", **{"es-419":"Una vez · %S"},
+    **{"pt-BR":"Uma vez · %S"}, pl="Raz · %S", ru="  · %S", uk="  · %S",
+    ja="1 · %S", ko="한 번 · %S", **{"zh-CN":" · %S","zh-TW":" · %S"}, th="ครั้งเดียว · %S", tr="Bir kez · %S", ar="مرة واحدة · %S")
+add("weekly_at", "Weekly %S at %S2",
+    it="Settimanale %S alle %S2",
+    de="Wöchentlich %S um %S2",
+    fr="Hebdomadaire %S à %S2",
+    es="Semanal %S a las %S2",
+    **{"es-419":"Semanal %S a las %S2"},
+    **{"pt-BR":"Semanal %S às %S2"},
+    pl="Tygodniowo %S o %S2",
+    ru=" %S  %S2",
+    uk=" %S  %S2",
+    ja="%S %S2",
+    ko="매주 %S %S2",
+    **{"zh-CN":"%S %S2","zh-TW":"%S %S2"},
+    th="รายสัปดาห์ %S เวลา %S2",
+    tr="Haftalık %S saat %S2",
+    ar="أسبوعيًا %S في %S2")
+add("todays_tasks_n", "Today's tasks %S",
+    it="Compiti di oggi %S", de="Heutige Aufgaben %S", fr="Tâches du jour %S", es="Tareas de hoy %S", **{"es-419":"Tareas de hoy %S"},
+    **{"pt-BR":"Tarefas de hoje %S"}, pl="Dzisiejsze zadania %S", ru="  %S", uk="  %S",
+    ja=" %S", ko="오늘의 작업 %S", **{"zh-CN":" %S","zh-TW":" %S"}, th="งานวันนี้ %S", tr="Bugünün görevleri %S", ar="مهام اليوم %S")
+add("n_overdue", "%S overdue",
+    it="%S in ritardo", de="%S überfällig", fr="%S en retard", es="%S vencidas", **{"es-419":"%S vencidas"},
+    **{"pt-BR":"%S atrasadas"}, pl="%S zaległych", ru="%S ", uk="%S ",
+    ja="%S ", ko="%S개 기한 초과", **{"zh-CN":"%S ","zh-TW":"%S "}, th="เลยกำหนด %S", tr="%S gecikmiş", ar="%S متأخرة")
+add("auto_approve_failed", "Auto-approve failed: %S",
+    it="Approvazione automatica fallita: %S",
+    de="Auto-Genehmigung fehlgeschlagen: %S",
+    fr="Échec de l'approbation automatique : %S",
+    es="Error de aprobación automática: %S",
+    **{"es-419":"Error de aprobación automática: %S"},
+    **{"pt-BR":"Falha na aprovação automática: %S"},
+    pl="Zatwierdzenie automatyczne nie powiodło się: %S",
+    ru="  : %S",
+    uk="  : %S",
+    ja=": %S",
+    ko="자동 승인 실패: %S",
+    **{"zh-CN":":%S","zh-TW":":%S"},
+    th="การอนุมัติอัตโนมัติล้มเหลว: %S",
+    tr="Otomatik onay başarısız: %S",
+    ar="فشلت الموافقة التلقائية: %S")
+add("voice_unavailable", "Voice recording unavailable: %S",
+    it="Registrazione vocale non disponibile: %S",
+    de="Sprachaufnahme nicht verfügbar: %S",
+    fr="Enregistrement vocal indisponible : %S",
+    es="Grabación de voz no disponible: %S",
+    **{"es-419":"Grabación de voz no disponible: %S"},
+    **{"pt-BR":"Gravação de voz indisponível: %S"},
+    pl="Nagrywanie głosu niedostępne: %S",
+    ru="  : %S",
+    uk="  : %S",
+    ja=": %S",
+    ko="음성 녹음을 사용할 수 없음: %S",
+    **{"zh-CN":":%S","zh-TW":":%S"},
+    th="การบันทึกเสียงไม่พร้อมใช้งาน: %S",
+    tr="Ses kaydı kullanılamıyor: %S",
+    ar="التسجيل الصوتي غير متاح: %S")
+add("terminal_n", "Terminal %S",
+    it="Terminale %S", de="Terminal %S", fr="Terminal %S", es="Terminal %S", **{"es-419":"Terminal %S"},
+    **{"pt-BR":"Terminal %S"}, pl="Terminal %S", ru=" %S", uk=" %S",
+    ja="ー %S", ko="터미널 %S", **{"zh-CN":" %S","zh-TW":" %S"}, th="เทอร์มินัล %S", tr="Terminal %S", ar="الطرفية %S")
+add("input_requested", "%S: input requested",
+    it="%S: input richiesto", de="%S: Eingabe erforderlich", fr="%S : saisie demandée", es="%S: entrada solicitada", **{"es-419":"%S: entrada solicitada"},
+    **{"pt-BR":"%S: entrada solicitada"}, pl="%S: wymagane dane wejściowe", ru="%S:  ", uk="%S:  ",
+    ja="%S: ", ko="%S: 입력 필요", **{"zh-CN":"%S:","zh-TW":"%S:"}, th="%S: ต้องการข้อมูล", tr="%S: girdi isteniyor", ar="%S: مطلوب إدخال")
+
 OUT = os.path.join(os.path.dirname(__file__), '..', 'assets', 'locales-extra')
 LANGS = ["ar","de","en","es","es-419","fr","it","ja","ko","pl","pt-BR","ru","th","tr","uk","zh-CN","zh-TW"]
 

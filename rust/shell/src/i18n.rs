@@ -281,8 +281,121 @@ pub fn t_text<S: AsRef<str>>(input: S) -> String {
     .or_else(|| reverse_en().get(english).cloned());
     match key {
         Some(key) => t(&key),
-        None => english.to_string(),
+        None => t_template(english).unwrap_or_else(|| english.to_string()),
     }
+}
+
+// %-template matching: shell-specific interpolated strings authored in
+// tools/gen_extra_locales.py use %S, %S2, %S3 holes. The English template list
+// is built once from the en catalog; each render tries a positional segment
+// match and splices the captures into the translated template.
+static TEMPLATES: LazyLock<Vec<(String, Vec<(usize, String)>, String)>> = LazyLock::new(|| {
+    let mut out = Vec::new();
+    for (key, value) in catalog("en") {
+        if !value.contains("%S") {
+            continue;
+        }
+        // split into (hole_index, literal_part) segments in order
+        let mut segs: Vec<(usize, String)> = Vec::new();
+        let mut rest = value.as_str();
+        let mut cur = String::new();
+        loop {
+            if let Some(pos) = rest.find('%') {
+                cur.push_str(&rest[..pos]);
+                let tail = &rest[pos..];
+                let (idx, len) = if tail.starts_with("%S2") {
+                    (2, 3)
+                } else if tail.starts_with("%S3") {
+                    (3, 3)
+                } else if tail.starts_with("%S") {
+                    (1, 2)
+                } else {
+                    cur.push('%');
+                    rest = &rest[pos + 1..];
+                    continue;
+                };
+                segs.push((idx, std::mem::take(&mut cur)));
+                rest = &rest[pos + len..];
+            } else {
+                cur.push_str(rest);
+                break;
+            }
+        }
+        segs.push((0, cur)); // trailing literal, hole 0 = end marker
+        out.push((value, segs, key));
+    }
+    out
+});
+
+fn t_template(english: &str) -> Option<String> {
+    for (_en_t, segs, key) in TEMPLATES.iter() {
+        if let Some(caps) = match_segments(english, segs) {
+            let translated = t(key);
+            if translated == *key {
+                return None; // untranslated key — passthrough English
+            }
+            let mut out = translated;
+            for (idx, cap) in caps {
+                let token = match idx {
+                    1 => "%S",
+                    2 => "%S2",
+                    3 => "%S3",
+                    _ => continue,
+                };
+                out = out.replacen(token, &cap, 1);
+            }
+            return Some(out);
+        }
+    }
+    None
+}
+
+// Positional segment matching: seg literals must appear in order, holes capture
+// the text between them. First literal must match at start, last at end.
+fn match_segments(input: &str, segs: &[(usize, String)]) -> Option<Vec<(usize, String)>> {
+    let mut caps: Vec<(usize, String)> = Vec::new();
+    let mut pos = 0usize;
+    let mut pending_hole: Option<usize> = None;
+    let mut anchored = false;
+    for (hole, lit) in segs {
+        if *hole == 0 {
+            // trailing literal
+            if lit.is_empty() {
+                if let Some(h) = pending_hole {
+                    caps.push((h, input[pos..].to_string()));
+                }
+                return Some(caps);
+            }
+            let tail = &input[pos..];
+            if !tail.ends_with(lit.as_str()) {
+                return None;
+            }
+            if let Some(h) = pending_hole {
+                caps.push((h, input[pos..input.len() - lit.len()].to_string()));
+            }
+            return Some(caps);
+        }
+        if lit.is_empty() {
+            // template starts with a hole: the capture is already open from
+            // position 0, nothing to anchor yet
+            if !anchored && pending_hole.is_none() {
+                pending_hole = Some(*hole);
+                continue;
+            }
+            return None;
+        }
+        let rel = input[pos..].find(lit.as_str())?;
+        if !anchored && pending_hole.is_none() && rel != 0 {
+            return None; // first literal must anchor the start
+        }
+        anchored = true;
+        if let Some(h) = pending_hole.take() {
+            caps.push((h, input[pos..pos + rel].to_string()));
+        }
+        pos += rel + lit.len();
+        pending_hole = Some(*hole);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -360,6 +473,17 @@ mod tests {
                 assert_ne!(one, other);
             }
         }
-        set_language_preference("system");
+
+        // %-template render-time matching
+        set_language_preference("it");
+        assert_eq!(t_text("Active · 3"), "Attive · 3");
+        assert_eq!(t_text("Comments · open"), "Commenti · open");
+        assert_eq!(t_text("42 tasks"), "42 compiti");
+        assert_eq!(t_text("Weekly Monday at 09:00"), "Settimanale Monday alle 09:00");
+        assert_eq!(t_text("Importing 2 of 5: hello"), "Importazione di 2 su 5: hello");
+        assert_eq!(t_text("Sidechat: refactor auth"), "Chat laterale: refactor auth");
+        // untranslated-ish passthrough: unknown sentence stays as-is
+        assert_eq!(t_text("some random user content here"), "some random user content here");
+                set_language_preference("system");
     }
 }

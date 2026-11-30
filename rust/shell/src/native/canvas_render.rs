@@ -269,7 +269,7 @@ pub fn render_layers_with_assets(
         >,
     >,
 ) -> Vec<AnyElement> {
-    render_layers_scaled(layers, assets, images, 1.0)
+    render_layers_scaled(layers, assets, images, 1.0, None)
 }
 
 /// Zoom-aware rendering: every measurement in the layer styles is
@@ -284,8 +284,9 @@ pub fn render_layers_scaled(
         >,
     >,
     scale: f32,
+    selected: Option<&str>,
 ) -> Vec<AnyElement> {
-    render_layers_inner(layers, assets, images, scale)
+    render_layers_inner(layers, assets, images, scale, selected)
 }
 
 fn render_layers_inner(
@@ -297,6 +298,7 @@ fn render_layers_inner(
         >,
     >,
     scale: f32,
+    selected: Option<&str>,
 ) -> Vec<AnyElement> {
     let roots = layers
         .get("roots")
@@ -326,6 +328,7 @@ fn render_layers_inner(
                     assets,
                     images,
                     scale,
+                    selected,
                 },
             )
         })
@@ -340,6 +343,7 @@ struct RenderCtx<'a> {
         >,
     >,
     scale: f32,
+    selected: Option<&'a str>,
 }
 
 fn render_node(
@@ -452,6 +456,11 @@ fn render_node(
             }
             if let Some(bc) = parsed.border_color {
                 el = el.border_color(bc);
+            }
+            if rcx.selected == Some(id) {
+                el = el
+                    .border_1()
+                    .border_color(Hsla::from(rgb(0x3b82f6)));
             }
             if let Some(g) = parsed.gap {
                 el = el.gap(px(g));

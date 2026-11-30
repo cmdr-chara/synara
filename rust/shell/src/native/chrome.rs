@@ -818,6 +818,7 @@ impl Native {
                             &arr(&work, "assets"),
                             Some(&self.md_images),
                             zoom,
+                            self.canvas_layer_sel.as_deref(),
                         ) {
                             frame_el = frame_el.child(element);
                         }

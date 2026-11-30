@@ -415,12 +415,91 @@ pub fn apply_layer_edits(frame: &mut DesignFrame, input: &Value) -> Result<Value
                 created.push(new_root);
                 applied.push(op.clone());
             }
-            "insert_html" | "replace_html" => {
-                // HTML import is a later slice; refuse loudly rather than
-                // silently dropping content.
-                return Err(err(format!(
-                    "{op_type} requires the HTML import pipeline (not ported yet)"
-                )));
+            "insert_html" => {
+                let parent = op.get("parentId").and_then(Value::as_str);
+                let before = op.get("beforeId").and_then(Value::as_str);
+                let html = op
+                    .get("html")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| err("insert_html missing html"))?;
+                let css = op.get("css").and_then(Value::as_str);
+                if html.len() + css.map(str::len).unwrap_or(0)
+                    > crate::design_canvas::DESIGN_CANVAS_MAX_SOURCE_BYTES
+                {
+                    return Err(err("insert_html source out of bounds"));
+                }
+                let import = crate::design_canvas_html::import_html(html, css);
+                if import.tree.nodes.is_empty() {
+                    return Err(err("insert_html produced no layers"));
+                }
+                let root_ids = import.tree.roots.clone();
+                for layer in import.tree.nodes {
+                    if frame.layers.nodes.iter().any(|n| n.id() == layer.id()) {
+                        return Err(err("insert_html layer id collision"));
+                    }
+                    frame.layers.nodes.push(layer);
+                }
+                for root in &root_ids {
+                    insert_into(&mut frame.layers, root, parent, before);
+                }
+                created.extend(root_ids);
+                applied.push(op.clone());
+            }
+            "replace_html" => {
+                let node_id = op.get("nodeId").and_then(Value::as_str).unwrap_or("");
+                let html = op
+                    .get("html")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| err("replace_html missing html"))?;
+                let css = op.get("css").and_then(Value::as_str);
+                if html.len() + css.map(str::len).unwrap_or(0)
+                    > crate::design_canvas::DESIGN_CANVAS_MAX_SOURCE_BYTES
+                {
+                    return Err(err("replace_html source out of bounds"));
+                }
+                if !frame.layers.nodes.iter().any(|n| n.id() == node_id) {
+                    return Err(err(format!("replace_html target {node_id} missing")));
+                }
+                // locate the original's position among its siblings first
+                let mut parent_of: Option<Option<String>> = None;
+                let mut before_id: Option<String> = None;
+                if let Some(pos) = frame.layers.roots.iter().position(|r| r == node_id) {
+                    parent_of = Some(None);
+                    before_id = frame.layers.roots.get(pos + 1).cloned();
+                } else {
+                    for node in &frame.layers.nodes {
+                        if let DesignLayer::Element {
+                            id: pid, children, ..
+                        } = node
+                        {
+                            if let Some(pos) = children.iter().position(|c| c == node_id) {
+                                parent_of = Some(Some(pid.clone()));
+                                before_id = children.get(pos + 1).cloned();
+                                break;
+                            }
+                        }
+                    }
+                }
+                let import = crate::design_canvas_html::import_html(html, css);
+                if import.tree.nodes.is_empty() {
+                    return Err(err("replace_html produced no layers"));
+                }
+                let root_ids = import.tree.roots.clone();
+                detach_subtree(&mut frame.layers, node_id);
+                for layer in import.tree.nodes {
+                    frame.layers.nodes.push(layer);
+                }
+                let parent_flat = parent_of.flatten();
+                for root in &root_ids {
+                    insert_into(
+                        &mut frame.layers,
+                        root,
+                        parent_flat.as_deref(),
+                        before_id.as_deref(),
+                    );
+                }
+                created.extend(root_ids);
+                applied.push(op.clone());
             }
             other => return Err(err(format!("unknown layer edit {other}"))),
         }
@@ -609,12 +688,36 @@ mod tests {
     }
 
     #[test]
-    fn insert_html_refuses_loudly_until_pipeline_lands() {
+    fn insert_html_imports_forest() {
         let mut f = frame();
-        let out = apply_layer_edits(
+        apply_layer_edits(
             &mut f,
-            &json!({"mutationId":"m1","operations":[{"type":"insert_html","parentId":null,"html":"<div/>"}]}),
+            &json!({"mutationId":"m1","operations":[{"type":"insert_html","parentId":"box","html":"<div><p>hi</p></div>"}]}),
+        )
+        .unwrap();
+        match &f.layers.nodes[2] {
+            DesignLayer::Element { children, .. } => assert_eq!(children.len(), 1),
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn replace_html_swaps_subtree_in_place() {
+        let mut f = frame();
+        apply_layer_edits(
+            &mut f,
+            &json!({"mutationId":"m1","operations":[{"type":"replace_html","nodeId":"box","html":"<section>new</section>"}]}),
+        )
+        .unwrap();
+        assert!(
+            !f.layers
+                .nodes
+                .iter()
+                .any(|n| matches!(n, DesignLayer::Element { id, .. } if id == "box"))
         );
-        assert!(out.is_err());
+        match &f.layers.nodes[0] {
+            DesignLayer::Element { children, .. } => assert_eq!(children.len(), 2),
+            _ => panic!(),
+        }
     }
 }

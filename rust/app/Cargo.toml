@@ -39,6 +39,8 @@ futures-util = "0.3"
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
 http = "1"
 rusqlite = { version = "0.40", features = ["bundled", "backup"] }
+scraper = "0.23"
+ego-tree = "0.10"
 flate2 = "1"
 base64 = "0.22"
 regex = "1"

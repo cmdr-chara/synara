@@ -36,6 +36,7 @@ mod computer_shield;
 mod database_lifecycle_lock;
 mod design_canvas;
 mod design_canvas_edit;
+mod design_canvas_html;
 mod device;
 mod device_helper;
 mod device_identity;

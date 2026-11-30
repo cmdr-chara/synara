@@ -6,6 +6,9 @@ on:
       tag:
         description: 'Release tag (e.g. v1.7.0-native.2)'
         required: true
+  push:
+    tags:
+      - 'v*-native.*'
 
 permissions:
   contents: write
@@ -44,7 +47,7 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.tag }}
-          name: Synara Native ${{ inputs.tag }} (Windows)
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: Synara Native ${{ inputs.tag || github.ref_name }} (Windows)
           prerelease: true
           files: Synara-windows-x64.zip

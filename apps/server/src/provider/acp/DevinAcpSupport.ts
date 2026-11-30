@@ -75,6 +75,22 @@ const DEVIN_AUTH_ENV_KEYS: ReadonlySet<string> = new Set([
   ...DEVIN_API_KEY_ENV_KEYS,
   ...DEVIN_API_SERVER_URL_ENV_KEYS,
 ]);
+// Devin's session/new creates a cloud session, not just a local one: cold TLS
+// setup, auth refresh and the cloud roundtrip regularly exceed the generic
+// 20s ACP budget on slow networks and cold Windows processes. Healthy setups
+// never wait on these budgets; they only fire when the agent is truly stuck.
+const resolveDevinStartupTimeoutMs = (envVar: string, defaultMs: number): number => {
+  const raw = process.env[envVar]?.trim();
+  if (raw === undefined || raw === "") return defaultMs;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : defaultMs;
+};
+
+const devinAcpStartupTimeouts = () => ({
+  sessionSetupMs: resolveDevinStartupTimeoutMs("SYNARA_DEVIN_SESSION_SETUP_TIMEOUT_MS", 45_000),
+  totalMs: resolveDevinStartupTimeoutMs("SYNARA_DEVIN_STARTUP_TOTAL_TIMEOUT_MS", 90_000),
+});
+
 const DEVIN_COMPACT_COMMAND_NAME = "compact";
 const DEVIN_COMPACT_PROMPT = "/compact";
 
@@ -479,6 +495,7 @@ export const makeDevinAcpRuntime = (
         ),
         // Devin may advertise only browser login even when its native login is active.
         // An unauthed setup can succeed with an empty model selector and fail on prompt.
+        startupTimeouts: devinAcpStartupTimeouts(),
         authPolicy: "on-demand",
         resolveAuthMethodId: (initializeResult) =>
           resolveDevinAcpAuthMethodId(initializeResult, {

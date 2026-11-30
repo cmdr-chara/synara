@@ -1123,7 +1123,10 @@ fn copy_preserve(src: &Path, dst: &Path) -> Result<(), std::io::Error> {
     let meta = std::fs::symlink_metadata(src)?;
     if meta.file_type().is_symlink() {
         let target = std::fs::read_link(src)?;
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&target, dst)?;
+        #[cfg(not(unix))]
+        std::os::windows::fs::symlink_file(&target, dst)?;
         return Ok(());
     }
     if meta.is_dir() {

@@ -256,9 +256,12 @@ fn stop_recording(udid: &str) -> Result<Value, String> {
         .remove(udid)
         .ok_or_else(|| format!("Device {udid} is not recording"))?;
     // SIGINT so simctl finalizes the mp4 instead of truncating it.
+    #[cfg(unix)]
     unsafe {
         libc::kill(child.id() as i32, libc::SIGINT);
     }
+    #[cfg(not(unix))]
+    let _ = child.kill();
     let _ = child.wait();
     Ok(json!({ "udid": udid, "recording": false }))
 }

@@ -25,6 +25,14 @@ pub fn transport() -> &'static FrameTransport {
 
 /// Start the unix-socket ingestion for one device and ask the helper to
 /// connect. Returns the socket path the helper was given.
+#[cfg(not(unix))]
+pub fn start_stream(udid: &str) -> Result<serde_json::Value, String> {
+    let _ = udid;
+    // Device mirroring rides unix sockets + the macOS simctl helper.
+    Err("device streaming is not available on this platform".into())
+}
+
+#[cfg(unix)]
 pub fn start_stream(udid: &str) -> Result<serde_json::Value, String> {
     use serde_json::json;
     let dir = std::path::Path::new(&crate::todo::state_dir()).join("device-streams");
@@ -45,6 +53,7 @@ pub fn start_stream(udid: &str) -> Result<serde_json::Value, String> {
     Ok(json!({ "udid": udid, "streaming": true, "socketPath": path }))
 }
 
+#[cfg(unix)]
 fn ingest_conn(mut stream: std::os::unix::net::UnixStream) {
     use std::io::Read;
     loop {

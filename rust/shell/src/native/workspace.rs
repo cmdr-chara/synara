@@ -1175,7 +1175,7 @@ impl Native {
                 .map(|p| str_at(p, "title").to_string())
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| "this folder".to_string());
-            Some(format!("What should we do in {name}?"))
+            Some(crate::i18n::t_with("chat:whatShouldWeDoIn", &[("value0", &name)]))
         } else {
             None
         };
@@ -3518,9 +3518,9 @@ impl Native {
                             .size(px(14.)),
                         )
                         .child(div().whitespace_nowrap().child(match active {
-                            "approval-required" => "Ask for approval",
-                            "auto" => "Approve for me",
-                            _ => "Full access",
+                            "approval-required" => crate::i18n::t("settings:runtimeAskLabel"),
+                            "auto" => crate::i18n::t("settings:runtimeAutoLabel"),
+                            _ => crate::i18n::t("settings:runtimeFullLabel"),
                         }))
                         .child(
                             svg_icon(icons::CHEVRON_DOWN)

@@ -1547,6 +1547,13 @@ pub struct Native {
     /// Agent turn activities of the open work's bound chat thread.
     pub(super) canvas_turns: Vec<Value>,
     pub(super) canvas_create_count: u32,
+    /// Paper tool mode: 0 select, 1 frame, 2 rect, 3 text.
+    pub(super) canvas_tool: u8,
+    /// Active drag-draw in canvas coordinates: start x/y, current x/y.
+    pub(super) canvas_draw: Option<(f32, f32, f32, f32)>,
+    /// Surface origin in window coordinates, captured each frame by the
+    /// zero-size canvas tracker at the surface top-left.
+    pub(super) canvas_surface_origin: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
     pub(super) canvas_loading: bool,
     view_terminal: bool,
     /// Browser panel: embedded webview for dev-server preview.
@@ -3626,6 +3633,9 @@ impl Native {
                 canvas_zoom: 1.0,
                 canvas_selection: None,
                 canvas_create_count: 0,
+                canvas_tool: 0,
+                canvas_draw: None,
+                canvas_surface_origin: std::rc::Rc::new(std::cell::Cell::new((0.0, 0.0))),
                 canvas_layer_sel: None,
                 canvas_layer_edit: None,
                 canvas_layer_edit_for: None,

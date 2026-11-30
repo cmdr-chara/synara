@@ -456,17 +456,17 @@ impl Native {
                 let shift = m.shift;
                 match key {
                     "f" if !shift => {
-                        self.create_canvas_frame(cx);
+                        self.canvas_tool = if self.canvas_tool == 1 { 0 } else { 1 };
                         cx.notify();
                         return;
                     }
                     "r" if !shift => {
-                        self.create_canvas_layer("rect", cx);
+                        self.canvas_tool = if self.canvas_tool == 2 { 0 } else { 2 };
                         cx.notify();
                         return;
                     }
                     "t" if !shift => {
-                        self.create_canvas_layer("text", cx);
+                        self.canvas_tool = if self.canvas_tool == 3 { 0 } else { 3 };
                         cx.notify();
                         return;
                     }
@@ -484,6 +484,18 @@ impl Native {
                         }
                     }
                     "v" | "escape" if !shift => {
+                        if self.canvas_draw.take().is_some() {
+                            cx.notify();
+                            return;
+                        }
+                        if key != "v" && self.canvas_tool != 0 {
+                            self.canvas_tool = 0;
+                            cx.notify();
+                            return;
+                        }
+                        if key == "v" {
+                            self.canvas_tool = 0;
+                        }
                         // Escape climbs to the parent layer first; only when
                         // already at the top does it clear the selection.
                         if key != "v" {

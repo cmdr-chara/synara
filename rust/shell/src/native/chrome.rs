@@ -763,16 +763,22 @@ impl Native {
                                 .py(px(2.))
                                 .rounded_sm()
                                 .border_1()
-                                .border_color(theme.border)
+                                .border_color(if self.canvas_tool == action + 1 {
+                                    gpui::Hsla::from(gpui::blue())
+                                } else {
+                                    theme.border
+                                })
                                 .text_size(px(10.))
-                                .text_color(theme.muted_foreground)
+                                .text_color(if self.canvas_tool == action + 1 {
+                                    gpui::Hsla::from(gpui::blue())
+                                } else {
+                                    theme.muted_foreground
+                                })
                                 .child(format!("{label} · {key_hint}"))
                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    match action {
-                                        0 => this.create_canvas_frame(cx),
-                                        1 => this.create_canvas_layer("rect", cx),
-                                        _ => this.create_canvas_layer("text", cx),
-                                    }
+                                    let tool = action + 1;
+                                    this.canvas_tool =
+                                        if this.canvas_tool == tool { 0 } else { tool };
                                     cx.notify();
                                 })),
                         );
@@ -781,7 +787,7 @@ impl Native {
                         div()
                             .text_size(px(10.))
                             .text_color(theme.muted_foreground)
-                            .child("select a frame, then R/T add layers"),
+                            .child("pick a tool, then drag on the canvas"),
                     );
                     design_area = design_area.child(tools);
                 }
@@ -789,9 +795,38 @@ impl Native {
                 let mut max_x: f32 = 0.0;
                 let mut max_y: f32 = 0.0;
                 let zoom2 = zoom;
+                let origin_cell = self.canvas_surface_origin.clone();
+                let tracker = gpui::canvas(
+                    move |bounds, _w, _cx| {
+                        let x: f32 = bounds.origin.x.into();
+                        let y: f32 = bounds.origin.y.into();
+                        origin_cell.set((x, y));
+                    },
+                    |_bounds, _pre, _w, _cx| {},
+                )
+                .absolute()
+                .w(px(0.))
+                .h(px(0.));
+                let zoom_for_draw = zoom;
                 let mut surface = div()
                     .relative()
                     .flex()
+                    .child(tracker)
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                            if this.canvas_tool == 0 {
+                                return;
+                            }
+                            let (ox, oy) = this.canvas_surface_origin.get();
+                            let mx: f32 = ev.position.x.into();
+                            let my: f32 = ev.position.y.into();
+                            let cx0 = (mx - ox) / zoom_for_draw - this.canvas_pan.0;
+                            let cy0 = (my - oy) / zoom_for_draw - this.canvas_pan.1;
+                            this.canvas_draw = Some((cx0, cy0, cx0, cy0));
+                            cx.notify();
+                        }),
+                    )
                     .on_mouse_down(
                         gpui::MouseButton::Middle,
                         cx.listener(|this, ev: &gpui::MouseDownEvent, _w, cx| {
@@ -803,6 +838,16 @@ impl Native {
                         }),
                     )
                     .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, _w, cx| {
+                        if let Some((sx, sy, _, _)) = this.canvas_draw {
+                            let (ox, oy) = this.canvas_surface_origin.get();
+                            let mx: f32 = ev.position.x.into();
+                            let my: f32 = ev.position.y.into();
+                            let cx1 = (mx - ox) / zoom2 - this.canvas_pan.0;
+                            let cy1 = (my - oy) / zoom2 - this.canvas_pan.1;
+                            this.canvas_draw = Some((sx, sy, cx1, cy1));
+                            cx.notify();
+                            return;
+                        }
                         if let Some((sx, sy, px0, py0)) = this.canvas_pan_drag {
                             let mx: f32 = ev.position.x.into();
                             let my: f32 = ev.position.y.into();
@@ -832,6 +877,35 @@ impl Native {
                     .on_mouse_up(
                         gpui::MouseButton::Left,
                         cx.listener(|this, _ev: &gpui::MouseUpEvent, _w, cx| {
+                            if let Some((sx, sy, ex, ey)) = this.canvas_draw.take() {
+                                let tool = this.canvas_tool;
+                                this.canvas_tool = 0;
+                                cx.notify();
+                                let x = sx.min(ex) as f64;
+                                let y = sy.min(ey) as f64;
+                                let w = (ex - sx).abs() as f64;
+                                let h = (ey - sy).abs() as f64;
+                                // Tiny drags are clicks: default size at the point.
+                                let (w, h) = if w < 4.0 || h < 4.0 {
+                                    (120.0, 80.0)
+                                } else {
+                                    (w, h)
+                                };
+                                match tool {
+                                    1 => {
+                                        let (fw, fh) = if w == 120.0 && h == 80.0 {
+                                            (375.0, 480.0)
+                                        } else {
+                                            (w, h)
+                                        };
+                                        this.create_canvas_frame_at(x, y, fw, fh, cx)
+                                    }
+                                    2 => this.create_canvas_layer_sized("rect", w, h, cx),
+                                    3 => this.create_canvas_layer_sized("text", w, h, cx),
+                                    _ => {}
+                                }
+                                return;
+                            }
                             if let Some((fid, pid, _, _, ox, oy, dx, dy)) = this.canvas_drag.take()
                             {
                                 cx.notify();
@@ -923,6 +997,9 @@ impl Native {
                                     let frame_id = frame_id.clone();
                                     let page_id = str_at(page, "id").to_string();
                                     move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                                        if this.canvas_tool != 0 {
+                                            return;
+                                        }
                                         let mx: f32 = ev.position.x.into();
                                         let my: f32 = ev.position.y.into();
                                         this.canvas_drag = Some((
@@ -1380,6 +1457,23 @@ impl Native {
                             design_area = design_area.child(insp);
                         }
                     }
+                }
+                // Drag-draw preview: dashed-outline rect following the mouse.
+                if let Some((sx, sy, ex, ey)) = self.canvas_draw {
+                    let rx = sx.min(ex);
+                    let ry = sy.min(ey);
+                    let rw = (ex - sx).abs().max(1.0);
+                    let rh = (ey - sy).abs().max(1.0);
+                    surface = surface.child(
+                        div()
+                            .absolute()
+                            .left(px((rx + pan.0) * zoom))
+                            .top(px((ry + pan.1) * zoom))
+                            .w(px(rw * zoom))
+                            .h(px(rh * zoom))
+                            .border_1()
+                            .border_color(gpui::Hsla::from(gpui::blue())),
+                    );
                 }
                 // Comment pins: upstream draws one badge per open thread at
                 // its canvas anchor; clicking a pin opens the thread below.

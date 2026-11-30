@@ -872,6 +872,22 @@ impl Native {
     /// current page at a cascading offset, R/T insert a rectangle or text
     /// layer into the selected frame (upstream Paper creation shortcuts).
     pub(super) fn create_canvas_frame(&mut self, cx: &mut Context<Self>) {
+        let n = self.canvas_create_count;
+        self.canvas_create_count = self.canvas_create_count.wrapping_add(1);
+        let x = 80.0 + (n % 6) as f64 * 36.0;
+        let y = 40.0 + (n % 6) as f64 * 36.0;
+        self.create_canvas_frame_at(x, y, 375.0, 480.0, cx);
+    }
+
+    /// Drawn variant: explicit canvas position and size from the drag rect.
+    pub(super) fn create_canvas_frame_at(
+        &mut self,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        cx: &mut Context<Self>,
+    ) {
         let Some(work) = self.canvas_open.clone() else { return };
         let work_id = str_at(&work, "id").to_string();
         let pages = arr(&work, "pages");
@@ -883,10 +899,6 @@ impl Native {
             .clone()
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| str_at(&pages[0], "id").to_string());
-        let n = self.canvas_create_count;
-        self.canvas_create_count = self.canvas_create_count.wrapping_add(1);
-        let x = 80.0 + (n % 6) as f64 * 36.0;
-        let y = 40.0 + (n % 6) as f64 * 36.0;
         let cell = self.client.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let c2 = cell.clone();
@@ -900,8 +912,8 @@ impl Native {
                     "pageId": page_id,
                     "html": "<div></div>",
                     "title": "Frame",
-                    "width": 375,
-                    "height": 480,
+                    "width": w.round() as i64,
+                    "height": h.round() as i64,
                     "x": x,
                     "y": y,
                 });
@@ -927,6 +939,16 @@ impl Native {
     }
 
     pub(super) fn create_canvas_layer(&mut self, kind: &str, cx: &mut Context<Self>) {
+        self.create_canvas_layer_sized(kind, 120.0, 80.0, cx);
+    }
+
+    pub(super) fn create_canvas_layer_sized(
+        &mut self,
+        kind: &str,
+        w: f64,
+        h: f64,
+        cx: &mut Context<Self>,
+    ) {
         let Some(work) = self.canvas_open.clone() else { return };
         let Some(frame_id) = self.canvas_selection.clone() else { return };
         let work_id = str_at(&work, "id").to_string();
@@ -949,7 +971,7 @@ impl Native {
                 "type": "element",
                 "id": id,
                 "tag": "div",
-                "attributes": {"style": "width:120px;height:80px;background-color:#3b82f6;border-radius:8px"},
+                "attributes": {"style": format!("width:{}px;height:{}px;background-color:#3b82f6;border-radius:8px", w.round() as i64, h.round() as i64)},
                 "children": [],
             })
         } else {

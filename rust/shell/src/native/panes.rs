@@ -754,7 +754,7 @@ impl Native {
                                     .text_size(px(20.))
                                     .line_height(px(28.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(section_title.to_string()),
+                                    .child(crate::i18n::t_text(section_title)),
                             )
                             .when(self.settings_section == "computer", |row| {
                                 row.child(
@@ -5186,7 +5186,7 @@ impl Native {
             .overflow_y_scroll()
             .gap(px(2.));
         let nav_row = |id: &'static str,
-                       label: &'static str,
+                       label: &str,
                        icon: &'static [u8],
                        badge: Option<&'static str>,
                        cx: &mut gpui::Context<Self>| {
@@ -5205,7 +5205,7 @@ impl Native {
                 } else {
                     theme.muted_foreground
                 }))
-                .child(div().text_size(px(13.)).whitespace_nowrap().child(label));
+                .child(div().text_size(px(13.)).whitespace_nowrap().child(crate::i18n::t_text(label)));
             if let Some(b) = badge {
                 row = row.child(
                     div()
@@ -5248,7 +5248,7 @@ impl Native {
                             .py_1()
                             .text_size(px(13.))
                             .text_color(theme.muted_foreground)
-                            .child(*group),
+                            .child(crate::i18n::t_text(group)),
                     );
                 }
                 for (id, label, icon, badge) in *items {
@@ -5259,7 +5259,7 @@ impl Native {
             let mut any = false;
             for (_group, items) in settings_nav {
                 for (id, label, icon, badge) in *items {
-                    if !label.to_lowercase().contains(nav_query.as_str()) {
+                    if !label.to_lowercase().contains(nav_query.as_str()) && !crate::i18n::t_text(label).to_lowercase().contains(nav_query.as_str()) {
                         continue;
                     }
                     any = true;

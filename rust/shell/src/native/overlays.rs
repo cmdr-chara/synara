@@ -3204,7 +3204,7 @@ impl Native {
                         .rounded_md()
                         .px_3()
                         .py_1p5()
-                        .child(div().text_size(px(13.)).child(*title))
+                        .child(div().text_size(px(13.)).child(crate::i18n::t_text(title)))
                         .child(if label.is_empty() {
                             div()
                                 .text_size(px(11.))

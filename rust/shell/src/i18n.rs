@@ -176,6 +176,53 @@ pub fn t_with(key: &str, vars: &[(&str, &str)]) -> String {
     out
 }
 
+
+static REVERSE_EN: LazyLock<RwLock<Option<HashMap<String, String>>>> = LazyLock::new(|| RwLock::new(None));
+
+fn reverse_en() -> HashMap<String, String> {
+    if let Ok(r) = REVERSE_EN.read() {
+        if let Some(m) = r.as_ref() {
+            return m.clone();
+        }
+    }
+    let mut m = HashMap::new();
+    for (k, v) in catalog("en") {
+        m.entry(v).or_insert(k);
+    }
+    if let Ok(mut w) = REVERSE_EN.write() {
+        *w = Some(m.clone());
+    }
+    m
+}
+
+/// Translate an English source string when it matches an upstream catalog
+/// value verbatim; pass it through unchanged otherwise. Used at render time
+/// for text that lives in static tables (shortcut rows, slash commands, nav
+/// entries) which cannot call into the runtime catalog directly.
+pub fn t_text(english: &str) -> String {
+    if english.len() < 4 || current_locale() == "en" {
+        return english.to_string();
+    }
+    // Reverse lookups hit a once-built index; the read guard is held only for
+    // the key copy, not the translation itself.
+    let key = {
+        if let Ok(r) = REVERSE_EN.read() {
+            if let Some(m) = r.as_ref() {
+                m.get(english).cloned()
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    }
+    .or_else(|| reverse_en().get(english).cloned());
+    match key {
+        Some(key) => t(&key),
+        None => english.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +232,8 @@ mod tests {
         let cat = catalog("en");
         assert!(cat.len() > 5000, "expected the full catalog, got {}", cat.len());
     }
+
+
 
 
     #[test]
@@ -219,6 +268,16 @@ mod tests {
         set_language_preference("en");
         let out = t_with("desktop:quit", &[("app", "Synara")]);
         assert!(out.contains("Synara"), "got: {out}");
+        set_language_preference("it");
+        let sample2 = cat_en
+            .iter()
+            .find(|(k, v)| v.len() > 10 && catalog("it").get(*k).map(|i| i != *v).unwrap_or(false))
+            .map(|(_, v)| v.clone());
+        if let Some(english) = sample2 {
+            assert_ne!(t_text(&english), english);
+        }
+        assert_eq!(t_text("no such english string xyz"), "no such english string xyz");
+        assert_eq!(t_text("ab"), "ab");
         set_language_preference("system");
     }
 }

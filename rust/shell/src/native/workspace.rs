@@ -4259,13 +4259,13 @@ impl Native {
                                     div()
                                         .text_size(px(13.))
                                         .font_weight(FontWeight::MEDIUM)
-                                        .child(title),
+                                        .child(crate::i18n::t_text(title)),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.))
                                         .text_color(theme.muted_foreground)
-                                        .child(desc),
+                                        .child(crate::i18n::t_text(desc)),
                                 ),
                         )
                         .child(

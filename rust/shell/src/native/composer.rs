@@ -2,14 +2,14 @@
 #![allow(unused_imports)]
 
 use super::*;
+use crate::rtl::RtlStyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants as _},
-    h_flex,
-    input::{Editor, EditorState, Input, InputEvent, InputState},
+        input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{Slider, SliderEvent, SliderState},
@@ -651,7 +651,7 @@ impl Native {
         let chat_mw = self.chat_max_w();
         if messages.is_empty() && has_thread && !show_landing {
             col = col.child(
-                h_flex().w_full().justify_center().child(
+                crate::rtl::h_flex_dir().w_full().justify_center().child(
                     div().w_full().max_w(chat_mw).child(
                         div()
                             .text_size(px(13.))
@@ -693,7 +693,7 @@ impl Native {
                 let open = self.user_input_open.contains(&msg_id);
 
                 let mut card = v_flex().w_full().gap(px(8.));
-                let mut head = h_flex()
+                let mut head = crate::rtl::h_flex_dir()
                     .id(ElementId::Name(format!("aui-pill-{msg_id}").into()))
                     .gap_2()
                     .items_center()
@@ -744,10 +744,10 @@ impl Native {
                                 .child(crate::i18n::t("chat:answered")),
                         );
                 }
-                card = card.child(h_flex().child(head).child(div().flex_1()));
+                card = card.child(crate::rtl::h_flex_dir().child(head).child(div().flex_1()));
                 if !open {
                     col = col.child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .w_full()
                             .justify_center()
                             .child(div().w_full().max_w(chat_mw).child(card)),
@@ -813,7 +813,7 @@ impl Native {
                                     .child("Type your answer in the composer below"),
                             );
                         } else {
-                            let mut orow = h_flex().gap_2().flex_wrap();
+                            let mut orow = crate::rtl::h_flex_dir().gap_2().flex_wrap();
                             for opt in options {
                                 let chosen = pick.as_deref() == Some(opt.as_str());
                                 let mid2 = msg_id.clone();
@@ -855,7 +855,7 @@ impl Native {
                     // Footer: hint + Send (disabled until every question's
                     // effective pick exists).
                     let sendable = all_answerable;
-                    let mut foot = h_flex().items_center().justify_between().child(
+                    let mut foot = crate::rtl::h_flex_dir().items_center().justify_between().child(
                         div()
                             .text_size(px(12.))
                             .text_color(theme.muted_foreground)
@@ -912,7 +912,7 @@ impl Native {
                 }
                 card = card.child(panel);
                 col = col.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .justify_center()
                         .child(div().w_full().max_w(chat_mw).child(card)),
@@ -939,12 +939,12 @@ impl Native {
                 }
                 // Upstream user-message footer: right-aligned timestamp
                 // (hover-reveal) + copy / edit (pencil) / revert (undo).
-                let mut ufooter = h_flex().mt(px(4.)).gap(px(2.)).items_center().justify_end();
+                let mut ufooter = crate::rtl::h_flex_dir().mt(px(4.)).gap(px(2.)).items_center().justify_flex_end();
                 let uts = clock_time(str_at(m, "createdAt"));
                 if !uts.is_empty() {
                     ufooter = ufooter.child(
                         div()
-                            .mr(px(4.))
+                            .med(px(4.))
                             .text_size(px(11.))
                             .text_color(theme.muted_foreground.opacity(0.45))
                             .child(uts),
@@ -1063,7 +1063,7 @@ impl Native {
                 let mut stack = v_flex().items_end();
                 if let Some((mlabel, micon)) = marker {
                     stack = stack.child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .mb(px(6.))
                             .gap(px(6.))
                             .items_center()
@@ -1088,8 +1088,8 @@ impl Native {
                     0.0f32
                 };
                 col = col.child(
-                    h_flex().w_full().justify_center().child(
-                        h_flex().w_full().max_w(chat_mw).justify_end().child(
+                    crate::rtl::h_flex_dir().w_full().justify_center().child(
+                        crate::rtl::h_flex_dir().w_full().max_w(chat_mw).justify_flex_end().child(
                             div()
                                 .id(ElementId::Name(format!("umsg-hover-{msg_id}").into()))
                                 .w_full()
@@ -1135,7 +1135,7 @@ impl Native {
                                             if n_sel > 0 {
                                                 has_pills = true;
                                                 pill_row = pill_row.child(
-                                                    h_flex()
+                                                    crate::rtl::h_flex_dir()
                                                         .gap(px(5.))
                                                         .items_center()
                                                         .rounded_full()
@@ -1182,7 +1182,7 @@ impl Native {
                                                 };
                                                 has_pills = true;
                                                 pill_row = pill_row.child(
-                                                    h_flex()
+                                                    crate::rtl::h_flex_dir()
                                                         .gap(px(5.))
                                                         .items_center()
                                                         .rounded_full()
@@ -1214,7 +1214,7 @@ impl Native {
                                                 content = content.child(pill_row);
                                             }
                                             if !img_atts.is_empty() {
-                                                let mut row = h_flex().gap(px(8.)).flex_wrap();
+                                                let mut row = crate::rtl::h_flex_dir().gap(px(8.)).flex_wrap();
                                                 for a in &img_atts {
                                                     let aid = str_at(a, "id").to_string();
                                                     let cached = crate::ws_client::BACKEND_BASE
@@ -1268,7 +1268,7 @@ impl Native {
                 }
                 // Footer row under a settled assistant message (upstream):
                 // copy / fork / pin icon buttons followed by the wall-clock time.
-                let mut footer = h_flex().mt(px(4.)).gap(px(2.)).items_center();
+                let mut footer = crate::rtl::h_flex_dir().mt(px(4.)).gap(px(2.)).items_center();
                 let msg_id = str_at(m, "id").to_string();
                 let pinned_ids: Vec<String> = arr(thread_v, "pinnedMessages")
                     .iter()
@@ -1343,14 +1343,14 @@ impl Native {
                 if !ts.is_empty() {
                     footer = footer.child(
                         div()
-                            .ml(px(4.))
+                            .msd(px(4.))
                             .text_size(px(11.))
                             .text_color(theme.muted_foreground)
                             .child(ts),
                     );
                 }
                 col = col.child(
-                    h_flex().w_full().justify_center().child(
+                    crate::rtl::h_flex_dir().w_full().justify_center().child(
                         div().w_full().max_w(chat_mw).child(
                             v_flex()
                                 .child(
@@ -1430,11 +1430,11 @@ impl Native {
                                                                 .text_color(hdr_ink),
                                                         )
                                                 };
-                                                h_flex()
+                                                crate::rtl::h_flex_dir()
                                                     .w(hdr_w)
                                                     .h(px(24.))
                                                     .mt(px(-7.))
-                                                    .mr(px(-2.))
+                                                    .med(px(-2.))
                                                     .bg(hdr_bg)
                                                     .items_center()
                                                     .justify_between()
@@ -1447,7 +1447,7 @@ impl Native {
                                                             .child(lang),
                                                     )
                                                     .child(
-                                                        h_flex()
+                                                        crate::rtl::h_flex_dir()
                                                             .gap(px(2.))
                                                             .child(btn(icons::TEXT_WRAP))
                                                             .child(btn(icons::COPY)),
@@ -1611,7 +1611,7 @@ impl Native {
             let running = t.status == "running";
             let stop_tid = t.task_id.clone();
             let stop_thread = this_tid.clone();
-            h_flex()
+            crate::rtl::h_flex_dir()
                 .w_full()
                 .gap_2()
                 .items_center()
@@ -1695,7 +1695,7 @@ impl Native {
             // Upstream appends payload.detail after the summary (one muted
             // line, clipped at the card edge).
             let detail = str_at(get(a, "payload"), "detail").to_string();
-            let mut row = h_flex()
+            let mut row = crate::rtl::h_flex_dir()
                 .gap_2()
                 .child(
                     div()
@@ -1722,7 +1722,7 @@ impl Native {
                 return v_flex().w_full().child(row).into_any_element();
             }
             let payload = get(a, "payload");
-            let mut det = v_flex().w_full().gap(px(2.)).pl(px(16.)).py(px(2.));
+            let mut det = v_flex().w_full().gap(px(2.)).psd(px(16.)).py(px(2.));
             let status = str_at(payload, "status");
             let stext = str_at(a, "status");
             let status_line = if !status.is_empty() { status } else { stext };
@@ -1804,7 +1804,7 @@ impl Native {
                         ui_answer_text(answers.as_ref(), q).unwrap_or_else(|| "No answer".into());
                     exch = exch
                         .child(
-                            h_flex().w_full().justify_start().child(
+                            crate::rtl::h_flex_dir().w_full().justify_flex_start().child(
                                 v_flex()
                                     .max_w(chat_mw * 0.85)
                                     .px(px(14.))
@@ -1832,7 +1832,7 @@ impl Native {
                             ),
                         )
                         .child(
-                            h_flex().w_full().justify_end().child(
+                            crate::rtl::h_flex_dir().w_full().justify_flex_end().child(
                                 v_flex()
                                     .max_w(chat_mw * 0.85)
                                     .px(px(14.))
@@ -1852,9 +1852,9 @@ impl Native {
                             ),
                         );
                 }
-                col = col.child(h_flex().w_full().justify_center().child(exch));
+                col = col.child(crate::rtl::h_flex_dir().w_full().justify_center().child(exch));
             } else if seg.len() == 1 {
-                col = col.child(h_flex().w_full().justify_center().child(
+                col = col.child(crate::rtl::h_flex_dir().w_full().justify_center().child(
                     div().w_full().max_w(chat_mw).child({
                         let aid = str_at(&seg[0], "id").to_string();
                         let aidc = aid.clone();
@@ -1896,7 +1896,7 @@ impl Native {
                     summary.push_str(", 1 running");
                 }
                 let chevron = if expanded { "\u{25be}" } else { "\u{25b8}" };
-                let header = h_flex()
+                let header = crate::rtl::h_flex_dir()
                     .id("tools-card")
                     .cursor_pointer()
                     .gap_2()
@@ -1949,7 +1949,7 @@ impl Native {
                                 }))
                                 .child(activity_row(a))
                         };
-                        let row_with_live = h_flex().gap_1().child(base_row);
+                        let row_with_live = crate::rtl::h_flex_dir().gap_1().child(base_row);
                         let stagger = (row_idx as f32 * 0.09).min(0.6);
                         let animated = row_with_live.with_animation(
                             SharedString::from(format!(
@@ -1979,7 +1979,7 @@ impl Native {
                     }
                 }
                 col = col.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .justify_center()
                         .child(div().w_full().max_w(chat_mw).child(card)),
@@ -2028,7 +2028,7 @@ impl Native {
                     .p_2()
                     .gap_1()
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .id(ElementId::Name(format!("turnfiles-{turn_id}").into()))
                             .cursor_pointer()
                             .gap_2()
@@ -2061,7 +2061,7 @@ impl Native {
                 let thread_id_r = str_at(thread_v, "id").to_string();
                 let _ = review_tid;
                 fcard = fcard.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .id(ElementId::Name(
                             format!("turnfiles-review-{turn_id}").into(),
                         ))
@@ -2097,7 +2097,7 @@ impl Native {
                         _ => "M",
                     };
                     fcard = fcard.child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .w_full()
                             .gap_2()
                             .items_center()
@@ -2132,7 +2132,7 @@ impl Native {
                     );
                 }
             }
-            col = col.child(h_flex().w_full().justify_center().child(fcard));
+            col = col.child(crate::rtl::h_flex_dir().w_full().justify_center().child(fcard));
         }
 
         // SubagentRunCard: the thread's child threads fold into one
@@ -2159,7 +2159,7 @@ impl Native {
                     .p_2()
                     .gap_1()
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .id("subagents-card")
                             .cursor_pointer()
                             .gap_2()
@@ -2229,7 +2229,7 @@ impl Native {
                         },
                     );
                     card = card.child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .id(SharedString::from(format!("tr-sub-{si}")))
                             .w_full()
                             .gap_2()
@@ -2263,7 +2263,7 @@ impl Native {
                 }
             }
             col = col.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .w_full()
                     .justify_center()
                     .child(div().w_full().max_w(chat_mw).child(card)),
@@ -2277,7 +2277,7 @@ impl Native {
                 continue;
             }
             col = col.child(
-                h_flex().w_full().justify_center().child(
+                crate::rtl::h_flex_dir().w_full().justify_center().child(
                     div().w_full().max_w(chat_mw).child(
                         div()
                             .text_xs()
@@ -2379,7 +2379,7 @@ impl Native {
                 displayed.clone()
             };
 
-            let mut actions = h_flex().gap_1().flex_shrink_0();
+            let mut actions = crate::rtl::h_flex_dir().gap_1().flex_shrink_0();
             // Download (writes <workspace>/.plan/<slug>.md).
             {
                 let md2 = format!("{}\n", md.trim_end());
@@ -2534,12 +2534,12 @@ impl Native {
                 .rounded(px(24.))
                 .p(px(16.))
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .items_center()
                         .justify_between()
                         .child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .min_w_0()
                                 .items_center()
                                 .gap_2()
@@ -2583,7 +2583,7 @@ impl Native {
                 let pid = plan_id.clone();
                 let was = expanded;
                 card = card.child(
-                    h_flex().w_full().justify_center().mt(px(12.)).child(
+                    crate::rtl::h_flex_dir().w_full().justify_center().mt(px(12.)).child(
                         div()
                             .id(ElementId::Name(format!("plan-toggle-{pid}").into()))
                             .text_size(px(11.))
@@ -2615,7 +2615,7 @@ impl Native {
                 );
             }
             col = col.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .w_full()
                     .justify_center()
                     .child(div().w_full().max_w(chat_mw).child(card)),
@@ -2662,7 +2662,7 @@ impl Native {
             let session_ok = get(&payload, "sessionApprovalAvailable")
                 .as_bool()
                 .unwrap_or(false);
-            let mut row_el = h_flex().gap_2().child(
+            let mut row_el = crate::rtl::h_flex_dir().gap_2().child(
                 div()
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -2688,7 +2688,7 @@ impl Native {
                 }
             }
             col = col.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .w_full()
                     .justify_center()
                     .child(div().w_full().max_w(chat_mw).child(row_el)),
@@ -2725,7 +2725,7 @@ impl Native {
                 .gap_1();
 
             // Header: question text + ‹ n of N › navigation.
-            let mut head = h_flex().items_start().justify_between().gap_3().child(
+            let mut head = crate::rtl::h_flex_dir().items_start().justify_between().gap_3().child(
                 div()
                     .text_size(px(14.))
                     .font_weight(FontWeight::MEDIUM)
@@ -2739,7 +2739,7 @@ impl Native {
                 let rid_b = rid.clone();
                 let rid_f = rid.clone();
                 head = head.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .gap_1()
                         .items_center()
                         .child(
@@ -2828,7 +2828,7 @@ impl Native {
                     let label_c = raw_label.clone();
                     let qs_c = questions.clone();
                     let gen_c = gen.clone();
-                    let mut row = h_flex()
+                    let mut row = crate::rtl::h_flex_dir()
                         .id(ElementId::Name(format!("pi-opt-{rid}-{qid}-{oi}").into()))
                         .w_full()
                         .items_start()
@@ -2866,7 +2866,7 @@ impl Native {
                         );
                     }
                     let mut label_col = v_flex().flex_1().min_w_0().child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .gap_2()
                             .items_center()
                             .child(div().text_size(px(13.)).child(crate::i18n::t_text(label))),
@@ -2902,12 +2902,12 @@ impl Native {
 
             // Footer: key hints + answered count + Cancel.
             let shortcut_count = options.len().min(9);
-            let mut foot = h_flex()
+            let mut foot = crate::rtl::h_flex_dir()
                 .items_center()
                 .gap_3()
                 .mt(px(4.))
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .items_center()
                         .gap_1()
                         .child(sc_chip(
@@ -2926,7 +2926,7 @@ impl Native {
                         ),
                 )
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .items_center()
                         .gap_1()
                         .child(sc_chip("↵", &theme))
@@ -2948,7 +2948,7 @@ impl Native {
             let rid_x = rid.clone();
             let gen_x = gen.clone();
             foot = foot.child(
-                h_flex().flex_1().justify_end().child(
+                crate::rtl::h_flex_dir().flex_1().justify_flex_end().child(
                     div()
                         .id(ElementId::Name(format!("pi-cancel-{rid}").into()))
                         .px(px(8.))
@@ -2968,7 +2968,7 @@ impl Native {
             card = card.child(foot);
 
             col = col.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .w_full()
                     .justify_center()
                     .child(div().w_full().max_w(chat_mw).child(card)),
@@ -2999,9 +2999,9 @@ impl Native {
                 ("Waiting for your answer", svg_icon(icons::BUBBLE_TEXT))
             };
             col = col.child(
-                h_flex().w_full().justify_center().child(
+                crate::rtl::h_flex_dir().w_full().justify_center().child(
                     div().w_full().max_w(chat_mw).child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .gap_1p5()
                             .items_center()
                             .py(px(2.))
@@ -3017,9 +3017,9 @@ impl Native {
             );
         } else if working {
             col = col.child(
-                h_flex().w_full().justify_center().child(
+                crate::rtl::h_flex_dir().w_full().justify_center().child(
                     div().w_full().max_w(chat_mw).child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .gap_1p5()
                             .items_center()
                             .py(px(2.))

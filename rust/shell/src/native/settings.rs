@@ -2,14 +2,14 @@
 #![allow(unused_imports)]
 
 use super::*;
+use crate::rtl::RtlStyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants as _},
-    h_flex,
-    input::{Editor, EditorState, Input, InputEvent, InputState},
+        input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{Slider, SliderEvent, SliderState},
@@ -883,7 +883,7 @@ impl Native {
         current: &str,
         theme: &gpui_kit::component::Theme,
     ) -> gpui::AnyElement {
-        let mut s = h_flex().items_center().gap(px(4.));
+        let mut s = crate::rtl::h_flex_dir().items_center().gap(px(4.));
         for (value, label) in opts.iter().copied() {
             let is_active = value == current;
             let mut c = div()

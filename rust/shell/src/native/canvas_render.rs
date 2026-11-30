@@ -6,6 +6,7 @@
 //! system does not have) are ignored rather than approximated wrongly.
 
 use gpui_kit::gpui as gpui;
+use crate::rtl::RtlStyledExt as _;
 use gpui_kit::gpui::{
     div, img, px, rgb, rgba, AnyElement, App, FontWeight, Hsla, ImageSource, InteractiveElement,
     IntoElement, ParentElement, RenderImage, StatefulInteractiveElement, Styled, Window,
@@ -664,26 +665,26 @@ fn render_node(
                 el = el.pt(px(v));
             }
             if let Some(v) = r {
-                el = el.pr(px(v));
+                el = el.ped(px(v));
             }
             if let Some(v) = b {
                 el = el.pb(px(v));
             }
             if let Some(v) = l {
-                el = el.pl(px(v));
+                el = el.psd(px(v));
             }
             let [t, r, b, l] = parsed.margin;
             if let Some(v) = t {
                 el = el.mt(px(v));
             }
             if let Some(v) = r {
-                el = el.mr(px(v));
+                el = el.med(px(v));
             }
             if let Some(v) = b {
                 el = el.mb(px(v));
             }
             if let Some(v) = l {
-                el = el.ml(px(v));
+                el = el.msd(px(v));
             }
             for child in children {
                 if let Some(cid) = child.as_str() {

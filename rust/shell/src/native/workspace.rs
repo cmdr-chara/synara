@@ -3,14 +3,14 @@
 #![allow(unused_imports)]
 
 use super::*;
+use crate::rtl::RtlStyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants as _},
-    h_flex,
-    input::{Editor, EditorState, Input, InputEvent, InputState},
+        input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{Slider, SliderEvent, SliderState},
@@ -119,7 +119,7 @@ impl Native {
         // new-thread icon buttons on the right — mirrors the web sidebar.
         sidebar =
             sidebar.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .items_center()
                     .gap_1()
                     // Measured against the web reference: upstream leaves ~8px
@@ -142,7 +142,7 @@ impl Native {
                             .ghost()
                             .compact()
                             // Upstream keeps the chevron 6px from the wordmark.
-                            .ml(px(-12.))
+                            .msd(px(-12.))
                             .icon(
                                 Icon::new(AssetIcon::ChevronDown)
                                     .size(px(14.))
@@ -220,13 +220,13 @@ impl Native {
             );
         if self.search_open {
             sidebar = sidebar.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.search))),
             );
         }
         sidebar = sidebar.child(
-            h_flex()
+            crate::rtl::h_flex_dir()
                 .id("new-thread")
                 .w_full()
                 .h(px(28.))
@@ -280,11 +280,11 @@ impl Native {
             // (session.providerName), not a uniform marker.
             let thread_provider = str_at(get(thread, "session"), "providerName").to_string();
             let provider_icon = provider_icon(&thread_provider);
-            let mut el = h_flex()
+            let mut el = crate::rtl::h_flex_dir()
                 .id(ElementId::Name(format!("thread-{tid}").into()))
                 .w_full()
                 .h(px(28. * self.density_scale()))
-                .pl(px(indent))
+                .psd(px(indent))
                 .pr_2()
                 .gap(px(8.))
                 .items_center()
@@ -332,7 +332,7 @@ impl Native {
             let hovered = self.hover_thread.as_deref() == Some(tid.as_str());
             let settled = !str_at(thread, "settledAt").is_empty();
             if hovered {
-                let mut qa = h_flex().items_center().gap_1();
+                let mut qa = crate::rtl::h_flex_dir().items_center().gap_1();
                 for (aid, icon, act) in [
                     (
                         "qa-pin",
@@ -656,7 +656,7 @@ impl Native {
             // leading glyph cannot convey open/closed (pin or logo).
             let needs_chevron = pinned_proj || has_logo;
             let is_active_project = has_logo;
-            let mut row_head = h_flex()
+            let mut row_head = crate::rtl::h_flex_dir()
                 .gap_1p5()
                 .items_center()
                 .h(px(28.))
@@ -790,12 +790,12 @@ impl Native {
             if kids.len() > 5 {
                 let pid_more = pid_key.clone();
                 let pid_less = pid_key.clone();
-                let mut page_row = h_flex()
+                let mut page_row = crate::rtl::h_flex_dir()
                     .id(ElementId::Name(format!("pg-{pid_key}").into()))
                     .h(px(28.))
                     .mb(px(4.))
                     .items_center()
-                    .pl(px(34.))
+                    .psd(px(34.))
                     .gap_2();
                 if kids.len() > visible {
                     page_row = page_row.child(
@@ -896,7 +896,7 @@ impl Native {
             if chat_threads.is_empty() && !self.chats_collapsed {
                 sidebar = sidebar.child(
                     div()
-                        .pl(px(6.))
+                        .psd(px(6.))
                         .py(px(6.))
                         .text_size(px(13.))
                         .text_color(theme.muted_foreground.opacity(0.48))
@@ -904,12 +904,12 @@ impl Native {
                 );
             }
             if chat_threads.len() > 5 {
-                let mut page_row = h_flex()
+                let mut page_row = crate::rtl::h_flex_dir()
                     .id("pg-chats")
                     .h(px(28.))
                     .mb(px(4.))
                     .items_center()
-                    .pl(px(8.))
+                    .psd(px(8.))
                     .gap_2();
                 if chat_threads.len() > visible {
                     page_row = page_row.child(
@@ -1061,7 +1061,7 @@ impl Native {
                             .cursor_pointer()
                             .hover(|d| d.bg(theme.secondary))
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .items_center()
                                     .gap_2()
                                     .child(
@@ -1105,7 +1105,7 @@ impl Native {
             }
             if std::env::var("SYNARA_DEV_FLAGS").is_ok() {
                 footer = footer.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .id("ff-footer")
                         .mx(px(4.))
                         .px(px(8.))
@@ -1351,8 +1351,8 @@ impl Native {
                 // row — star + title + subtitle; dismiss X appears only on hover.
                 home = home.child(
                     div().absolute().top(px(15.)).left_0().w_full().child(
-                        h_flex().w_full().justify_center().px_6().child(
-                            h_flex()
+                        crate::rtl::h_flex_dir().w_full().justify_center().px_6().child(
+                            crate::rtl::h_flex_dir()
                                 .relative()
                                 .id("sponsor-banner")
                                 .group("sponsor-banner")
@@ -1404,7 +1404,7 @@ impl Native {
                                         .id("sponsor-dismiss")
                                         .absolute()
                                         .top(px(-6.))
-                                        .right(px(-6.))
+                                        .inset_ed(px(-6.))
                                         .size(px(22.))
                                         .flex()
                                         .items_center()
@@ -1488,7 +1488,7 @@ impl Native {
                 }
                 let p = path.clone();
                 let editing = self.editing_file;
-                let mut header = h_flex()
+                let mut header = crate::rtl::h_flex_dir()
                     .gap_2()
                     .child(
                         Button::new("close-file")
@@ -1620,7 +1620,7 @@ impl Native {
                     .rsplit_once('/')
                     .map(|(d, _)| d.to_string())
                     .filter(|d| !d.is_empty());
-                let mut header = h_flex().gap_2().child(
+                let mut header = crate::rtl::h_flex_dir().gap_2().child(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -1645,7 +1645,7 @@ impl Native {
                 // the workspace; empty query shows the tree, non-empty the
                 // flat result rows.
                 files_pane = files_pane.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .items_center()
                         .gap_1p5()
                         .px_2()
@@ -1692,7 +1692,7 @@ impl Native {
                             m.insert("path".into(), json!(abs));
                         }
                         srows = srows.child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .id(ElementId::Name(format!("fs-{rel}").into()))
                                 .w_full()
                                 .h(px(32.))
@@ -1767,7 +1767,7 @@ impl Native {
         let mut dev_pane = v_flex().flex_1().h_full().p_4().gap_2();
         if self.view_dev {
             dev_pane = dev_pane.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .gap_2()
                     .child(
                         div()
@@ -1784,7 +1784,7 @@ impl Native {
                     ),
             );
             dev_pane = dev_pane.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.dev_cmd)))
                     .child(
@@ -1811,7 +1811,7 @@ impl Native {
                     _ => theme.muted_foreground,
                 };
                 dev_pane = dev_pane.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .gap_2()
                         .child(
                             div()
@@ -1844,8 +1844,8 @@ impl Native {
         let mut inbox_pane = v_flex()
             .flex_1()
             .h_full()
-            .pl(px(16.))
-            .pr(px(40.))
+            .psd(px(16.))
+            .ped(px(40.))
             .pt(px(19.))
             .pb(px(40.))
             .gap(px(28.));
@@ -1914,7 +1914,7 @@ impl Native {
                         })),
                 )
             };
-            let header = h_flex()
+            let header = crate::rtl::h_flex_dir()
                 .items_baseline()
                 .gap_2()
                 .child(
@@ -1931,7 +1931,7 @@ impl Native {
                         .text_color(theme.muted_foreground)
                         .child(format!("{greeting} {sub}")),
                 );
-            let header = h_flex()
+            let header = crate::rtl::h_flex_dir()
                 .w_full()
                 .items_end()
                 .justify_between()
@@ -1944,7 +1944,7 @@ impl Native {
                 .gap_2()
                 .p_4()
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .justify_between()
                         .items_center()
                         .child(
@@ -1960,7 +1960,7 @@ impl Native {
                         ),
                 )
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .items_center()
                         .gap_2()
                         .child(
@@ -1999,7 +1999,7 @@ impl Native {
                     due[..due.len().min(10)].to_string()
                 };
                 let tid = str_at(&task, "threadId").to_string();
-                let mut row = h_flex()
+                let mut row = crate::rtl::h_flex_dir()
                     .id(ElementId::Name(format!("inbox-task-{id}").into()))
                     .w_full()
                     .items_center()
@@ -2378,13 +2378,13 @@ impl Native {
                 ));
             } else {
                 // One flowing paragraph: muted ui-xl text, facts in medium fg.
-                let mut para = h_flex().w_full().flex_wrap().gap_y(px(2.));
+                let mut para = crate::rtl::h_flex_dir().w_full().flex_wrap().gap_y(px(2.));
                 for (i, sentence) in sentences.iter().enumerate() {
                     if i > 0 {
                         para = para.child(div().child(" "));
                     }
                     for (text, strong, tone, icon) in sentence {
-                        let mut el = h_flex().items_baseline();
+                        let mut el = crate::rtl::h_flex_dir().items_baseline();
                         if let Some(p) = icon {
                             el = el.child(
                                 svg_icon(provider_icon(p))
@@ -2413,13 +2413,13 @@ impl Native {
                     }
                 }
                 // Slot columns with hourly bars (upstream SlotColumns).
-                let mut strip = h_flex().w_full().gap_4();
+                let mut strip = crate::rtl::h_flex_dir().w_full().gap_4();
                 let max_tokens = slot_sums
                     .iter()
                     .flat_map(|s| s.4.iter().map(|h| h.0))
                     .fold(1.0f64, f64::max);
                 for (label, is_now, prompts, _work, hours) in &slot_sums {
-                    let mut bars = h_flex()
+                    let mut bars = crate::rtl::h_flex_dir()
                         .w_full()
                         .h(px(28.))
                         .items_end()
@@ -2447,11 +2447,11 @@ impl Native {
                             .flex_1()
                             .gap_2()
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .items_baseline()
                                     .justify_between()
                                     .child(
-                                        h_flex()
+                                        crate::rtl::h_flex_dir()
                                             .child(
                                                 div()
                                                     .text_size(px(13.))
@@ -2486,7 +2486,7 @@ impl Native {
                         .p_5()
                         .gap_4()
                         .child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .justify_between()
                                 .items_baseline()
                                 .child(
@@ -2556,7 +2556,7 @@ impl Native {
                                     .child("Your best model was"),
                             )
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .items_center()
                                     .gap_2()
                                     .child(
@@ -2608,7 +2608,7 @@ impl Native {
                                     .child("You worked most on"),
                             )
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .items_center()
                                     .gap_2()
                                     .child(
@@ -2766,7 +2766,7 @@ impl Native {
                                     .child("Yesterday you used"),
                             )
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .items_center()
                                     .gap_2()
                                     .when_some(
@@ -2838,7 +2838,7 @@ impl Native {
                                     .child(format!("Left on {provider}, {window}")),
                             )
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .items_center()
                                     .gap_2()
                                     .child(
@@ -2854,7 +2854,7 @@ impl Native {
                                     ),
                             )
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .items_center()
                                     .gap_2()
                                     .child(
@@ -2892,7 +2892,7 @@ impl Native {
             let mut tile_rows = v_flex().w_full().gap_3();
             let mut it = stat_tiles.into_iter();
             loop {
-                let mut r = h_flex().w_full().gap_3();
+                let mut r = crate::rtl::h_flex_dir().w_full().gap_3();
                 let mut c = 0;
                 for _ in 0..per_row {
                     if let Some(t) = it.next() {
@@ -2987,7 +2987,7 @@ impl Native {
                         let tid = str_at(&t, "id").to_string();
                         let title = str_at(&t, "title").to_string();
                         sec = sec.child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .id(ElementId::Name(format!("inbox-thr-{tid}").into()))
                                 .w_full()
                                 .items_center()
@@ -3029,7 +3029,7 @@ impl Native {
                 left_col = left_col.child(groups_tile);
             }
             left_col = left_col.child(tile(tasks_card.into_any_element()).into_any_element());
-            let grid = h_flex()
+            let grid = crate::rtl::h_flex_dir()
                 .gap(px(16.))
                 .items_start()
                 .child(left_col)
@@ -3048,7 +3048,7 @@ impl Native {
 
             if self.inbox_signed_in != Some(true) {
                 page = page.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .items_center()
                         .justify_between()
                         .child(
@@ -3110,7 +3110,7 @@ impl Native {
                 )
             };
             update_toast = update_toast.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .w(px(364.))
                     .gap_2()
                     .items_start()
@@ -3141,7 +3141,7 @@ impl Native {
                                     .child(crate::i18n::t_text(desc)),
                             )
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .mt(px(6.))
                                     .gap(px(16.))
                                     .child(div().text_size(px(13.)).child(crate::i18n::t("common:providerReviewUpdates")))
@@ -3178,7 +3178,7 @@ impl Native {
         // leading-relaxed (1.625 -> ~21.1px/line), min-height 2lh (~42px),
         // padding x12/top12/bottom8; placeholder sits at the text origin.
         let attachment_row = if !self.pending_attachments.is_empty() || self.uploading {
-            let mut chips = h_flex().gap_1().flex_wrap().pb_1();
+            let mut chips = crate::rtl::h_flex_dir().gap_1().flex_wrap().pb_1();
             if self.uploading {
                 chips = chips.child(
                     div()
@@ -3221,7 +3221,7 @@ impl Native {
                                 div()
                                     .absolute()
                                     .top(px(4.))
-                                    .right(px(4.))
+                                    .inset_ed(px(4.))
                                     .id(ElementId::Name(format!("att-x-{i}").into()))
                                     .cursor_pointer()
                                     .size(px(20.))
@@ -3244,7 +3244,7 @@ impl Native {
                     );
                 } else {
                     chips = chips.child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .id(ElementId::Name(format!("att-{i}").into()))
                             .cursor_pointer()
                             .gap_1()
@@ -3344,7 +3344,7 @@ impl Native {
                     } else {
                         0.
                     }))
-                    .left(px(if self.selected_thread.is_some() {
+                    .inset_sd(px(if self.selected_thread.is_some() {
                         10.
                     } else {
                         12.
@@ -3507,7 +3507,7 @@ impl Native {
                 .px(px(10.))
                 .rounded(px(10.))
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .gap(px(6.))
                         .items_center()
                         .child(
@@ -3920,11 +3920,11 @@ impl Native {
                 .px(px(6.))
                 .py(px(4.))
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .gap(px(4.))
                         .items_center()
                         .child(plus_btn)
-                        .child(div().flex_1().min_w_0().ml(px(-4.)).child(input_zone))
+                        .child(div().flex_1().min_w_0().msd(px(-4.)).child(input_zone))
                         .children(if voice_visible {
                             Some(make_mic_btn(cx)).into_iter()
                         } else {
@@ -3947,7 +3947,7 @@ impl Native {
                 .gap(px(8.))
                 .child(input_zone)
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .gap_3()
                         .items_center()
                         .child(plus_btn)
@@ -4083,7 +4083,7 @@ impl Native {
                     .child(text)
             };
             composer_col = composer_col.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .w_full()
                     .items_center()
                     .pb(px(4.))
@@ -4205,7 +4205,7 @@ impl Native {
                 }
                 shown += 1;
                 menu_card = menu_card.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .id(ElementId::Name(format!("slash-{cmd}").into()))
                         .w_full()
                         .px_3()
@@ -4319,7 +4319,7 @@ impl Native {
                 let path = str_at(entry, "path").to_string();
                 let entry = entry.clone();
                 menu_card = menu_card.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .id(ElementId::Name(format!("mention-{path}").into()))
                         .w_full()
                         .px_3()
@@ -4389,7 +4389,7 @@ impl Native {
                 .py_1();
             if self.queue_paused {
                 panel = panel.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .px_3()
                         .py(px(6.))
@@ -4421,7 +4421,7 @@ impl Native {
             for (i, qtext) in self.queued_turns.iter().enumerate() {
                 let preview: String = qtext.chars().take(120).collect();
                 panel = panel.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .id(ElementId::Name(format!("queued-{i}").into()))
                         .w_full()
                         .px_3()
@@ -4586,7 +4586,7 @@ impl Native {
                                 }),
                             )
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .gap_2()
                                     .items_center()
                                     .child(
@@ -4658,7 +4658,7 @@ impl Native {
                 .unwrap_or_else(|| "Work in a project".to_string());
             // Upstream empty-landing controls tray: the workspace folder
             // chip hugs the left edge and the "Temporary" toggle the right.
-            let mut controls = h_flex().w_full().items_center().pb(px(4.)).child(
+            let mut controls = crate::rtl::h_flex_dir().w_full().items_center().pb(px(4.)).child(
                 div()
                     .id("landing-project-picker")
                     .px_2()
@@ -4674,7 +4674,7 @@ impl Native {
                         }),
                     )
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .gap_1()
                             .items_center()
                             .child(
@@ -4708,7 +4708,7 @@ impl Native {
                             }),
                         )
                         .child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .gap(px(6.))
                                 .items_center()
                                 .child(svg_icon(icons::TEMPORARY).size(px(12.)).text_color(
@@ -4765,7 +4765,7 @@ impl Native {
                 let err_for_copy = session_err.clone();
                 let unblocking = self.unblocking_thread;
                 thread_error_banner = Some(
-                    h_flex().w_full().justify_center().child(
+                    crate::rtl::h_flex_dir().w_full().justify_center().child(
                         div()
                             .w_full()
                             .max_w(px(576.))
@@ -4777,7 +4777,7 @@ impl Native {
                             .px_3()
                             .py_2()
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .gap_2()
                                     .items_start()
                                     .child(
@@ -4794,7 +4794,7 @@ impl Native {
                                                 .child(shown),
                                         )
                                         .child(
-                                            h_flex()
+                                            crate::rtl::h_flex_dir()
                                                 .gap_2()
                                                 .items_center()
                                                 .when(clamped, |d| {
@@ -5067,7 +5067,7 @@ impl Native {
                             }
                         };
                         provider_banner = Some(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .w_full()
                                 .justify_center()
                                 .pt(px(12.))
@@ -5084,7 +5084,7 @@ impl Native {
                                         .px_3()
                                         .py_2()
                                         .child(
-                                            h_flex()
+                                            crate::rtl::h_flex_dir()
                                                 .gap_2()
                                                 .items_start()
                                                 .child(
@@ -5122,7 +5122,7 @@ impl Native {
                                                 .id("provider-banner-dismiss")
                                                 .absolute()
                                                 .top(px(6.))
-                                                .right(px(8.))
+                                                .inset_ed(px(8.))
                                                 .size(px(20.))
                                                 .flex()
                                                 .items_center()
@@ -5154,8 +5154,8 @@ impl Native {
         // creates the replacement side chat under the same context.
         if in_thread && !get(thread_v, "sidechatExpiredAt").is_null() {
             composer_col = composer_col.child(
-                h_flex().w_full().justify_center().child(
-                    h_flex()
+                crate::rtl::h_flex_dir().w_full().justify_center().child(
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .max_w(px(576.))
                         .mb(px(8.))
@@ -5301,7 +5301,7 @@ impl Native {
                     .shadow_md()
                     .py(px(6.));
                 panel = panel.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .px_3()
                         .py(px(4.))
@@ -5329,7 +5329,7 @@ impl Native {
                         _ => ("✓", theme.muted_foreground), // completed
                     };
                     panel = panel.child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .px_3()
                             .py(px(3.))
                             .gap_2()
@@ -5350,8 +5350,8 @@ impl Native {
                 composer_col = composer_col.child(panel);
             }
             composer_col = composer_col.child(
-                h_flex().w_full().mb(px(6.)).child(
-                    h_flex()
+                crate::rtl::h_flex_dir().w_full().mb(px(6.)).child(
+                    crate::rtl::h_flex_dir()
                         .id("active-task-list-capsule")
                         .gap_2()
                         .items_center()
@@ -5446,10 +5446,10 @@ impl Native {
                         // right / 2px bottom inside the tray's 4px padding.
                         // COMPOSER_FOOTER_ROW_CLASS_NAME (6/8/6) is the block
                         // composer's footer, not this row.
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .w_full()
-                            .pl(px(2.))
-                            .pr(px(4.))
+                            .psd(px(2.))
+                            .ped(px(4.))
                             .pb(px(2.))
                             .items_center()
                             .child(build_mode_chip(cx))
@@ -5493,7 +5493,7 @@ impl Native {
         let mut composer_wrap = v_flex().w_full().pb(px(10.)).gap_1();
         if continue_cloud.is_some() {
             composer_wrap = composer_wrap.child(
-                h_flex().w_full().justify_center().child(
+                crate::rtl::h_flex_dir().w_full().justify_center().child(
                     div()
                         .id("continue-cloud-session")
                         .cursor_pointer()
@@ -5513,10 +5513,10 @@ impl Native {
             );
         }
         let composer_bar = composer_wrap.child(
-            h_flex()
+            crate::rtl::h_flex_dir()
                 .w_full()
                 .justify_center()
-                .pr(px(4.))
+                .ped(px(4.))
                 .child(composer_col),
         );
 
@@ -5529,7 +5529,7 @@ impl Native {
         if self.split_open {
             let st_detail = self.split_detail.clone().unwrap_or(Value::Null);
             let pane_focused = self.focused_pane == 1;
-            let mut header = h_flex()
+            let mut header = crate::rtl::h_flex_dir()
                 .w_full()
                 .h(px(32.))
                 .px_2()
@@ -5612,7 +5612,7 @@ impl Native {
                         || self.split_thread.as_deref() == Some(tid.as_str());
                     let title = str_at(t, "title").to_string();
                     let provider = str_at(get(t, "session"), "providerName").to_string();
-                    let mut row = h_flex()
+                    let mut row = crate::rtl::h_flex_dir()
                         .id(SharedString::from(format!("splitpick-{tid}")))
                         .w_full()
                         .px_2()
@@ -5642,7 +5642,7 @@ impl Native {
                     div()
                         .flex_1()
                         .overflow_y_scrollbar()
-                        .child(h_flex().w_full().justify_center().child(list)),
+                        .child(crate::rtl::h_flex_dir().w_full().justify_center().child(list)),
                 );
             }
             // Dropping a dragged sidebar thread assigns it to this pane
@@ -5664,7 +5664,7 @@ impl Native {
                     .px_3()
                     .py_2()
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .gap_2()
                             .items_center()
                             .child(Input::new(&input).appearance(false).w_full())
@@ -5685,10 +5685,10 @@ impl Native {
                 let chat_mw = self.chat_max_w();
                 split_bar = split_bar.child(
                     div().w_full().pb(px(18.)).child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .w_full()
                             .justify_center()
-                            .pr(px(4.))
+                            .ped(px(4.))
                             .child(v_flex().w_full().max_w(chat_mw).gap_0().child(card)),
                     ),
                 );

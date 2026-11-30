@@ -24,6 +24,7 @@ mod i18n;
 mod native;
 mod product_analytics;
 mod reliability;
+mod rtl;
 mod updater;
 mod voice;
 mod window_material;

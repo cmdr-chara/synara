@@ -3,14 +3,14 @@
 #![allow(unused_imports)]
 
 use super::*;
+use crate::rtl::RtlStyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants as _},
-    h_flex,
-    input::{Editor, EditorState, Input, InputEvent, InputState},
+        input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{Slider, SliderEvent, SliderState},
@@ -167,7 +167,7 @@ impl Native {
                         | "ctx-close"
                         | "ctx-archive"
                 );
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .id(id)
                     .w_full()
                     .h(px(30.))
@@ -219,7 +219,7 @@ impl Native {
                     "copy" => Some(icons::COPY),
                     _ => None,
                 };
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .id(id)
                     .w_full()
                     .h(px(30.))
@@ -233,7 +233,7 @@ impl Native {
                     .cursor_pointer()
                     .hover(|d| d.bg(theme.secondary))
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .gap(px(9.))
                             .items_center()
                             .when_some(icon, |el, icon| {
@@ -342,7 +342,7 @@ impl Native {
             };
             let mut menu = v_flex()
                 .absolute()
-                .left(px(mx))
+                .inset_sd(px(mx))
                 .top(px(my))
                 .w(px(208.))
                 .p_1()
@@ -380,7 +380,7 @@ impl Native {
                             .child(crate::i18n::t("common:thisPermanentlyClearsConversationHistoryForThisThread")),
                     )
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .id("ctx-del-go")
                             .w_full()
                             .h(px(30.))
@@ -408,7 +408,7 @@ impl Native {
                             })),
                     )
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .id("ctx-del-cancel")
                             .w_full()
                             .h(px(30.))
@@ -672,7 +672,7 @@ impl Native {
                         }),
                     ))
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .id("ctx-del")
                             .w_full()
                             .h(px(30.))
@@ -710,7 +710,7 @@ impl Native {
                 if let Some((sub, sub_y)) = self.ctx_sub.clone() {
                     let mut fly = v_flex()
                         .absolute()
-                        .left(px(mx + 204.))
+                        .inset_sd(px(mx + 204.))
                         .top(px(sub_y))
                         .w(px(220.))
                         .p_1()
@@ -906,7 +906,7 @@ impl Native {
                     .ghost()
                     .w_full()
                     .h(px(30.))
-                    .justify_start()
+                    .justify_flex_start()
                     .px_2()
                     .label(crate::i18n::t_text(label))
                     .on_click(cx.listener(move |this, _ev, w, cx| {
@@ -939,7 +939,7 @@ impl Native {
                     .child(
                         v_flex()
                             .absolute()
-                            .left(px(fx))
+                            .inset_sd(px(fx))
                             .top(px(fy))
                             .w(px(210.))
                             .p_1()
@@ -1006,7 +1006,7 @@ impl Native {
                     .ghost()
                     .w_full()
                     .h(px(30.))
-                    .justify_start()
+                    .justify_flex_start()
                     .px_2()
                     .label(crate::i18n::t_text(label))
                     .on_click(cx.listener(move |this, _ev, w, cx| {
@@ -1043,7 +1043,7 @@ impl Native {
                 });
             let mut menu = v_flex()
                 .absolute()
-                .left(px(mx))
+                .inset_sd(px(mx))
                 .top(px(my))
                 .w(px(200.))
                 .p_1()
@@ -1087,7 +1087,7 @@ impl Native {
                             }),
                     )
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .id("pctx-del-go")
                             .w_full()
                             .h(px(30.))
@@ -1107,7 +1107,7 @@ impl Native {
                             })),
                     )
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .id("pctx-del-cancel")
                             .w_full()
                             .h(px(30.))
@@ -1197,7 +1197,7 @@ impl Native {
                 // Upstream MoveProjectToSpaceMenu: parent row opens a submenu
                 // listing every space plus "New space".
                 menu = menu.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .id("pctx-space")
                         .w_full()
                         .h(px(30.))
@@ -1262,7 +1262,7 @@ impl Native {
                         ));
                 }
                 menu = menu.child(msep()).child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .id("pctx-remove")
                         .w_full()
                         .h(px(30.))
@@ -1288,7 +1288,7 @@ impl Native {
                     if sub == "pspace" {
                         let mut fly = v_flex()
                             .absolute()
-                            .left(px(mx + 204.))
+                            .inset_sd(px(mx + 204.))
                             .top(px(sub_y))
                             .w(px(200.))
                             .p_1()
@@ -1308,7 +1308,7 @@ impl Native {
                             );
                         let frow = |id: SharedString, label: String, sel: bool,
                                     cb: Box<dyn Fn(&mut Self, &mut Context<Self>) + 'static>| {
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .id(id)
                                 .w_full()
                                 .h(px(30.))
@@ -1497,7 +1497,7 @@ impl Native {
                     .rounded_lg()
                     .shadow_md()
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .items_baseline()
                             .justify_between()
                             .child(
@@ -1551,7 +1551,7 @@ impl Native {
                 hc_overlay = hc_overlay.child(
                     div()
                         .absolute()
-                        .left(px((hx + 14.).min(f32::from(vs.width) - 320.)))
+                        .inset_sd(px((hx + 14.).min(f32::from(vs.width) - 320.)))
                         .top(px(hy.min(f32::from(vs.height) - 220.)))
                         .child(card),
                 );
@@ -1647,7 +1647,7 @@ impl Native {
                     .rounded_lg()
                     .shadow_md()
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .h(px(30.))
                             .px_2()
                             .items_center()
@@ -1682,7 +1682,7 @@ impl Native {
                             ),
                     )
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .h(px(28.))
                             .px_2()
                             .items_center()
@@ -1696,7 +1696,7 @@ impl Native {
                     )
                     .child(div().h(px(1.)).w_full().bg(theme.border));
                 let mut card = card.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .h(px(28.))
                         .px_2()
                         .items_center()
@@ -1712,7 +1712,7 @@ impl Native {
                         )),
                 );
                 card = card.child(div().h(px(1.)).w_full().bg(theme.border)).child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .id("pc-edit")
                         .h(px(30.))
                         .px_2()
@@ -1733,7 +1733,7 @@ impl Native {
                 pc_overlay = pc_overlay.child(
                     div()
                         .absolute()
-                        .left(px((pcx + 14.).min(f32::from(vs.width) - 320.)))
+                        .inset_sd(px((pcx + 14.).min(f32::from(vs.width) - 320.)))
                         .top(px(pcy.min(f32::from(vs.height) - 180.)))
                         .child(card),
                 );
@@ -1850,13 +1850,13 @@ impl Native {
                 let slug_c = slug.clone();
                 let name_c = name.clone();
                 let prov_c = prov.clone();
-                let star_rows = h_flex()
+                let star_rows = crate::rtl::h_flex_dir()
                     .gap_1()
                     .items_center()
                     .child(
                         // Upstream ShortcutKbd: rounded-full pill, fg 12% in
                         // dark, text-ui-2xs (~10px), h-4 min-w-4 px-2.
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .h(px(16.))
                             .min_w(px(16.))
                             .px(px(6.))
@@ -1880,7 +1880,7 @@ impl Native {
                             ),
                     )
                     .child(svg_icon(icons::STAR).size(px(14.)).text_color(muted_fg));
-                let row = h_flex()
+                let row = crate::rtl::h_flex_dir()
                     .id(ElementId::Name(format!("mp-{slug}").into()))
                     .w_full()
                     .px(px(6.))
@@ -1975,7 +1975,7 @@ impl Native {
                     // Upstream SurfaceTabStrip: 40px strip, h-7 min-w-7
                     // rounded-lg tab buttons, active marker a 2px bar 4px
                     // below the button inset 6px from its sides.
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .px(px(8.))
                         .h(px(40.))
@@ -2041,9 +2041,9 @@ impl Native {
                                     tab = tab.child(
                                         div()
                                             .absolute()
-                                            .left(px(6.))
+                                            .inset_sd(px(6.))
                                             .top(px(32.))
-                                            .right(px(6.))
+                                            .inset_ed(px(6.))
                                             .h(px(2.))
                                             .rounded(px(1.))
                                             .bg(accent_orange),
@@ -2058,7 +2058,7 @@ impl Native {
                 )
                 // search row
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .px(px(10.))
                         .h(px(34.))
@@ -2089,7 +2089,7 @@ impl Native {
                         // Upstream grid-cols-[1.5rem_1fr_1.5rem]: fast/zap
                         // left, centered accent label, reset button right.
                         .child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .w_full()
                                 .items_center()
                                 .child(
@@ -2110,7 +2110,7 @@ impl Native {
                                             EFFORTS[self.composer_effort_idx.min(4)].to_string()
                                         }),
                                 )
-                                .child(div().w(px(24.)).flex().justify_end().child(
+                                .child(div().w(px(24.)).flex().justify_flex_end().child(
                                     svg_icon(icons::UNDO).size(px(13.)).text_color(muted_fg),
                                 )),
                         )
@@ -2176,7 +2176,7 @@ impl Native {
                                     let covered = x + 2.0 <= stop_x + 1.0;
                                     div()
                                         .absolute()
-                                        .left(px(x))
+                                        .inset_sd(px(x))
                                         .top(px(12.))
                                         .w(px(4.))
                                         .h(px(4.))
@@ -2192,7 +2192,7 @@ impl Native {
                                 .child(
                                     div()
                                         .absolute()
-                                        .left(px(stop_x - 14.0))
+                                        .inset_sd(px(stop_x - 14.0))
                                         .top_0()
                                         .w(px(28.))
                                         .h(px(28.))
@@ -2210,7 +2210,7 @@ impl Native {
                                     div()
                                         .id(ElementId::Name(format!("effort-stop-{i}").into()))
                                         .absolute()
-                                        .left(px(cx_pos - 25.0))
+                                        .inset_sd(px(cx_pos - 25.0))
                                         .top_0()
                                         .w(px(50.))
                                         .h(px(28.))
@@ -2247,8 +2247,8 @@ impl Native {
                     .flex()
                     .flex_col()
                     .items_end()
-                    .justify_end()
-                    .pr(px(16.))
+                    .justify_flex_end()
+                    .ped(px(16.))
                     .pb(px(148.))
                     .child(panel),
             );
@@ -2301,7 +2301,7 @@ impl Native {
                         }),
                 )
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .gap_2()
                         .text_size(px(12.))
                         .text_color(theme.muted_foreground)
@@ -2326,7 +2326,7 @@ impl Native {
             bp_overlay = bp_overlay.child(
                 div()
                     .absolute()
-                    .left(px((bx + 8.).min(f32::from(vs.width) - 280.)))
+                    .inset_sd(px((bx + 8.).min(f32::from(vs.width) - 280.)))
                     .top(px((by + 8.).min(f32::from(vs.height) - 120.)))
                     .child(card),
             );
@@ -2399,7 +2399,7 @@ impl Native {
             if let Some(inp) = input {
                 let inp2 = inp.clone();
                 dlg = dlg.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .mx(px(20.))
                         .my(px(8.))
                         .gap_2()
@@ -2438,12 +2438,12 @@ impl Native {
             }
             dlg =
                 dlg.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .px(px(20.))
                         .py(px(16.))
                         .gap_2()
-                        .justify_end()
+                        .justify_flex_end()
                         .child(Button::new("ren-cancel").ghost().label(crate::i18n::t("common:form_cancel")).on_click(
                             cx.listener(|this, _ev, _w, cx| {
                                 this.renaming = false;
@@ -2574,7 +2574,7 @@ impl Native {
                     cx.stop_propagation();
                 }));
             if let Some(input) = self.palette_input.clone() {
-                let mut input_row = h_flex()
+                let mut input_row = crate::rtl::h_flex_dir()
                     .h(px(44.))
                     .px(px(14.))
                     .items_center()
@@ -2697,7 +2697,7 @@ impl Native {
                     },
                     _ => icons::FILE_TEXT,
                 };
-                let mut r = h_flex()
+                let mut r = crate::rtl::h_flex_dir()
                     .id(ElementId::Name(format!("pal-{i}").into()))
                     .w_full()
                     .h(px(28.))
@@ -2877,7 +2877,7 @@ impl Native {
                                     .border_1()
                                     .border_color(theme.border)
                                     .child(
-                                        h_flex()
+                                        crate::rtl::h_flex_dir()
                                             .items_center()
                                             .gap_3()
                                             .child(
@@ -2951,12 +2951,12 @@ impl Native {
                                             .child(crate::i18n::t_text(status_text)),
                                     )
                                     .child(
-                                        h_flex()
+                                        crate::rtl::h_flex_dir()
                                             .items_center()
                                             .gap_2()
                                             .child(div().flex_1())
                                             .child(
-                                                h_flex()
+                                                crate::rtl::h_flex_dir()
                                                     .id("sc-cancel")
                                                     .cursor_pointer()
                                                     .on_click(cx.listener(|this, _ev, _w, cx| {
@@ -2976,7 +2976,7 @@ impl Native {
                                                     ),
                                             )
                                             .child(
-                                                h_flex()
+                                                crate::rtl::h_flex_dir()
                                                     .id("sc-save")
                                                     .cursor_pointer()
                                                     .on_click(cx.listener(|this, _ev, _w, cx| {
@@ -3015,7 +3015,7 @@ impl Native {
                 .map(|i| !i.read(cx).value().trim().is_empty())
                 .unwrap_or(false)
                 && !self.feedback_sending;
-            let mut pills = h_flex().w_full().px(px(20.)).gap_1p5().flex_wrap();
+            let mut pills = crate::rtl::h_flex_dir().w_full().px(px(20.)).gap_1p5().flex_wrap();
             for (i, (_v, label, _lead)) in Self::FEEDBACK_CATEGORIES.iter().enumerate() {
                 let sel = self.feedback_category == Some(i);
                 pills = pills.child(
@@ -3065,7 +3065,7 @@ impl Native {
                     }
                 }))
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .px(px(20.))
                         .pt(px(20.))
@@ -3196,7 +3196,7 @@ impl Native {
                 shown += 1;
                 let label = self.sc_row_label(commands, kbd);
                 list = list.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .items_center()
                         .justify_between()
@@ -3243,7 +3243,7 @@ impl Native {
                     }
                 }))
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .px(px(16.))
                         .pt(px(16.))
@@ -3366,7 +3366,7 @@ impl Native {
                 );
             if let Some(inp) = self.snooze_dlg_input.clone() {
                 dlg = dlg.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .mx(px(20.))
                         .my(px(8.))
                         .gap_2()
@@ -3376,12 +3376,12 @@ impl Native {
             }
             dlg =
                 dlg.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .px(px(20.))
                         .py(px(16.))
                         .gap_2()
-                        .justify_end()
+                        .justify_flex_end()
                         .child(Button::new("snz-cancel").ghost().label(crate::i18n::t("common:form_cancel")).on_click(
                             cx.listener(|this, _ev, _w, cx| {
                                 this.close_snooze_dialog(cx);
@@ -3415,7 +3415,7 @@ impl Native {
         if let Some(step_idx) = self.tour_step.filter(|i| *i < TOUR_STEPS.len()) {
             let (place, title, desc, anchor) = TOUR_STEPS[step_idx];
             let last = step_idx + 1 == TOUR_STEPS.len();
-            let mut dots = h_flex().gap(px(6.)).items_center();
+            let mut dots = crate::rtl::h_flex_dir().gap(px(6.)).items_center();
             for i in 0..TOUR_STEPS.len() {
                 dots = dots.child(div().size(px(6.)).rounded_full().bg(if i == step_idx {
                     theme.foreground
@@ -3456,7 +3456,7 @@ impl Native {
                     }
                 }))
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .items_center()
                         .child(
@@ -3492,7 +3492,7 @@ impl Native {
                         .child(crate::i18n::t_text(desc)),
                 )
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .pt_2()
                         .items_center()
@@ -3554,7 +3554,7 @@ impl Native {
                     .child(
                         div()
                             .absolute()
-                            .left(px(x0 - 4.))
+                            .inset_sd(px(x0 - 4.))
                             .top(px(y0 - 4.))
                             .w(px(x1 - x0 + 8.))
                             .h(px(y1 - y0 + 8.))
@@ -3565,7 +3565,7 @@ impl Native {
                     .child(
                         div()
                             .absolute()
-                            .left(px(x1 + 14.))
+                            .inset_sd(px(x1 + 14.))
                             .top(px(y0 - 4.))
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
@@ -3608,7 +3608,7 @@ impl Native {
                     }
                 }))
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .items_center()
                         .child(
@@ -3639,7 +3639,7 @@ impl Native {
                 .to_string();
             if !branch.is_empty() {
                 card = card.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .items_center()
                         .gap_1()
                         .child(
@@ -3692,7 +3692,7 @@ impl Native {
                     let sel = self.git_commit_action == id;
                     let act = id.to_string();
                     card = card.child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .id(ElementId::Name(format!("gitact-{id}").into()))
                             .w_full()
                             .items_center()
@@ -3770,7 +3770,7 @@ impl Native {
                 }
                 let draft = self.git_pr_draft;
                 card = card.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .id("gitdlg-draft")
                         .items_center()
                         .gap_2()
@@ -3812,9 +3812,9 @@ impl Native {
                 _ => "Commit",
             };
             card = card.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .w_full()
-                    .justify_end()
+                    .justify_flex_end()
                     .gap_2()
                     .pt_1()
                     .child(
@@ -3953,7 +3953,7 @@ impl Native {
             for (i, p) in projects.iter().enumerate().take(6) {
                 let sel = form.proj == i;
                 card = card.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .id(ElementId::Name(format!("autproj-{i}").into()))
                         .items_center()
                         .gap_2()
@@ -3999,7 +3999,7 @@ impl Native {
                     .text_color(theme.muted_foreground)
                     .child(crate::i18n::t("automation:schedule_label")),
             );
-            let mut chip_row = h_flex().w_full().gap_1();
+            let mut chip_row = crate::rtl::h_flex_dir().w_full().gap_1();
             for (i, label) in AUTOM_KINDS.iter().enumerate() {
                 let sel = kind == i;
                 chip_row = chip_row.child(
@@ -4046,7 +4046,7 @@ impl Native {
                 );
             }
             if kind == 4 {
-                let mut day_row = h_flex().gap_1();
+                let mut day_row = crate::rtl::h_flex_dir().gap_1();
                 for (i, d) in AUTOM_DAYS.iter().enumerate() {
                     let sel = form.day == i;
                     day_row = day_row.child(
@@ -4095,7 +4095,7 @@ impl Native {
             // Enabled toggle row.
             let en = form.enabled;
             card = card.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .id("autmenabled")
                     .items_center()
                     .gap_2()
@@ -4129,9 +4129,9 @@ impl Native {
                     .child(div().text_size(px(12.)).child("Enabled")),
             );
             card = card.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .w_full()
-                    .justify_end()
+                    .justify_flex_end()
                     .gap_2()
                     .mt_1()
                     .child(
@@ -4214,7 +4214,7 @@ impl Native {
                 wn_pop_overlay = wn_pop_overlay.child(
                     v_flex()
                         .absolute()
-                        .left(px(12.))
+                        .inset_sd(px(12.))
                         .bottom(px(12.))
                         .w(px(256.))
                         .rounded(px(12.))
@@ -4224,7 +4224,7 @@ impl Native {
                         .shadow_lg()
                         .overflow_hidden()
                         .child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .h(px(96.))
                                 .w_full()
                                 .items_center()
@@ -4286,7 +4286,7 @@ impl Native {
                                 .id("wn-popout-dismiss")
                                 .absolute()
                                 .top(px(10.))
-                                .right(px(10.))
+                                .inset_ed(px(10.))
                                 .size(px(28.))
                                 .rounded_full()
                                 .flex()
@@ -4356,9 +4356,9 @@ impl Native {
                 // view = back button + "Complete changelog".
                 if self.wn_view == 1 {
                     card = card.child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .p(px(16.))
-                            .pr(px(48.))
+                            .ped(px(48.))
                             .gap_3()
                             .items_center()
                             .child(
@@ -4388,7 +4388,7 @@ impl Native {
                     }
                     card = card.child(div().max_h(px(520.)).overflow_y_scrollbar().child(body));
                     card = card.child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .p(px(12.))
                             .justify_between()
                             .items_center()
@@ -4433,7 +4433,7 @@ impl Native {
                     );
                 } else {
                     card = card.child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .p(px(16.))
                             .gap_3()
                             .items_center()
@@ -4487,7 +4487,7 @@ impl Native {
                                 d.border_b_1().border_color(theme.border)
                             })
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .id(SharedString::from(format!("wn-acc-{i}")))
                                     .w_full()
                                     .py(px(12.))
@@ -4510,7 +4510,7 @@ impl Native {
                                         .text_color(theme.muted_foreground),
                                     )
                                     .child(
-                                        h_flex()
+                                        crate::rtl::h_flex_dir()
                                             .flex_1()
                                             .items_baseline()
                                             .gap_2()
@@ -4539,7 +4539,7 @@ impl Native {
                             );
                         if open {
                             let mut feats =
-                                v_flex().pb(px(16.)).pl(px(24.)).pr(px(4.)).gap(px(24.));
+                                v_flex().pb(px(16.)).psd(px(24.)).ped(px(4.)).gap(px(24.));
                             for f in arr(e, "features") {
                                 feats = feats.child(feature_card(f));
                             }
@@ -4610,7 +4610,7 @@ impl Native {
                     .bg(theme.popover)
                     .shadow_lg()
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .p(px(16.))
                             .gap_3()
                             .items_center()
@@ -4652,7 +4652,7 @@ impl Native {
                             .child(Input::new(&input).appearance(false)),
                     )
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .p(px(12.))
                             .justify_between()
                             .items_center()
@@ -4748,7 +4748,7 @@ impl Native {
                             .child(Input::new(&input).appearance(false)),
                     )
                     .child(
-                        h_flex().p(px(12.)).justify_end().items_center().child(
+                        crate::rtl::h_flex_dir().p(px(12.)).justify_flex_end().items_center().child(
                             div()
                                 .id("tp-import-apply")
                                 .h(px(32.))
@@ -4949,7 +4949,7 @@ impl Native {
                     cx.listener(|_this, _ev, _w, cx| cx.stop_propagation()),
                 )
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .px(px(24.))
                         .pt(px(20.))
                         .pb(px(16.))
@@ -5000,7 +5000,7 @@ impl Native {
                     .child("Sources"),
             );
             // provider chips + scan button
-            let mut chips = h_flex().gap(px(8.)).items_center();
+            let mut chips = crate::rtl::h_flex_dir().gap(px(8.)).items_center();
             for (pid, plabel) in [
                 ("codex", "Codex"),
                 ("claudeAgent", "Claude Code"),
@@ -5009,7 +5009,7 @@ impl Native {
                 let on = dlg.providers.iter().any(|p| p == pid);
                 let pid_s = pid.to_string();
                 chips = chips.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .id(ElementId::Name(format!("imp-prov-{pid}").into()))
                         .h(px(32.))
                         .px(px(11.))
@@ -5104,7 +5104,7 @@ impl Native {
             if dlg.catalog.is_some() {
                 let sa = selectable_all.clone();
                 body = body.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .gap(px(10.))
                         .items_center()
                         .child(
@@ -5119,7 +5119,7 @@ impl Native {
                                 .child(Input::new(&dlg.search).appearance(false)),
                         )
                         .child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .id("imp-archived")
                                 .gap(px(6.))
                                 .items_center()
@@ -5218,7 +5218,7 @@ impl Native {
 
                     let avail_c = available.clone();
                     let pk_t = pk.clone();
-                    let mut row = h_flex()
+                    let mut row = crate::rtl::h_flex_dir()
                         .id(ElementId::Name(format!("imp-proj-{pi}").into()))
                         .px(px(14.))
                         .py(px(11.))
@@ -5328,7 +5328,7 @@ impl Native {
                         .when(pi > 0, |s| s.border_t_1().border_color(theme.border))
                         .child(row);
                     if expanded {
-                        let mut tl = v_flex().pb(px(10.)).pl(px(40.)).pr(px(14.)).gap(px(3.));
+                        let mut tl = v_flex().pb(px(10.)).psd(px(40.)).ped(px(14.)).gap(px(3.));
                         for (ti, t) in threads.iter().enumerate() {
                             let tk = str_at(t, "key");
                             let key = import_item_key(&pk, Some(tk));
@@ -5339,7 +5339,7 @@ impl Native {
                             let sel = dlg.selected.contains(&key);
                             let key_c = key.clone();
                             let key_row = key.clone();
-                            let mut trow = h_flex()
+                            let mut trow = crate::rtl::h_flex_dir()
                                 .id(ElementId::Name(format!("imp-th-{pi}-{ti}").into()))
                                 .py(px(5.))
                                 .gap(px(9.))
@@ -5424,7 +5424,7 @@ impl Native {
                             if let Some(inp) = dlg.root_inputs.get(&pk) {
                                 let inp3 = inp.clone();
                                 tl = tl.child(
-                                    h_flex()
+                                    crate::rtl::h_flex_dir()
                                         .gap(px(6.))
                                         .items_center()
                                         .pt(px(6.))
@@ -5535,7 +5535,7 @@ impl Native {
                     footer = footer.child(fl);
                 }
                 let has_failed = !failed.is_empty();
-                let mut btns = h_flex().gap(px(8.)).justify_end().pt(px(4.));
+                let mut btns = crate::rtl::h_flex_dir().gap(px(8.)).justify_flex_end().pt(px(4.));
                 if dlg.running {
                     btns = btns.child(
                         Button::new("imp-stop")
@@ -5723,7 +5723,7 @@ impl Native {
                         .bg(theme.muted)
                         .p(px(12.))
                         .child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .items_start()
                                 .gap_3()
                                 .child(
@@ -5804,9 +5804,9 @@ impl Native {
                     b.child(crate::i18n::t_text(label))
                 };
             card = card.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .mt(px(4.))
-                    .justify_end()
+                    .justify_flex_end()
                     .gap_2()
                     .child(
                         div()

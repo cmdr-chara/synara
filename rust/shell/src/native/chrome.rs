@@ -3,14 +3,14 @@
 #![allow(unused_imports)]
 
 use super::*;
+use crate::rtl::RtlStyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants as _},
-    h_flex,
-    input::{Editor, EditorState, Input, InputEvent, InputState},
+        input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{Slider, SliderEvent, SliderState},
@@ -94,7 +94,7 @@ impl Native {
         // bottom diff viewport over a border-t.
         let mut changes_pane = v_flex().w(px(300.)).h_full().flex_col();
         changes_pane = changes_pane.child(
-            h_flex()
+            crate::rtl::h_flex_dir()
                 .items_center()
                 .w_full()
                 .px_4()
@@ -131,7 +131,7 @@ impl Native {
                         .child(
                             // Fixed natural width so Taffy reports real
                             // overflow for the scroll range (tabs ~430px).
-                            h_flex().gap_1().w(px(510.)).children(
+                            crate::rtl::h_flex_dir().gap_1().w(px(510.)).children(
                                 [
                                     (0usize, "dock-tab-git", crate::i18n::t("chat:git").to_string(), icons::GIT_COMMIT),
                                     (1usize, "dock-tab-sub", crate::i18n::t("chat:subagents").to_string(), icons::ROBOT),
@@ -283,7 +283,7 @@ impl Native {
                                 this.open_thread(tid.clone(), cx)
                             }))
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .gap_2()
                                     .items_center()
                                     .child(
@@ -364,7 +364,7 @@ impl Native {
                         .py(px(5.))
                         .rounded(px(6.))
                         .child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .gap_2()
                                 .items_center()
                                 .child(
@@ -544,7 +544,7 @@ impl Native {
                         );
                     }))
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .gap_2()
                             .items_center()
                             .child(
@@ -595,7 +595,7 @@ impl Native {
                                 this.open_thread(tid.clone(), cx)
                             }))
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .gap_2()
                                     .items_center()
                                     .child(
@@ -633,7 +633,7 @@ impl Native {
             if let Some(work) = self.canvas_open.clone() {
                 let work_title = str_at(&work, "title").to_string();
                 design_area = design_area.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .items_center()
                         .gap_2()
@@ -678,7 +678,7 @@ impl Native {
                         .child(crate::i18n::t_text(label))
                 };
                 design_area = design_area.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .items_center()
                         .gap_1()
@@ -701,7 +701,7 @@ impl Native {
                 // works skip the tab strip entirely.
                 let pages_for_tabs = arr(&work, "pages");
                 if pages_for_tabs.len() > 1 {
-                    let mut tabs = h_flex().w_full().gap_1().items_center();
+                    let mut tabs = crate::rtl::h_flex_dir().w_full().gap_1().items_center();
                     let first_id = pages_for_tabs
                         .first()
                         .map(|p| str_at(p, "id").to_string())
@@ -743,7 +743,7 @@ impl Native {
                 // rows so the shortcuts are discoverable (upstream Paper
                 // toolbar).
                 {
-                    let mut tools = h_flex()
+                    let mut tools = crate::rtl::h_flex_dir()
                         .w_full()
                         .gap_1()
                         .items_center()
@@ -1141,7 +1141,7 @@ impl Native {
                         surface = surface.child(
                             div()
                                 .absolute()
-                                .left(px((fx + pan.0) * zoom))
+                                .inset_sd(px((fx + pan.0) * zoom))
                                 .top(px((fy + pan.1) * zoom))
                                 .child(
                                     v_flex()
@@ -1183,7 +1183,7 @@ impl Native {
                                 .border_t_1()
                                 .border_color(theme.border)
                                 .child(
-                                    h_flex()
+                                    crate::rtl::h_flex_dir()
                                         .w_full()
                                         .justify_between()
                                         .items_center()
@@ -1249,7 +1249,7 @@ impl Native {
                                 let tid3 = ctid.clone();
                                 let input2 = input.clone();
                                 tv = tv.child(
-                                    h_flex()
+                                    crate::rtl::h_flex_dir()
                                         .w_full()
                                         .items_center()
                                         .gap_2()
@@ -1313,7 +1313,7 @@ impl Native {
                         let wid_del = wid_tok.clone();
                         let name_del = name.clone();
                         sec = sec.child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .w_full()
                                 .items_center()
                                 .justify_between()
@@ -1351,7 +1351,7 @@ impl Native {
                         let all = tokens.clone();
                         let wid_add = wid_tok.clone();
                         sec = sec.child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .w_full()
                                 .items_center()
                                 .gap_2()
@@ -1414,7 +1414,7 @@ impl Native {
                                 .map(|n| n.len())
                                 .unwrap_or(0);
                             let row = |label: &str, value: String| {
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .w_full()
                                     .justify_between()
                                     .child(
@@ -1516,7 +1516,7 @@ impl Native {
                                         self.canvas_layer_sel.as_deref() == Some(lid.as_str());
                                     let mut row_el = div()
                                         .w_full()
-                                        .pl(px(4.0 + depth as f32 * 10.0))
+                                        .psd(px(4.0 + depth as f32 * 10.0))
                                         .py(px(1.0))
                                         .rounded_sm()
                                         .text_size(px(10.))
@@ -1574,7 +1574,7 @@ impl Native {
                                             let lid4 = layer_id.clone();
                                             let input3 = input.clone();
                                             insp = insp.child(
-                                                h_flex()
+                                                crate::rtl::h_flex_dir()
                                                     .w_full()
                                                     .items_center()
                                                     .gap_2()
@@ -1702,7 +1702,7 @@ impl Native {
                     surface = surface.child(
                         div()
                             .absolute()
-                            .left(px((rx + pan.0) * zoom))
+                            .inset_sd(px((rx + pan.0) * zoom))
                             .top(px((ry + pan.1) * zoom))
                             .w(px(rw * zoom))
                             .h(px(rh * zoom))
@@ -1728,7 +1728,7 @@ impl Native {
                         surface = surface.child(
                             div()
                                 .absolute()
-                                .left(px((tx + pan.0) * zoom))
+                                .inset_sd(px((tx + pan.0) * zoom))
                                 .top(px((ty + pan.1) * zoom))
                                 .child(
                                     div()
@@ -1804,7 +1804,7 @@ impl Native {
                         } else {
                             parts.join(", ")
                         };
-                        let mut row_el = h_flex()
+                        let mut row_el = crate::rtl::h_flex_dir()
                             .w_full()
                             .items_center()
                             .gap_2()
@@ -1897,7 +1897,7 @@ impl Native {
                                 this.open_canvas_work(wid.clone(), cx);
                             }))
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .items_center()
                                     .gap_2()
                                     .child(
@@ -1987,7 +1987,7 @@ impl Native {
                         .iter()
                         .map(|f| str_at(f, "path").to_string())
                         .collect();
-                    let mut header = h_flex()
+                    let mut header = crate::rtl::h_flex_dir()
                         .items_center()
                         .gap_2()
                         .px(px(6.))
@@ -2055,7 +2055,7 @@ impl Native {
                             };
                             let p = path.clone();
                             let is_sel = selected_path.as_deref() == Some(path.as_str());
-                            let mut row = h_flex()
+                            let mut row = crate::rtl::h_flex_dir()
                                 .id(ElementId::Name(format!("chg-{path}").into()))
                                 .w_full()
                                 .gap(px(6.))
@@ -2084,7 +2084,7 @@ impl Native {
                                         .text_ellipsis()
                                         .whitespace_nowrap()
                                         .child(
-                                            h_flex()
+                                            crate::rtl::h_flex_dir()
                                                 .min_w_0()
                                                 .child(
                                                     div()

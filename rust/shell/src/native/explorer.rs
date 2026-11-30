@@ -2,14 +2,14 @@
 #![allow(unused_imports)]
 
 use super::*;
+use crate::rtl::RtlStyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants as _},
-    h_flex,
-    input::{Editor, EditorState, Input, InputEvent, InputState},
+        input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{Slider, SliderEvent, SliderState},
@@ -392,13 +392,13 @@ impl Native {
             let indent = px(8. + depth as f32 * 12.);
             let entry_c = entry.clone();
             let path_c = path.clone();
-            let mut row = h_flex()
+            let mut row = crate::rtl::h_flex_dir()
                 .id(ElementId::Name(format!("file-{path}").into()))
                 .cursor_pointer()
                 .h(px(28.))
                 .items_center()
                 .gap_1p5()
-                .pl(indent)
+                .psd(indent)
                 .pr_2()
                 .rounded_md()
                 .child(
@@ -459,7 +459,7 @@ impl Native {
                 } else if self.tree_loading.contains(&path) {
                     out.push(
                         div()
-                            .pl(px(8. + (depth + 1) as f32 * 12.))
+                            .psd(px(8. + (depth + 1) as f32 * 12.))
                             .py(px(4.))
                             .text_xs()
                             .text_color(theme.muted_foreground)

@@ -4,6 +4,7 @@
 
 mod canvas_render;
 use serde_json::{json, Value};
+use crate::rtl::RtlStyledExt as _;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -14,8 +15,7 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
-    h_flex,
-    input::{EditorState, Input, InputEvent, InputState},
+        input::{EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{SliderEvent, SliderState},
@@ -2353,9 +2353,9 @@ fn switch_track(on: bool, accent: gpui::Hsla, theme: &gpui_kit::component::Theme
         .flex()
         .items_center();
     let t = if on {
-        t.justify_end()
+        t.justify_flex_end()
     } else {
-        t.justify_start()
+        t.justify_flex_start()
     };
     t.child(
         div()
@@ -4255,7 +4255,7 @@ impl Render for Native {
                     .bg(popover_bg)
                     .shadow_lg()
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .items_center()
                             .h(px(44.))
                             .px_4()
@@ -4279,7 +4279,7 @@ impl Render for Native {
                             ),
                     )
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .items_center()
                             .justify_between()
                             .border_t_1()
@@ -4287,7 +4287,7 @@ impl Render for Native {
                             .px_3()
                             .py_2()
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .items_center()
                                     .gap_1()
                                     .child(Button::new("find-prev").ghost().compact().icon(
@@ -4333,7 +4333,7 @@ impl Render for Native {
             .min_w_0()
             .h_full()
             .relative()
-            .mr(px(3.))
+            .med(px(3.))
             .mb(px(3.))
             .rounded_br(px(13.))
             .rounded_bl(px(13.))
@@ -4410,7 +4410,7 @@ impl Render for Native {
                     div()
                         .absolute()
                         .top(px(44.))
-                        .left(px(308.))
+                        .inset_sd(px(308.))
                         .w(px((vpw - 308.0).max(200.0)))
                         .h(px((vph - 44.0).max(200.0)))
                         .bg(content_bg),
@@ -4420,7 +4420,7 @@ impl Render for Native {
                         div()
                             .absolute()
                             .top(px(44.))
-                            .left(px(308.))
+                            .inset_sd(px(308.))
                             .w(px((vpw - 308.0).max(200.0)))
                             .h(px((vph - 44.0).max(200.0)))
                             .bg(gpui::linear_gradient(
@@ -4434,7 +4434,7 @@ impl Render for Native {
                     gpui::img(ImageSource::Render(img))
                         .absolute()
                         .top(px(44.))
-                        .left(px(308.))
+                        .inset_sd(px(308.))
                         .w(px((vpw - 308.0).max(200.0)))
                         .h(px((vph - 44.0).max(200.0))),
                 );
@@ -4443,7 +4443,7 @@ impl Render for Native {
                         gpui::img(ImageSource::Render(dots))
                             .absolute()
                             .top(px(44.))
-                            .left(px(308.))
+                            .inset_sd(px(308.))
                             .w(px((vpw - 308.0).max(200.0)))
                             .h(px((vph - 44.0).max(200.0))),
                     );
@@ -4486,7 +4486,7 @@ impl Render for Native {
         } else {
             if self.view_browser {
                 let mut browser_surface = v_flex().flex_1().min_h_0().w_full().bg(content_bg);
-                let mut strip = h_flex()
+                let mut strip = crate::rtl::h_flex_dir()
                     .w_full()
                     .h(px(36.))
                     .px_2()
@@ -4550,7 +4550,7 @@ impl Render for Native {
                 let enable_thread = thread_for_control.clone();
                 let stop_thread = thread_for_control.clone();
                 let strip =
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .w_full()
                         .h(px(36.))
                         .px_3()
@@ -4629,7 +4629,7 @@ impl Render for Native {
                 cua_surface = cua_surface.child(strip);
                 if let Some(input) = &self.cua_input {
                     cua_surface = cua_surface.child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .w_full()
                             .h(px(34.))
                             .px_2()
@@ -4766,10 +4766,10 @@ impl Render for Native {
                     .id("split-divider")
                     .w(px(9.))
                     .h_full()
-                    .ml(px(-4.))
-                    .mr(px(-4.))
+                    .msd(px(-4.))
+                    .med(px(-4.))
                     .cursor_col_resize()
-                    .child(div().w(px(1.)).h_full().ml(px(4.)).bg(theme.border))
+                    .child(div().w(px(1.)).h_full().msd(px(4.)).bg(theme.border))
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(|this, _ev, _w, cx| {
@@ -4790,7 +4790,7 @@ impl Render for Native {
                     }))
                     .child(div().flex_1().min_h_0().child(split_pane))
                     .child(split_bar);
-                let cols = h_flex()
+                let cols = crate::rtl::h_flex_dir()
                     .id("split-cols")
                     .flex_1()
                     .h_full()
@@ -4799,7 +4799,7 @@ impl Render for Native {
                     .child(right);
                 main = main.child(cols);
                 if self.find_open {
-                    main = main.child(div().absolute().top(px(8.)).right(px(8.)).child(find_bar));
+                    main = main.child(div().absolute().top(px(8.)).inset_ed(px(8.)).child(find_bar));
                 }
             } else {
                 // Status banners anchor the top of the chat column, ahead of
@@ -4822,7 +4822,7 @@ impl Render for Native {
                     // offset.y is negative: 0 at the top, -max at the bottom.
                     if max.y + off.y > px(24.) {
                         main = main.child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .w_full()
                                 .absolute()
                                 .bottom(px(84.))
@@ -4853,19 +4853,19 @@ impl Render for Native {
                     }
                 }
                 if self.find_open {
-                    main = main.child(div().absolute().top(px(8.)).right(px(8.)).child(find_bar));
+                    main = main.child(div().absolute().top(px(8.)).inset_ed(px(8.)).child(find_bar));
                 }
                 // Inline revert confirmation (upstream native confirm dialog):
                 // "Revert this thread to checkpoint N?"
                 if let Some((_mid, tc)) = self.pending_revert.clone() {
                     main = main.child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .w_full()
                             .absolute()
                             .bottom(px(140.))
                             .justify_center()
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .gap_2()
                                     .items_center()
                                     .rounded_lg()
@@ -4950,7 +4950,7 @@ impl Render for Native {
         if let Some((msg, is_err)) = self.feedback_toast.clone() {
             toast_shown = true;
             update_toast = update_toast.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .w(px(364.))
                     .gap_2()
                     .items_center()
@@ -5220,7 +5220,7 @@ impl Render for Native {
                         for (title, date) in RELEASES {
                             m = m.item(
                                 PopupMenuItem::element(move |_, _| {
-                                    h_flex()
+                                    crate::rtl::h_flex_dir()
                                         .w(px(230.))
                                         .justify_between()
                                         .child(div().text_size(px(13.)).child(crate::i18n::t_text(title)))
@@ -5396,7 +5396,7 @@ impl Render for Native {
                             .item(PopupMenuItem::separator())
                             .item(
                                 PopupMenuItem::element(|_, _| {
-                                    h_flex()
+                                    crate::rtl::h_flex_dir()
                                         .w(px(230.))
                                         .items_center()
                                         .justify_between()
@@ -5431,12 +5431,12 @@ impl Render for Native {
             || self.view_studio;
         // 44px shell band. On macOS the first 90px are reserved for the
         // native traffic-light cluster, matching upstream's desktop gutter.
-        let strip = h_flex()
+        let strip = crate::rtl::h_flex_dir()
             .w_full()
             .h(px(44.))
             .items_center()
             .relative()
-            .pr(px(19.))
+            .ped(px(19.))
             .bg(well_bg)
             .child(div().w(px(90.)).flex_none())
             .child(
@@ -5472,7 +5472,7 @@ impl Render for Native {
                 // Open-thread tabs live inside the top strip (upstream ChatHeader
                 // threadTabs): bordered pill with icon + title + x per open tab,
                 // then a "+" that opens a new thread.
-                let mut tabs = h_flex().gap_1().items_center();
+                let mut tabs = crate::rtl::h_flex_dir().gap_1().items_center();
                 let n_tabs = self.open_threads.len();
                 if !self.open_threads.is_empty() {
                     let snap_threads =
@@ -5502,7 +5502,7 @@ impl Render for Native {
                         let ctx_tid = ot.clone();
                         // Upstream dock tab: w-[18em] (216px at 12px), shrinks to
                         // 12em (144px), 32px tall, 12px title clipped at the edge.
-                        let mut pill = h_flex()
+                        let mut pill = crate::rtl::h_flex_dir()
                             .id(ElementId::Name(format!("strip-tab-{ot}").into()))
                             .h(px(32.))
                             .w(px(216.))
@@ -5510,8 +5510,8 @@ impl Render for Native {
                             .flex_shrink(1.)
                             .items_center()
                             .gap(px(6.))
-                            .pl(px(9.))
-                            .pr(px(6.))
+                            .psd(px(9.))
+                            .ped(px(6.))
                             .rounded(px(8.))
                             .cursor_pointer()
                             .border_1()
@@ -5803,14 +5803,14 @@ impl Render for Native {
             // a documented feature gap: their chips fall back to the kanban view.
             if self.view_kanban {
                 strip.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .absolute()
                         .inset_0()
                         .w_full()
                         .items_center()
                         .gap(px(8.))
-                        .pl(px(78.))
-                        .pr(px(10.))
+                        .psd(px(78.))
+                        .ped(px(10.))
                         .child(
                             div()
                                 .text_size(px(15.))
@@ -5842,7 +5842,7 @@ impl Render for Native {
                         )
                         .child(div().flex_1())
                         .child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .id("strip-new-task")
                                 .items_center()
                                 .gap(px(6.))
@@ -5866,14 +5866,14 @@ impl Render for Native {
                 )
             } else {
                 strip.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .absolute()
                         .inset_0()
                         .w_full()
                         .items_center()
-                        .justify_end()
+                        .justify_flex_end()
                         .gap(px(4.))
-                        .pr(px(10.))
+                        .ped(px(10.))
                         .child(
                             chip("strip-seg-list", "List", true)
                                 .on_click(cx.listener(|this, _e, _w, cx| this.open_route(1, cx))),
@@ -5891,7 +5891,7 @@ impl Render for Native {
         // ---- left column: #f7f7f7 well holding the rail and the floating
         // white sidebar card (bordered right+bottom, rounded corners, ~4px
         // bottom inset) exactly like upstream's app-rail-panel.
-        let mut left_well = h_flex()
+        let mut left_well = crate::rtl::h_flex_dir()
             .h_full()
             .bg(well_bg)
             .child(rail.border_r_1().border_color(hairline));
@@ -5940,7 +5940,7 @@ impl Render for Native {
             left_well = left_well.child(
                 div()
                     .absolute()
-                    .left(px(59.))
+                    .inset_sd(px(59.))
                     .top(px(top))
                     .w(px(240.))
                     .rounded(px(10.))
@@ -5965,7 +5965,7 @@ impl Render for Native {
             );
         }
 
-        let mut body = h_flex().flex_1().min_h_0().relative();
+        let mut body = crate::rtl::h_flex_dir().flex_1().min_h_0().relative();
         body = body.child(left_well).child(main);
         if self.view_changes {
             body = body.child(changes_pane);

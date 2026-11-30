@@ -2,14 +2,14 @@
 #![allow(unused_imports)]
 
 use super::*;
+use crate::rtl::RtlStyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants as _},
-    h_flex,
-    input::{Editor, EditorState, Input, InputEvent, InputState},
+        input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{Slider, SliderEvent, SliderState},
@@ -702,7 +702,7 @@ impl Native {
             .unwrap_or_else(|| self.issue_sel.as_ref().map(|(_, _, n)| *n).unwrap_or(0));
         let repo = str_at(&detail, "repository").to_string();
 
-        let mut tabs = h_flex().gap_1().items_center().min_w_0();
+        let mut tabs = crate::rtl::h_flex_dir().gap_1().items_center().min_w_0();
         for (i, name) in ["Summary", "Timeline"].iter().enumerate() {
             let active = self.issue_detail_tab == i;
             tabs = tabs.child(
@@ -730,7 +730,7 @@ impl Native {
             );
         }
 
-        let mut right = h_flex().items_center().gap_1().flex_shrink_0();
+        let mut right = crate::rtl::h_flex_dir().items_center().gap_1().flex_shrink_0();
         if let Some(item) = self
             .gh_items
             .iter()
@@ -818,7 +818,7 @@ impl Native {
                 v_flex()
                     .gap_2()
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .items_center()
                             .gap_2()
                             .child(
@@ -840,7 +840,7 @@ impl Native {
                             ),
                     )
                     .child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .items_center()
                             .gap_2()
                             .text_size(px(12.))
@@ -908,7 +908,7 @@ impl Native {
                             .px_3()
                             .py_2()
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .items_center()
                                     .gap_2()
                                     .child(
@@ -964,7 +964,7 @@ impl Native {
             }
             let input = self.issue_comment_input.clone().unwrap();
             content = content.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .mt_2()
                     .w_full()
                     .items_end()
@@ -1026,7 +1026,7 @@ impl Native {
             .h_full()
             .min_w_0()
             .child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .h(px(44.))
                     .px_3()
                     .items_center()
@@ -1063,7 +1063,7 @@ impl Native {
         let muted = theme.muted_foreground;
 
         // ---------- tab strip ----------
-        let mut tabs = h_flex().gap_1().items_center().min_w_0();
+        let mut tabs = crate::rtl::h_flex_dir().gap_1().items_center().min_w_0();
         let bugs_n = arr(&self.pr_review.clone(), "findings").len();
         let commits_n = arr(&detail, "commits").len();
         let names = [
@@ -1117,7 +1117,7 @@ impl Native {
         }
 
         // ---------- header right cluster ----------
-        let mut right = h_flex().items_center().gap_1().flex_shrink_0();
+        let mut right = crate::rtl::h_flex_dir().items_center().gap_1().flex_shrink_0();
         let stack = get(&detail, "stack");
         if !stack.is_null() {
             let size = get(stack, "size").as_i64().unwrap_or(0);
@@ -1130,7 +1130,7 @@ impl Native {
                 _ => muted,
             };
             right = right.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .id("pr-stack-chip")
                     .h(px(28.))
                     .px_2()
@@ -1290,7 +1290,7 @@ impl Native {
                 .child(svg_icon(icons::X).size(px(14.)).text_color(muted)),
         );
 
-        let header = h_flex()
+        let header = crate::rtl::h_flex_dir()
             .min_h(px(48.))
             .flex_shrink_0()
             .items_center()
@@ -1358,7 +1358,7 @@ impl Native {
                 };
                 let url = str_at(e, "url").to_string();
                 list = list.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .id(ElementId::Name(format!("pr-stack-e{n}").into()))
                         .h(px(30.))
                         .px_2()
@@ -1399,7 +1399,7 @@ impl Native {
                 div()
                     .absolute()
                     .top(px(52.))
-                    .right(px(160.))
+                    .inset_ed(px(160.))
                     .w(px(280.))
                     .max_h(px(320.))
                     .overflow_y_hidden()
@@ -1438,7 +1438,7 @@ impl Native {
                     .ghost()
                     .w_full()
                     .h(px(30.))
-                    .justify_start()
+                    .justify_flex_start()
                     .px_2()
                     .label(crate::i18n::t_text(label))
             };
@@ -1448,7 +1448,7 @@ impl Native {
                     let sel = is_draft == val;
                     let act: &'static str = if val { "draft" } else { "ready" };
                     menu = menu.child(
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .id(ElementId::Name(format!("pr-draft-{val}").into()))
                             .h(px(30.))
                             .px_2()
@@ -1511,7 +1511,7 @@ impl Native {
                     for (val, lab) in methods {
                         let sel = self.pr_merge_method == val;
                         menu = menu.child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .id(ElementId::Name(format!("pr-method-{val}").into()))
                                 .h(px(30.))
                                 .px_2()
@@ -1593,7 +1593,7 @@ impl Native {
                         .ghost()
                         .w_full()
                         .h(px(30.))
-                        .justify_start()
+                        .justify_flex_start()
                         .px_2()
                         .label(crate::i18n::t("git:closePullRequest"))
                         .on_click(cx.listener(|this, _e, _w, cx| {
@@ -1615,7 +1615,7 @@ impl Native {
                 div()
                     .absolute()
                     .top(px(52.))
-                    .right(px(130.))
+                    .inset_ed(px(130.))
                     .w(px(220.))
                     .rounded(px(8.))
                     .border_1()
@@ -1681,9 +1681,9 @@ impl Native {
                             )
                             .child(div().text_size(px(13.)).text_color(muted).child(crate::i18n::t_text(desc)))
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .w_full()
-                                    .justify_end()
+                                    .justify_flex_end()
                                     .gap_2()
                                     .child(
                                         Button::new("pr-confirm-cancel")
@@ -1739,7 +1739,7 @@ impl Native {
                     .child(str_at(detail, "title").to_string()),
             )
             .child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .mt_1p5()
                     .gap_2()
                     .flex_wrap()
@@ -1760,7 +1760,7 @@ impl Native {
                         let files_n = get(detail, "changedFiles").as_i64().unwrap_or(0);
                         let adds = get(detail, "additions").as_i64().unwrap_or(0);
                         let dels = get(detail, "deletions").as_i64().unwrap_or(0);
-                        h_flex()
+                        crate::rtl::h_flex_dir()
                             .gap_1()
                             .child(plural(files_n as f64, "file", "files"))
                             .child(div().text_color(theme.success).child(format!("+{adds}")))
@@ -1770,12 +1770,12 @@ impl Native {
 
         // ---- meta rows ----
         let meta_row = |icon: &'static [u8], label: &'static str, content: AnyElement| {
-            h_flex()
+            crate::rtl::h_flex_dir()
                 .items_start()
                 .gap_3()
                 .py_1p5()
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .h(px(24.))
                         .w(px(96.))
                         .flex_shrink_0()
@@ -1786,7 +1786,7 @@ impl Native {
                         .child(div().text_size(px(13.)).child(crate::i18n::t_text(label))),
                 )
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .min_h(px(24.))
                         .min_w_0()
                         .flex_1()
@@ -1805,7 +1805,7 @@ impl Native {
         section = section.child(meta_row(
             icons::BRANCH,
             "Branch",
-            h_flex()
+            crate::rtl::h_flex_dir()
                 .items_center()
                 .gap_2()
                 .flex_wrap()
@@ -1897,7 +1897,7 @@ impl Native {
         section = section.child(meta_row(
             icons::CHECK_CIRCLE,
             "Checks",
-            h_flex()
+            crate::rtl::h_flex_dir()
                 .items_center()
                 .gap_2()
                 .child(self.pr_checks_ring(&checks, theme))
@@ -1954,7 +1954,7 @@ impl Native {
                 let clabel = pr_check_status_label(&cstatus);
                 let curl = str_at(c, "url").to_string();
                 checks_list = checks_list.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .id(ElementId::Name(format!("pr-check-{ci}").into()))
                         .items_center()
                         .gap_2()
@@ -2036,7 +2036,7 @@ impl Native {
                     .when(ci == 0, |d| d.border_t_0())
                     .border_color(theme.border.opacity(0.5));
                 card = card.child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .id(ElementId::Name(format!("pr-comment-{ci}").into()))
                         .w_full()
                         .items_center()
@@ -2102,7 +2102,7 @@ impl Native {
                     });
                     if !curl.is_empty() {
                         panel = panel.child(
-                            h_flex().w_full().justify_end().child(
+                            crate::rtl::h_flex_dir().w_full().justify_flex_end().child(
                                 Button::new(ElementId::Name(format!("pr-creply-{ci}").into()))
                                     .ghost()
                                     .compact()
@@ -2138,7 +2138,7 @@ impl Native {
             self.pr_comment_input = Some(st);
         }
         let input = self.pr_comment_input.clone().unwrap();
-        let composer = h_flex()
+        let composer = crate::rtl::h_flex_dir()
             .mt_2()
             .w_full()
             .items_end()
@@ -2226,7 +2226,7 @@ impl Native {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.pr_disc[i];
-        let mut head = h_flex()
+        let mut head = crate::rtl::h_flex_dir()
             .id(ElementId::Name(format!("pr-disc-{i}").into()))
             .w_full()
             .items_center()
@@ -2298,7 +2298,7 @@ impl Native {
                 .child(
                     div()
                         .absolute()
-                        .left(px(-24.5))
+                        .inset_sd(px(-24.5))
                         .top(px(4.))
                         .size(px(8.))
                         .rounded_full()
@@ -2307,7 +2307,7 @@ impl Native {
                         .bg(theme.background),
                 )
                 .child(
-                    h_flex()
+                    crate::rtl::h_flex_dir()
                         .items_baseline()
                         .gap_2()
                         .child(
@@ -2469,7 +2469,7 @@ impl Native {
             .p_4()
             .gap_3();
         page = page.child(
-            h_flex()
+            crate::rtl::h_flex_dir()
                 .w_full()
                 .items_center()
                 .gap_2()
@@ -2590,7 +2590,7 @@ impl Native {
         }
         if job.get("autoApproved").and_then(Value::as_bool) == Some(true) {
             page = page.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .gap_2()
                     .items_center()
                     .child(
@@ -2649,7 +2649,7 @@ impl Native {
                 .join("\n");
             let chevron = if open { "\u{25be}" } else { "\u{25b8}" };
             card = card.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .id(ElementId::Name(format!("pr-bugs-group-{slot}").into()))
                     .w_full()
                     .px_3()
@@ -2708,7 +2708,7 @@ impl Native {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copy_ref.clone()));
                             }))
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .gap_2()
                                     .items_center()
                                     .child(
@@ -2733,7 +2733,7 @@ impl Native {
                                     ),
                             )
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .gap_1()
                                     .text_size(px(12.))
                                     .child(
@@ -2836,7 +2836,7 @@ impl Native {
                 })
                 .unwrap_or_default();
             page = page.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .w_full()
                     .border_b_1()
                     .border_color(theme.border)
@@ -2856,7 +2856,7 @@ impl Native {
                                     .child(str_at(c, "messageHeadline").to_string()),
                             )
                             .child(
-                                h_flex()
+                                crate::rtl::h_flex_dir()
                                     .gap_1()
                                     .text_size(px(12.))
                                     .text_color(muted)
@@ -2930,7 +2930,7 @@ impl Native {
                 .count();
             let mut strip = v_flex().border_b_1().border_color(theme.border);
             strip = strip.child(
-                h_flex()
+                crate::rtl::h_flex_dir()
                     .id("pr-files-strip-toggle")
                     .px_3()
                     .py_2()
@@ -2988,7 +2988,7 @@ impl Native {
                         .border_b_1()
                         .border_color(theme.border)
                         .child(
-                            h_flex()
+                            crate::rtl::h_flex_dir()
                                 .w_full()
                                 .px_3()
                                 .py_2()

@@ -207,33 +207,47 @@ pub fn load_catalog() -> Option<Vec<Value>> {
             return Some(entries.clone());
         }
     }
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .ok()?;
-    match client
-        .get(METADATA_URL)
-        .header("accept", "application/json")
-        .send()
-    {
-        Ok(response) if response.status().is_success() => {
-            let text = response.text().ok()?;
-            match parse_metadata(&text) {
-                Ok(entries) => {
-                    let file = json!({
-                        "version": 1,
-                        "fetchedAt": now_ms(),
-                        "families": entries,
-                    });
-                    write_cache(
-                        fonts_dir().join("catalog.json"),
-                        file.to_string().as_bytes(),
-                    );
-                    Some(entries)
-                }
-                Err(_) => cached.map(|(_, e)| e),
+    // reqwest::blocking panics when used inside a tokio runtime context;
+    // the catalog fetch runs on a dedicated OS thread instead.
+    // The response body is read inside the thread: a reqwest response
+    // borrows the client runtime, and dropping either inside the async
+    // context panics on runtime shutdown.
+    let text = std::thread::scope(|s| {
+        s.spawn(|| {
+            let client = reqwest::blocking::Client::builder()
+                .timeout(std::time::Duration::from_secs(20))
+                .build()
+                .ok()?;
+            let response = client
+                .get(METADATA_URL)
+                .header("accept", "application/json")
+                .send()
+                .ok()?;
+            if !response.status().is_success() {
+                return None;
             }
-        }
+            response.text().ok()
+        })
+        .join()
+        .ok()
+        .flatten()
+    });
+    match text {
+        Some(text) => match parse_metadata(&text) {
+            Ok(entries) => {
+                let file = json!({
+                    "version": 1,
+                    "fetchedAt": now_ms(),
+                    "families": entries,
+                });
+                write_cache(
+                    fonts_dir().join("catalog.json"),
+                    file.to_string().as_bytes(),
+                );
+                Some(entries)
+            }
+            Err(_) => cached.map(|(_, e)| e),
+        },
         _ => cached.map(|(_, e)| e),
     }
 }
@@ -476,13 +490,6 @@ fn extract_woff2_url(src: &str) -> Option<String> {
     let after = &src[url_start + 4..];
     let end = after.find(')')?;
     let raw = after[..end].trim().trim_matches('"').trim_matches('\'');
-    let tail = &after[end..];
-    if !tail.contains("woff2") {
-        // format hint may appear after the closing paren; require it loosely
-        if !src.contains("woff2") {
-            return None;
-        }
-    }
     if raw.starts_with("https://") {
         Some(raw.to_string())
     } else {
@@ -490,22 +497,47 @@ fn extract_woff2_url(src: &str) -> Option<String> {
     }
 }
 
-fn is_woff2(bytes: &[u8]) -> bool {
+fn font_mime(bytes: &[u8]) -> &'static str {
+    if bytes.len() >= 4 && &bytes[0..4] == b"wOF2" {
+        "font/woff2"
+    } else {
+        "font/ttf"
+    }
+}
+
+fn is_font_file(bytes: &[u8]) -> bool {
     if bytes.len() < 48 || bytes.len() > MAX_FILE_BYTES {
         return false;
     }
-    if &bytes[0..4] != b"wOF2" {
-        return false;
+    match &bytes[0..4] {
+        b"wOF2" => {
+            let declared = u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+            if declared != bytes.len() {
+                return false;
+            }
+            let decoded = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) as usize;
+            decoded <= 20_971_520
+        }
+        // Plain sfnt: truetype, opentype-truetype or opentype-cff outlines.
+        [0x00, 0x01, 0x00, 0x00] | b"true" | b"OTTO" | b"ttcf" => true,
+        _ => false,
     }
-    let declared = u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
-    if declared != bytes.len() {
-        return false;
-    }
-    let decoded = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) as usize;
-    decoded <= 20_971_520
 }
 
 fn http_get(url: &str, accept: &str, ua: Option<&str>) -> Result<Vec<u8>, WsErr> {
+    // Same tokio-context constraint as the catalog fetch: blocking reqwest
+    // belongs on its own OS thread.
+    let url = url.to_string();
+    let accept = accept.to_string();
+    let ua = ua.map(str::to_string);
+    std::thread::scope(|s| {
+        s.spawn(move || http_get_inner(&url, &accept, ua.as_deref()))
+            .join()
+    })
+    .map_err(|_| err("font download thread panicked".to_string()))?
+}
+
+fn http_get_inner(url: &str, accept: &str, ua: Option<&str>) -> Result<Vec<u8>, WsErr> {
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(25))
         .build()
@@ -539,7 +571,9 @@ fn stylesheet(entry: &Value) -> Result<String, WsErr> {
     let cache = fonts_dir()
         .join("css")
         .join(format!("{}.css", sha256_hex(url.as_bytes())));
-    match http_get(&url, "text/css,*/*;q=0.1", Some(CHROME_UA)) {
+    // No browser UA: Google's css2 API serves uncompressed truetype fonts
+    // to unknown agents, which the native text system can load directly.
+    match http_get(&url, "text/css,*/*;q=0.1", None) {
         Ok(bytes) => {
             let text = String::from_utf8_lossy(&bytes).to_string();
             write_cache(cache, text.as_bytes());
@@ -557,16 +591,16 @@ fn stylesheet(entry: &Value) -> Result<String, WsErr> {
 fn font_file(url: &str, family: &str) -> Result<Vec<u8>, WsErr> {
     let cache = fonts_dir()
         .join("files")
-        .join(format!("{}.woff2", sha256_hex(url.as_bytes())));
+        .join(format!("{}.font", sha256_hex(url.as_bytes())));
     if let Ok(cached) = std::fs::read(&cache) {
-        if is_woff2(&cached) {
+        if is_font_file(&cached) {
             return Ok(cached);
         }
     }
-    let bytes = http_get(url, "font/woff2", None)?;
-    if !is_woff2(&bytes) {
+    let bytes = http_get(url, "font/ttf,font/woff2", None)?;
+    if !is_font_file(&bytes) {
         return Err(err(format!(
-            "Google Fonts sent a {family} file that is not a valid WOFF2 font."
+            "Google Fonts sent a {family} file that is not a valid font."
         )));
     }
     write_cache(cache, &bytes);
@@ -627,7 +661,7 @@ pub fn download(family: &str) -> Result<Vec<Value>, WsErr> {
         uploads.push(json!({
             "id": face.id,
             "name": family_name,
-            "mimeType": "font/woff2",
+            "mimeType": font_mime(&bytes),
             "sizeBytes": bytes.len(),
             "data": base64::engine::general_purpose::STANDARD.encode(&bytes),
             "font": font,

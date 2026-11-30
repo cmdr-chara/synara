@@ -553,6 +553,48 @@ impl Native {
         let Some(base) = crate::ws_client::BACKEND_BASE.get().cloned() else {
             return;
         };
+        // Work fonts: fetch woff2 bytes once per sha and register them into
+        // the text system so font-family styles resolve to the real faces.
+        for asset in arr(work, "assets") {
+            let mime = str_at(asset, "mimeType");
+            if !matches!(mime, "font/woff2" | "font/ttf" | "font/sfnt") {
+                continue;
+            }
+            let sha = str_at(asset, "sha256").to_string();
+            if sha.is_empty() {
+                continue;
+            }
+            if canvas_fonts_registered().lock().unwrap().contains(&sha) {
+                continue;
+            }
+            canvas_fonts_registered()
+                .lock()
+                .unwrap()
+                .insert(sha.clone());
+            let url = format!("{base}/api/canvas-asset/{sha}");
+            cx.spawn(async move |_this, cx| {
+                let bytes = cx
+                    .background_executor()
+                    .spawn(async move { fetch_bytes(&url) })
+                    .await;
+                if let Some(bytes) = bytes {
+                    // gpui's font loader (font-kit) cannot parse compressed
+                    // woff2 payloads, so decode to plain ttf before registering.
+                    let ttf = if bytes.len() >= 4 && &bytes[0..4] == b"wOF2" {
+                        oxifont_webfont::decode_woff2(&bytes).unwrap_or(bytes)
+                    } else {
+                        bytes
+                    };
+                    cx.update(|app| {
+                        let _ = app
+                            .text_system()
+                            .add_fonts(vec![std::borrow::Cow::Owned(ttf)]);
+                    });
+                    let _ = _this.update(cx, |_this, cx| cx.notify());
+                }
+            })
+            .detach();
+        }
         for url in collect_canvas_asset_urls(work, &base) {
             if self.md_images.lock().unwrap().contains_key(&url)
                 || self.md_images_pending.lock().unwrap().contains(&url)
@@ -1261,4 +1303,34 @@ pub(super) fn collect_canvas_asset_urls(work: &Value, base: &str) -> Vec<String>
         }
     }
     urls
+}
+
+fn canvas_fonts_registered() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static SET: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    SET.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let mut req = agent.get(url);
+    if let (Some(base), Some(cookie)) = (
+        crate::ws_client::BACKEND_BASE.get().map(String::as_str),
+        crate::ws_client::SESSION_COOKIE.get().map(String::as_str),
+    ) {
+        if crate::ws_client::same_url_origin(url, base) {
+            req = req.set("Cookie", cookie);
+        }
+    }
+    let resp = req.call().ok()?;
+    if resp.status() != 200 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    resp.into_reader()
+        .take(20 * 1024 * 1024)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
 }

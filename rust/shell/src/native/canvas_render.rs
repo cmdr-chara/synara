@@ -142,6 +142,7 @@ pub struct FrameStyle {
     pub color: Option<Hsla>,
     pub font_size: Option<f32>,
     pub font_weight: Option<FontWeight>,
+    pub font_family: Option<String>,
     pub border_radius: Option<f32>,
     pub border_color: Option<Hsla>,
     pub border_width: Option<f32>,
@@ -186,6 +187,15 @@ pub fn parse_frame_style(style: &str) -> FrameStyle {
                 out.background = out.background.or(parse_color(&value))
             }
             "color" => out.color = parse_color(&value),
+            "font-family" => {
+                // First family in the list wins; strip quotes and whitespace.
+                let first = value
+                    .split(',')
+                    .next()
+                    .map(|f| f.trim().trim_matches('\'').trim_matches('"').to_string())
+                    .filter(|f| !f.is_empty());
+                out.font_family = first;
+            }
             "font-size" => out.font_size = parse_length(&value),
             "font-weight" => {
                 out.font_weight = match value.as_str() {
@@ -383,6 +393,9 @@ fn render_node(
             }
             if let Some(fw) = parsed.font_weight {
                 el = el.font_weight(fw);
+            }
+            if let Some(family) = &parsed.font_family {
+                el = el.font_family(family.clone());
             }
             if let Some(br) = parsed.border_radius {
                 el = el.rounded(px(br));

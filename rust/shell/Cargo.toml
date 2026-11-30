@@ -30,6 +30,7 @@ cpal = "0.15"
 base64 = "0.22"
 smallvec = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+oxifont-webfont = { version = "0.2.2", features = ["woff2"] }
 lz4_flex = "0.11"
 browserhost-rs = { path = "../browserhost-rs" }
 tokio = { version = "1", features = ["rt-multi-thread"] }

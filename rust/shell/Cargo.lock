@@ -6086,6 +6086,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxiarc-brotli"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96b763cc6de0aa27860546559d1a439528aca2899dfd4b9e2d01016542d5cbf9"
+dependencies = [
+ "oxiarc-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxiarc-core"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7105e98c1e12eb2d8a4e003419455b13747f5b31d02740f451f5413491d1cf84"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxifont-core"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d8b97056baf721a6847472ff76ad8bfc663fe726b881fcfc6ae186e3b6af51ac"
+
+[[package]]
+name = "oxifont-parser"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "471ea7149995ca868f8ccfeadb163dd814020a7958f53b2196a82e5a42ac27b7"
+dependencies = [
+ "oxifont-core",
+ "ttf-parser",
+]
+
+[[package]]
+name = "oxifont-webfont"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "034cb9fb132410c466252d3a1c9bacb6abca2d48195293715e3cbffc57f8a308"
+dependencies = [
+ "oxiarc-brotli",
+ "oxifont-parser",
+]
+
+[[package]]
 name = "pango"
 version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8240,6 +8285,7 @@ dependencies = [
  "libc",
  "lz4_flex",
  "objc",
+ "oxifont-webfont",
  "productanalytics-rs",
  "raw-window-handle",
  "serde",

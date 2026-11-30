@@ -731,3 +731,30 @@ pub fn serialize_layer_html(layers: &serde_json::Value, layer_id: &str) -> Strin
     render(nodes, layer_id, &mut out);
     out
 }
+
+/// The ordered sibling list containing `layer_id` (a parent's children or
+/// the forest roots), as (siblings, index_of_layer).
+pub fn layer_siblings(layers: &serde_json::Value, layer_id: &str) -> Option<(Vec<String>, usize)> {
+    let nodes = layers.get("nodes")?.as_array()?;
+    for n in nodes {
+        if let Some(children) = n.get("children").and_then(serde_json::Value::as_array) {
+            let ids: Vec<String> = children
+                .iter()
+                .filter_map(|c| c.as_str().map(str::to_string))
+                .collect();
+            if let Some(pos) = ids.iter().position(|c| c == layer_id) {
+                return Some((ids, pos));
+            }
+        }
+    }
+    let roots: Vec<String> = layers
+        .get("roots")?
+        .as_array()?
+        .iter()
+        .filter_map(|c| c.as_str().map(str::to_string))
+        .collect();
+    roots
+        .iter()
+        .position(|r| r == layer_id)
+        .map(|pos| (roots, pos))
+}

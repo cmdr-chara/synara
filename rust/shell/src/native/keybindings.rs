@@ -639,6 +639,43 @@ impl Native {
                             return;
                         }
                     }
+                    "]" | "[" if !shift => {
+                        // Paper: ] brings forward, [ sends backward — reorder
+                        // the layer among its siblings with a move op.
+                        if let (Some(lid), Some((wid, pid, fid))) =
+                            (self.canvas_layer_sel.clone(), self.canvas_ids())
+                        {
+                            if let Some(layers) = self.canvas_frame_layers(&fid) {
+                                if let Some((sibs, pos)) =
+                                    super::canvas_render::layer_siblings(&layers, &lid)
+                                {
+                                    let forward = key == "]";
+                                    // forward: place before the sibling two
+                                    // slots ahead (i.e. after the next one);
+                                    // backward: before the previous sibling.
+                                    // backward at the top already: nothing to do
+                                    let before_id = if forward {
+                                        sibs.get(pos + 2).cloned()
+                                    } else {
+                                        sibs.get(pos.wrapping_sub(1)).cloned()
+                                    };
+                                    let movable = forward || pos > 0;
+                                    if movable {
+                                        let parent = super::canvas_render::layer_parent(&layers, &lid);
+                                        let op = json!({
+                                            "type": "move",
+                                            "nodeId": lid,
+                                            "parentId": parent,
+                                            "beforeId": before_id,
+                                        });
+                                        self.edit_canvas_layer(wid, pid, fid, op, cx);
+                                        cx.notify();
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     "enter" | "return" if !shift => {
                         // Paper hierarchy navigation: Enter selects the first
                         // child of the current layer.

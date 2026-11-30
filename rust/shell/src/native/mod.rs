@@ -1389,6 +1389,8 @@ pub struct Native {
     dev_cmd: Entity<InputState>,
     runtime_mode: &'static str,
     chats_collapsed: bool,
+    /// Thread ids whose agent-created children are folded away in the sidebar.
+    collapsed_threads: std::collections::HashSet<String>,
     /// "Show more" paging per sidebar list (upstream THREAD_PREVIEW_PAGE_SIZE=5):
     /// number of extra revealed pages, keyed by project id ("chats" for the
     /// Chats group, "pinned" for the Pinned section).
@@ -3563,6 +3565,7 @@ impl Native {
                 dev_cmd: cx.new(|cx| InputState::new(window, cx).placeholder("Dev server command")),
                 runtime_mode: "full-access",
                 chats_collapsed: true,
+                collapsed_threads: std::collections::HashSet::new(),
                 preview_pages: std::collections::HashMap::new(),
                 collapsed_projects: std::collections::HashSet::new(),
                 view_settings: false,
@@ -6266,6 +6269,12 @@ pub fn native_hydrate_settings(this: &mut Native, cx: &mut Context<Native>) {
     }
     if let Some(m) = get(&su, "coachmarks").as_object() {
         this.coachmarks_seen = m.keys().cloned().collect();
+    }
+    if let Some(ids) = get(&su, "collapsedThreadIds").as_array() {
+        this.collapsed_threads = ids
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+            .collect();
     }
     if let Some(m) = get(&su, "featureFlags").as_object() {
         const FF_KEYS: [&str; 3] = [

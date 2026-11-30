@@ -1052,6 +1052,11 @@ impl Native {
                 "show-debug-task-banner": self.feature_flags[2],
             },
             "whatsNewLastSeenVersion": self.wn_seen.clone(),
+            "collapsedThreadIds": self
+                .collapsed_threads
+                .iter()
+                .cloned()
+                .collect::<Vec<String>>(),
         });
         if let Some(obj) =
             get_mut(&mut self.settings_data, "settings").and_then(|s| s.as_object_mut())

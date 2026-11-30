@@ -270,6 +270,8 @@ impl Native {
                           pinned: &[String],
                           selected: Option<&str>,
                           indent: f32,
+                          child_count: usize,
+                          children_collapsed: bool,
                           cx: &mut Context<Self>|
          -> Stateful<Div> {
             let tid = str_at(thread, "id").to_string();
@@ -290,6 +292,37 @@ impl Native {
                 .items_center()
                 .cursor_pointer()
                 .rounded(px(6.))
+                .when(child_count > 0, |row| {
+                    let tid_chev = tid.clone();
+                    row.child(
+                        div()
+                            .id(ElementId::Name(format!("chev-{tid_chev}").into()))
+                            .size(px(14.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .hover(|d| d.bg(theme.muted.opacity(0.35)))
+                            .child(
+                                svg_icon(if children_collapsed {
+                                    icons::CHEVRON_RIGHT
+                                } else {
+                                    icons::CHEVRON_DOWN
+                                })
+                                .size(px(10.))
+                                .text_color(theme.muted_foreground),
+                            )
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                cx.stop_propagation();
+                                if !this.collapsed_threads.remove(&tid_chev) {
+                                    this.collapsed_threads.insert(tid_chev.clone());
+                                }
+                                this.persist_sidebar_ui(cx);
+                                cx.notify();
+                            })),
+                    )
+                })
                 .child(
                     svg_icon(provider_icon)
                         .size(px(14.))
@@ -544,6 +577,8 @@ impl Native {
                     &pinned_ids,
                     selected_tid.as_deref(),
                     8.,
+                    0,
+                    false,
                     cx,
                 ));
             }
@@ -777,13 +812,19 @@ impl Native {
             }
             let pages = *self.preview_pages.get(&pid_key).unwrap_or(&0) as usize;
             let visible = 5 + pages * 5;
-            for thread in kids.iter().take(visible) {
+            // Upstream nestAgentCreatedThreadEntries: agent-created children
+            // sit indented under the thread that created them.
+            let detached: std::collections::HashSet<String> = pinned_ids.iter().cloned().collect();
+            let nested = super::threads::nest_agent_created(&kids, &self.collapsed_threads, &detached);
+            for (idx, depth, child_count, collapsed) in nested.iter().take(visible) {
                 sidebar = sidebar.child(thread_row(
-                    thread,
+                    &kids[*idx],
                     &theme,
                     &pinned_ids,
                     selected_tid.as_deref(),
-                    34.,
+                    34. + (*depth as f32) * 14.,
+                    *child_count,
+                    *collapsed,
                     cx,
                 ));
             }
@@ -883,13 +924,17 @@ impl Native {
         {
             let pages = *self.preview_pages.get("chats").unwrap_or(&0) as usize;
             let visible = 5 + pages * 5;
-            for thread in chat_threads.iter().take(visible) {
+            let detached: std::collections::HashSet<String> = pinned_ids.iter().cloned().collect();
+            let nested = super::threads::nest_agent_created(&chat_threads, &self.collapsed_threads, &detached);
+            for (idx, depth, child_count, collapsed) in nested.iter().take(visible) {
                 sidebar = sidebar.child(thread_row(
-                    thread,
+                    &chat_threads[*idx],
                     &theme,
                     &pinned_ids,
                     selected_tid.as_deref(),
-                    8.,
+                    8. + (*depth as f32) * 14.,
+                    *child_count,
+                    *collapsed,
                     cx,
                 ));
             }

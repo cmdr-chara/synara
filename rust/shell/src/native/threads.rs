@@ -684,3 +684,171 @@ impl Native {
         cx.notify();
     }
 }
+
+
+/// Port of upstream `nestAgentCreatedThreadEntries` (Sidebar.logic.ts): reorder
+/// a project's threads depth-first so agent-created children (creationSource
+/// "synara_mcp" with a sourceThreadId in the same project) sit directly under
+/// the thread that created them. Pinned threads are detached (stay top-level);
+/// collapsed parents hide their whole subtree; cycles degrade to top-level.
+///
+/// Returns rows as (thread index in the input, depth, direct child count,
+/// children-collapsed) in render order.
+pub(super) fn nest_agent_created(
+    threads: &[serde_json::Value],
+    collapsed: &std::collections::HashSet<String>,
+    detached: &std::collections::HashSet<String>,
+) -> Vec<(usize, usize, usize, bool)> {
+    fn is_agent_child(t: &serde_json::Value) -> bool {
+        str_at(t, "creationSource") == "synara_mcp"
+            && !str_at(t, "sourceThreadId").is_empty()
+            && str_at(t, "sourceThreadId") != str_at(t, "id")
+    }
+    let project_of: std::collections::HashMap<String, String> = threads
+        .iter()
+        .map(|t| (str_at(t, "id").to_string(), str_at(t, "projectId").to_string()))
+        .collect();
+    let mut children_of: std::collections::HashMap<String, Vec<usize>> =
+        std::collections::HashMap::new();
+    let mut roots: Vec<usize> = Vec::new();
+    for (idx, t) in threads.iter().enumerate() {
+        let id = str_at(t, "id").to_string();
+        let parent = str_at(t, "sourceThreadId").to_string();
+        let same_project = project_of
+            .get(&parent)
+            .map(|p| p == &str_at(t, "projectId").to_string())
+            .unwrap_or(false);
+        if is_agent_child(t) && same_project && !detached.contains(&id) {
+            children_of.entry(parent).or_default().push(idx);
+        } else {
+            roots.push(idx);
+        }
+    }
+    let mut out: Vec<(usize, usize, usize, bool)> = Vec::new();
+    let mut visited: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    fn mark_hidden(
+        idx: usize,
+        children_of: &std::collections::HashMap<String, Vec<usize>>,
+        threads: &[serde_json::Value],
+        visited: &mut std::collections::HashSet<usize>,
+    ) {
+        if !visited.insert(idx) {
+            return;
+        }
+        let id = str_at(&threads[idx], "id").to_string();
+        if let Some(kids) = children_of.get(&id) {
+            for &c in kids {
+                mark_hidden(c, children_of, threads, visited);
+            }
+        }
+    }
+    fn visit(
+        idx: usize,
+        depth: usize,
+        children_of: &std::collections::HashMap<String, Vec<usize>>,
+        threads: &[serde_json::Value],
+        collapsed: &std::collections::HashSet<String>,
+        visited: &mut std::collections::HashSet<usize>,
+        out: &mut Vec<(usize, usize, usize, bool)>,
+    ) {
+        if !visited.insert(idx) {
+            return;
+        }
+        let id = str_at(&threads[idx], "id").to_string();
+        let kids: Vec<usize> = children_of.get(&id).cloned().unwrap_or_default();
+        let is_collapsed = !kids.is_empty() && collapsed.contains(&id);
+        out.push((idx, depth, kids.len(), is_collapsed));
+        if is_collapsed {
+            for &c in &kids {
+                mark_hidden(c, children_of, threads, visited);
+            }
+            return;
+        }
+        for &c in &kids {
+            visit(c, depth + 1, children_of, threads, collapsed, visited, out);
+        }
+    }
+    for &r in &roots {
+        visit(r, 0, &children_of, threads, collapsed, &mut visited, &mut out);
+    }
+    // Cycles (A<->B) have no root; surface unvisited threads at top level.
+    for idx in 0..threads.len() {
+        visit(idx, 0, &children_of, threads, collapsed, &mut visited, &mut out);
+    }
+    out
+}
+
+#[cfg(test)]
+mod nesting_tests {
+    use super::nest_agent_created;
+    use serde_json::json;
+
+    fn thread(id: &str, parent: Option<&str>, source: &str) -> serde_json::Value {
+        json!({
+            "id": id,
+            "projectId": "p1",
+            "sourceThreadId": parent,
+            "creationSource": source,
+        })
+    }
+
+    #[test]
+    fn children_nest_under_parent_depth_first() {
+        let threads = vec![
+            thread("c1", Some("a"), "synara_mcp"),
+            thread("a", None, ""),
+            thread("g1", Some("c1"), "synara_mcp"),
+            thread("b", None, ""),
+        ];
+        let rows = nest_agent_created(&threads, &Default::default(), &Default::default());
+        let order: Vec<(usize, usize)> = rows.iter().map(|r| (r.0, r.1)).collect();
+        // a(1) -> c1(0) -> g1(2), then b(3)
+        assert_eq!(order, vec![(1, 0), (0, 1), (2, 2), (3, 0)]);
+        assert_eq!(rows[0].2, 1); // a has one direct child
+    }
+
+    #[test]
+    fn collapsed_parent_hides_subtree() {
+        let threads = vec![
+            thread("a", None, ""),
+            thread("c1", Some("a"), "synara_mcp"),
+            thread("g1", Some("c1"), "synara_mcp"),
+        ];
+        let collapsed: std::collections::HashSet<String> = ["a".to_string()].into_iter().collect();
+        let rows = nest_agent_created(&threads, &collapsed, &Default::default());
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].3);
+    }
+
+    #[test]
+    fn pinned_child_stays_top_level() {
+        let threads = vec![
+            thread("a", None, ""),
+            thread("c1", Some("a"), "synara_mcp"),
+        ];
+        let detached: std::collections::HashSet<String> = ["c1".to_string()].into_iter().collect();
+        let rows = nest_agent_created(&threads, &Default::default(), &detached);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r.1 == 0));
+    }
+
+    #[test]
+    fn non_agent_children_do_not_nest() {
+        let threads = vec![
+            thread("a", None, ""),
+            thread("c1", Some("a"), "user"),
+        ];
+        let rows = nest_agent_created(&threads, &Default::default(), &Default::default());
+        assert!(rows.iter().all(|r| r.1 == 0));
+    }
+
+    #[test]
+    fn cycles_surface_at_top_level() {
+        let threads = vec![
+            thread("a", Some("b"), "synara_mcp"),
+            thread("b", Some("a"), "synara_mcp"),
+        ];
+        let rows = nest_agent_created(&threads, &Default::default(), &Default::default());
+        assert_eq!(rows.len(), 2);
+    }
+}

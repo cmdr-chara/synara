@@ -24,6 +24,7 @@ pub fn handles(tag: &str) -> bool {
     matches!(
         tag,
         "canvas.create"
+            | "canvas.renderFrame"
             | "canvas.list"
             | "canvas.get"
             | "canvas.update"
@@ -1111,6 +1112,53 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
                 store.insert(thread_id.to_string(), entry);
             }
             Ok(json!({}))
+        }
+        "canvas.renderFrame" => {
+            // Native export path: upstream rasterizes the DOM in the client;
+            // the port renders server-side with the same subset the GPUI
+            // shell draws, so the PNG matches what the user sees.
+            let work_id = payload
+                .get("workId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.renderFrame missing workId"))?;
+            let page_id = payload
+                .get("pageId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.renderFrame missing pageId"))?;
+            let scale = payload.get("scale").and_then(Value::as_f64).unwrap_or(2.0) as f32;
+            let work = load_work(work_id)?;
+            let page = work
+                .pages
+                .iter()
+                .find(|p| p.id == page_id)
+                .ok_or_else(|| err("Canvas page not found."))?;
+            let (png, width, height) = if let Some(frame_id) =
+                payload.get("frameId").and_then(Value::as_str)
+            {
+                let frame = page
+                    .frames
+                    .iter()
+                    .find(|f| f.id == frame_id)
+                    .ok_or_else(|| err("Canvas frame not found."))?;
+                crate::design_canvas_raster::rasterize_frame(
+                    frame,
+                    &work.assets,
+                    scale,
+                    2048,
+                    payload.get("layerId").and_then(Value::as_str),
+                )
+                .map_err(|e| err(e))?
+            } else {
+                crate::design_canvas_raster::rasterize_page(page, &work.assets, scale, 2048)
+                    .map_err(|e| err(e))?
+            };
+            use base64::Engine as _;
+            Ok(json!({
+                "png": base64::engine::general_purpose::STANDARD.encode(&png),
+                "width": width,
+                "height": height,
+                "mimeType": "image/png",
+            }))
         }
         "canvas.submitRender" => {
             // Editor clients answer agent screenshot requests; the native

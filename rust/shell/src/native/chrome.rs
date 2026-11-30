@@ -1110,7 +1110,33 @@ impl Native {
                                     .child(row("Frame", str_at(frame, "title").to_string()))
                                     .child(row("Position", format!("{fx:.0}, {fy:.0}")))
                                     .child(row("Size", format!("{fw:.0} × {fh:.0}")))
-                                    .child(row("Layers", format!("{node_count}")));
+                                    .child(row("Layers", format!("{node_count}")))
+                                    .child({
+                                        let wid_ex = str_at(&work, "id").to_string();
+                                        let pid_ex = str_at(page, "id").to_string();
+                                        let fid_ex = str_at(frame, "id").to_string();
+                                        let title_ex = str_at(frame, "title").to_string();
+                                        div()
+                                            .id(gpui::ElementId::Name("frame-export".into()))
+                                            .cursor_pointer()
+                                            .mt_1()
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded_sm()
+                                            .bg(theme.accent)
+                                            .text_color(theme.accent_foreground)
+                                            .text_size(px(11.))
+                                            .child("Export PNG")
+                                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                                this.export_canvas_frame(
+                                                    wid_ex.clone(),
+                                                    pid_ex.clone(),
+                                                    fid_ex.clone(),
+                                                    title_ex.clone(),
+                                                    cx,
+                                                );
+                                            }))
+                                    });
                             // Layer tree: one row per node, indented by depth;
                             // clicking a row selects the layer for inspection.
                             let mut tree_rows: Vec<(String, usize, String, bool)> = Vec::new();

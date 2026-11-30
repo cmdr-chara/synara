@@ -756,6 +756,61 @@ impl Native {
     }
 
     /// Reply to a comment thread as the user, then reload the work.
+    /// Export one canvas frame as a PNG through the backend rasterizer and
+    /// save it to ~/Downloads, then reveal it in Finder.
+    pub(super) fn export_canvas_frame(
+        &mut self,
+        work_id: String,
+        page_id: String,
+        frame_id: String,
+        title: String,
+        cx: &mut Context<Self>,
+    ) {
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let c2 = cell.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&c2) })
+                .await;
+            if let Some(client) = client {
+                let payload = json!({
+                    "workId": work_id,
+                    "pageId": page_id,
+                    "frameId": frame_id,
+                    "scale": 2,
+                });
+                if let Some(result) = client.call("canvas.renderFrame", payload) {
+                    if let Some(png_b64) = result.get("png").and_then(Value::as_str) {
+                        use base64::Engine as _;
+                        if let Ok(png) = base64::engine::general_purpose::STANDARD.decode(png_b64)
+                        {
+                            let safe: String = title
+                                .chars()
+                                .map(|c| if c.is_alphanumeric() || c == '-' { c } else { '-' })
+                                .collect();
+                            let name = format!("synara-{safe}@2x.png");
+                            let dir = std::env::var("HOME")
+                                .map(std::path::PathBuf::from)
+                                .unwrap_or_else(|_| std::path::PathBuf::from("/tmp"))
+                                .join("Downloads");
+                            let path = dir.join(&name);
+                            if std::fs::write(&path, &png).is_ok() {
+                                let _ = std::process::Command::new("open")
+                                    .arg("-R")
+                                    .arg(&path)
+                                    .spawn();
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = this;
+            anyhow::Ok(())
+        })
+        .detach();
+    }
+
     pub(super) fn edit_canvas_layer(
         &mut self,
         work_id: String,

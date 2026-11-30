@@ -2290,6 +2290,264 @@ fn acp_usage_snapshot(update: &Value) -> Option<Value> {
     Some(usage)
 }
 
+/// ACP `cost` is a patch field: an object replaces the cumulative session
+/// cost, explicit null clears it, and omission keeps the last reported value.
+fn apply_acp_cost_patch(usage: &mut Value, update: &Value, previous: Option<&Value>) {
+    if update
+        .as_object()
+        .is_some_and(|object| object.contains_key("cost"))
+    {
+        match update.get("cost") {
+            Some(cost) if cost.is_object() => {
+                if let (Some(amount), Some(currency)) = (
+                    cost.get("amount").and_then(Value::as_f64),
+                    cost.get("currency").and_then(Value::as_str),
+                ) {
+                    usage["costAmount"] = json!(amount);
+                    usage["costCurrency"] = json!(currency);
+                }
+            }
+            Some(_) => {
+                if let Some(object) = usage.as_object_mut() {
+                    object.remove("costAmount");
+                    object.remove("costCurrency");
+                }
+            }
+            None => {}
+        }
+    } else if let Some(previous) = previous {
+        for key in ["costAmount", "costCurrency"] {
+            if let Some(value) = previous.get(key) {
+                usage[key] = value.clone();
+            }
+        }
+    }
+}
+
+fn acp_total_cost_usd(usage: Option<&Value>) -> Value {
+    usage
+        .filter(|usage| {
+            usage
+                .get("costCurrency")
+                .and_then(Value::as_str)
+                .is_some_and(|currency| currency.eq_ignore_ascii_case("USD"))
+        })
+        .and_then(|usage| usage.get("costAmount").cloned())
+        .unwrap_or(Value::Null)
+}
+
+/// Normalize the ACP end-turn token object into Synara's per-model accounting
+/// shape. Antigravity reports these counters for the completed prompt turn;
+/// cache fields use the ACP names rather than Claude's names on the wire.
+fn acp_prompt_model_usage(usage: &Value, model: &str) -> Option<Value> {
+    let object = usage.as_object()?;
+    let required = ["totalTokens", "inputTokens", "outputTokens"];
+    if required
+        .iter()
+        .any(|key| object.get(*key).and_then(Value::as_u64).is_none())
+    {
+        return None;
+    }
+    let mut row = serde_json::Map::new();
+    for key in required {
+        row.insert(
+            key.to_string(),
+            object.get(key).cloned().unwrap_or(Value::Null),
+        );
+    }
+    for (acp_key, synara_key) in [
+        ("cachedReadTokens", "cacheReadInputTokens"),
+        ("cachedWriteTokens", "cacheCreationInputTokens"),
+        ("thoughtTokens", "thoughtTokens"),
+    ] {
+        if let Some(value) = object.get(acp_key).filter(|value| value.is_u64()) {
+            row.insert(synara_key.to_string(), value.clone());
+        }
+    }
+    let model = if model.trim().is_empty() {
+        "antigravity"
+    } else {
+        model
+    };
+    Some(json!({model: Value::Object(row)}))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct AntigravityUsageFailure {
+    message: String,
+    code: String,
+    reset_at: Option<String>,
+}
+
+fn antigravity_conversation_db(session_id: &str) -> Option<PathBuf> {
+    if session_id.is_empty()
+        || !session_id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+    {
+        return None;
+    }
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))?;
+    let gemini = home.join(".gemini");
+    let file = format!("{session_id}.db");
+    let cli_root = gemini.join("antigravity-cli");
+    let candidates = [
+        // agy 1.5.15+ keeps CLI conversations directly below its profile.
+        cli_root.join("conversations").join(&file),
+        // Older ACP runtimes used a nested antigravity-acp store; the standalone
+        // registry server used the same layout directly below ~/.gemini.
+        cli_root
+            .join("antigravity-acp")
+            .join("conversations")
+            .join(&file),
+        gemini
+            .join("antigravity-acp")
+            .join("conversations")
+            .join(&file),
+    ];
+    // Never follow a session-file link: another conversation's error step is
+    // not evidence for this turn. Parent links are the user's own profile
+    // layout; the session database itself must be a regular file.
+    let valid = |path: &PathBuf| match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta.file_type().is_file() && !meta.file_type().is_symlink(),
+        Err(_) => true,
+    };
+    candidates
+        .iter()
+        .find(|path| path.exists() && valid(path))
+        .cloned()
+        .or_else(|| candidates.first().filter(|path| valid(path)).cloned())
+}
+
+fn antigravity_step_index(path: &PathBuf) -> Option<i64> {
+    if !path.exists() {
+        return Some(-1);
+    }
+    let conn =
+        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    conn.execute_batch("PRAGMA busy_timeout = 100;").ok()?;
+    let has_steps: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='steps')",
+            [],
+            |row| row.get(0),
+        )
+        .ok()?;
+    if !has_steps {
+        return Some(-1);
+    }
+    conn.query_row("SELECT COALESCE(max(idx), -1) FROM steps", [], |row| {
+        row.get(0)
+    })
+    .ok()
+}
+
+fn antigravity_error_text_after(path: &PathBuf, start_index: i64) -> Option<String> {
+    if !path.is_file() {
+        return None;
+    }
+    let conn =
+        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    conn.execute_batch("PRAGMA busy_timeout = 100;").ok()?;
+    let row = conn
+        .query_row(
+            "SELECT step_type, substr(step_payload, 1, 16384) FROM steps \
+             WHERE idx > ?1 ORDER BY idx DESC LIMIT 1",
+            params![start_index],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)),
+        )
+        .ok()?;
+    // CORTEX_STEP_TYPE_ERROR_MESSAGE. Antigravity reports upstream provider
+    // failures as assistant warning text plus end_turn over ACP, so the final
+    // native step is the only trustworthy machine evidence.
+    (row.0 == 17).then(|| String::from_utf8_lossy(&row.1).into_owned())
+}
+
+fn go_duration_ms(text: &str) -> f64 {
+    let part = regex::Regex::new(r"(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|h|m|s)").unwrap();
+    part.captures_iter(text)
+        .filter_map(|capture| {
+            let amount = capture.get(1)?.as_str().parse::<f64>().ok()?;
+            let factor = match capture.get(2)?.as_str() {
+                "ns" => 1e-6,
+                "us" | "µs" | "μs" => 1e-3,
+                "ms" => 1.0,
+                "s" => 1_000.0,
+                "m" => 60_000.0,
+                "h" => 3_600_000.0,
+                _ => 0.0,
+            };
+            Some(amount * factor)
+        })
+        .sum()
+}
+
+fn antigravity_reset_at(text: &str, now_ms: i64) -> Option<String> {
+    let timestamp_re = regex::Regex::new(r"\bquotaResetTimeStamp:([^\s\]]+)").unwrap();
+    if let Some(timestamp) = timestamp_re
+        .captures(text)
+        .and_then(|capture| capture.get(1))
+        .map(|capture| capture.as_str())
+    {
+        if crate::orchestration_engine::iso_ms(timestamp).is_some() {
+            return Some(timestamp.to_string());
+        }
+    }
+    let delay_re = regex::Regex::new(
+        r"(?:\bquotaResetDelay:|\bretryDelay:|\bResets in )((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)",
+    )
+    .unwrap();
+    let delay = delay_re
+        .captures(text)
+        .and_then(|capture| capture.get(1))
+        .map(|capture| capture.as_str())?;
+    let delay_ms = go_duration_ms(delay);
+    (delay_ms > 0.0).then(|| crate::claude_monitor::iso_from_ms(now_ms + delay_ms.round() as i64))
+}
+
+fn antigravity_usage_failure(
+    stop_reason: &str,
+    error_text: Option<&str>,
+    now_ms: i64,
+) -> Option<AntigravityUsageFailure> {
+    if stop_reason == "refusal" {
+        return Some(AntigravityUsageFailure {
+            message: "You have reached your Antigravity quota for this period.".to_string(),
+            code: "QUOTA_EXHAUSTED".to_string(),
+            reset_at: error_text.and_then(|text| antigravity_reset_at(text, now_ms)),
+        });
+    }
+    let text = error_text?;
+    let quota =
+        text.contains("reason:QUOTA_EXHAUSTED") || text.contains("Individual quota reached");
+    let rate_limited = quota
+        || text.contains("RESOURCE_EXHAUSTED")
+        || text.contains("RATE_LIMIT_EXCEEDED")
+        || text.contains("Error 429")
+        || text.contains("(code 429)");
+    if !rate_limited {
+        return None;
+    }
+    let message_re = regex::Regex::new(r"Message: ([\s\S]*?), Status:").unwrap();
+    let message = if quota {
+        "You have reached your Antigravity quota for this period.".to_string()
+    } else {
+        message_re
+            .captures(text)
+            .and_then(|capture| capture.get(1))
+            .map(|capture| capture.as_str().trim().to_string())
+            .filter(|message| !message.is_empty())
+            .unwrap_or_else(|| "Antigravity rate limit reached.".to_string())
+    };
+    Some(AntigravityUsageFailure {
+        message,
+        code: "RESOURCE_EXHAUSTED".to_string(),
+        reset_at: antigravity_reset_at(text, now_ms),
+    })
+}
+
 /// Called after a `thread.turn-start-requested` event is committed for an
 /// ACP-capable provider thread. Spawns the runner thread that drives the session.
 pub fn start_turn(
@@ -3235,6 +3493,10 @@ fn local_auto_gate_provider(provider: &str) -> bool {
     )
 }
 
+fn native_auto_acp_provider(provider: &str) -> bool {
+    devin_acp_provider(provider) || provider == "antigravity"
+}
+
 fn resolve_acp_mode(
     provider: &str,
     mode_state: &Value,
@@ -3243,9 +3505,9 @@ fn resolve_acp_mode(
     auto_engine: &str,
 ) -> Result<Option<String>, String> {
     let local_auto = auto_engine == "local" && local_auto_gate_provider(provider);
-    if runtime_mode == "auto" && !devin_acp_provider(provider) && !local_auto {
+    if runtime_mode == "auto" && !native_auto_acp_provider(provider) && !local_auto {
         return Err(format!(
-            "Provider \"{provider}\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code and Devin."
+            "Provider \"{provider}\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code, Devin and Antigravity."
         ));
     }
     let modes = mode_state
@@ -3262,12 +3524,10 @@ fn resolve_acp_mode(
         || (devin_acp_provider(provider) && runtime_mode == "auto" && !local_auto);
     let required_by = if interaction_mode == "plan" {
         Some("plan interaction mode")
+    } else if runtime_mode == "auto" {
+        Some("runtime mode \"auto\"")
     } else if supervised {
-        Some(if runtime_mode == "auto" {
-            "runtime mode \"auto\""
-        } else {
-            "runtime mode \"approval-required\""
-        })
+        Some("runtime mode \"approval-required\"")
     } else {
         None
     };
@@ -3288,6 +3548,21 @@ fn resolve_acp_mode(
         acp_mode_matches(&modes, &["accept-edits", "code"], false)
             .or_else(|| acp_mode_matches(&modes, &["smart"], false))
             .or_else(|| acp_mode_matches(&modes, &["accept-edits", "code"], true))
+    } else if provider == "antigravity" && runtime_mode == "auto" {
+        // agy 1.5.4+ exposes its own reviewed Auto mode over ACP. Enterprise
+        // accounts can omit it; in that case degrade to supervised Default,
+        // never to accept-edits or an unrestricted mode.
+        acp_mode_matches(&modes, &["auto"], false)
+            .or_else(|| acp_mode_matches(&modes, &["default", "request-review"], false))
+    } else if provider == "antigravity"
+        && matches!(runtime_mode, "approval-required" | "full-access")
+    {
+        // Antigravity Default is the only mode that reliably forwards permission
+        // requests to the client. approval-required needs those prompts; full-access
+        // needs them too because Synara — not agy — is the layer that auto-approves
+        // them. Newer agy versions may otherwise start in native Auto and decide
+        // before Synara sees the request.
+        acp_mode_matches(&modes, &["default", "request-review"], false)
     } else if supervised {
         // Devin's Smart mode is its native reviewer. Falling back to Accept
         // Edits or Ask Everytime only adds prompts; never fall through to bypass.
@@ -3570,6 +3845,8 @@ fn run_turn(
     };
 
     let mut session_id_out = String::new();
+    let mut antigravity_log_baseline: Option<(PathBuf, i64)> = None;
+    let mut prompt_response_usage = Value::Null;
     let result = (|| -> Result<String, WsErr> {
         let session_id = if let Some(sid) = reused_session_id.clone() {
             // The parked process already completed initialize/authenticate
@@ -3796,6 +4073,10 @@ fn run_turn(
         if prompt_parts.is_empty() {
             return Err(err("turn requires non-empty text or attachments"));
         }
+        if provider == "antigravity" {
+            antigravity_log_baseline = antigravity_conversation_db(&session_id)
+                .and_then(|path| antigravity_step_index(&path).map(|index| (path, index)));
+        }
         let result = rpc.call_streaming(
             "session/prompt",
             json!({
@@ -3889,8 +4170,10 @@ fn run_turn(
                         }
                     }
                     "usage_update" => {
-                        if let Some(usage) = acp_usage_snapshot(&update) {
+                        if let Some(mut usage) = acp_usage_snapshot(&update) {
                             if let Ok(mut map) = TURN_USAGE.lock() {
+                                let previous = map.get(&t_id).cloned();
+                                apply_acp_cost_patch(&mut usage, &update, previous.as_ref());
                                 map.insert(t_id.clone(), usage.clone());
                             }
                             if let Ok(c) = open_state_rw() {
@@ -4007,6 +4290,7 @@ fn run_turn(
                 eprintln!("acp_runner: final settle failed: {}", e.0);
             }
         }
+        prompt_response_usage = result.get("usage").cloned().unwrap_or(Value::Null);
         Ok(result
             .get("stopReason")
             .and_then(Value::as_str)
@@ -4021,6 +4305,21 @@ fn run_turn(
         map.remove(thread_id);
     }
     let cancelled_flag = cancelled.load(Ordering::SeqCst);
+    let antigravity_failure = if provider == "antigravity" {
+        result.as_ref().ok().and_then(|reason| {
+            let error_text = antigravity_log_baseline.as_ref().and_then(|(_, index)| {
+                antigravity_conversation_db(&session_id_out)
+                    .and_then(|path| antigravity_error_text_after(&path, *index))
+            });
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis() as i64)
+                .unwrap_or(0);
+            antigravity_usage_failure(reason, error_text.as_deref(), now_ms)
+        })
+    } else {
+        None
+    };
 
     // Park the live process for the next turn when the prompt completed
     // normally: upstream keeps one authenticated agent process per session
@@ -4065,35 +4364,70 @@ fn run_turn(
         .lock()
         .ok()
         .and_then(|mut map| map.remove(&turn_id));
+    let prompt_model_usage = if provider == "antigravity" {
+        acp_prompt_model_usage(
+            &prompt_response_usage,
+            selected_model.as_deref().unwrap_or(""),
+        )
+    } else {
+        None
+    };
+    let activity_usage = if captured_usage.is_some() || prompt_model_usage.is_some() {
+        Some(json!({
+            "usage": captured_usage.clone().unwrap_or(Value::Null),
+            "modelUsage": prompt_model_usage.clone().unwrap_or(Value::Null),
+            "totalCostUsd": acp_total_cost_usd(captured_usage.as_ref()),
+        }))
+    } else {
+        None
+    };
     match result {
         Ok(reason) => {
             let interrupted = cancelled_flag || reason == "cancelled";
+            let usage_failure = if interrupted {
+                None
+            } else {
+                antigravity_failure.as_ref()
+            };
             let state = if interrupted {
                 "interrupted"
+            } else if usage_failure.is_some() {
+                "error"
             } else {
                 "completed"
             };
-            let status = if interrupted { "interrupted" } else { "ready" };
+            let status = if interrupted {
+                "interrupted"
+            } else if usage_failure.is_some() {
+                "error"
+            } else {
+                "ready"
+            };
+            let error_message =
+                usage_failure.map(|failure| format!("{} ({})", failure.message, failure.code));
             crate::claude_runner::write_turn_completed_activity(
                 &conn,
                 thread_id,
                 &turn_id,
                 state,
                 provider,
-                captured_usage
-                    .as_ref()
-                    .map(|u| {
-                        json!({
-                            "usage": u,
-                            "modelUsage": Value::Null,
-                            "totalCostUsd": Value::Null,
-                        })
-                    })
-                    .as_ref(),
-                None,
+                activity_usage.as_ref(),
+                error_message.as_deref(),
             );
             set_turn_state(&conn, thread_id, &turn_id, state, true)?;
-            set_session(&conn, thread_id, status, Some(""), None, None)?;
+            if let Some(reset_at) = usage_failure.and_then(|failure| failure.reset_at.as_deref()) {
+                crate::usage_limit::schedule_detected_recovery(
+                    &conn, thread_id, &turn_id, provider, reset_at,
+                );
+            }
+            set_session(
+                &conn,
+                thread_id,
+                status,
+                Some(""),
+                error_message.as_deref(),
+                None,
+            )?;
             session_set_event(
                 &conn,
                 thread_id,
@@ -4103,11 +4437,13 @@ fn run_turn(
                     "providerName": provider,
                     "activeTurnId": null,
                     "runtimeMode": turn_runtime_mode,
-                    "lastError": null,
+                    "lastError": error_message,
                     "updatedAt": iso_now_ms(),
                 }),
             )?;
-            crate::orchestration_engine::continue_queued_turn(thread_id);
+            if usage_failure.is_none() {
+                crate::orchestration_engine::continue_queued_turn(thread_id);
+            }
             Ok(())
         }
         Err(e) => {
@@ -4122,16 +4458,7 @@ fn run_turn(
                 &turn_id,
                 state,
                 provider,
-                captured_usage
-                    .as_ref()
-                    .map(|u| {
-                        json!({
-                            "usage": u,
-                            "modelUsage": Value::Null,
-                            "totalCostUsd": Value::Null,
-                        })
-                    })
-                    .as_ref(),
+                activity_usage.as_ref(),
                 None,
             );
             set_turn_state(&conn, thread_id, &turn_id, state, true)?;
@@ -4160,6 +4487,123 @@ fn run_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn antigravity_reset_time_reads_absolute_and_go_durations() {
+        let now = 0;
+        assert_eq!(
+            antigravity_reset_at("quotaResetTimeStamp:2026-11-09T01:05:00.000Z", now).as_deref(),
+            Some("2026-11-09T01:05:00.000Z")
+        );
+        assert_eq!(
+            antigravity_reset_at("retryDelay:42s", now).as_deref(),
+            Some("1970-01-01T00:00:42.000Z")
+        );
+        assert_eq!(
+            antigravity_reset_at(
+                "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 4m42s.",
+                now,
+            )
+            .as_deref(),
+            Some("1970-01-01T00:04:42.000Z")
+        );
+    }
+
+    #[test]
+    fn antigravity_resource_exhaustion_is_usage_limit() {
+        let text = "Error 429, Message: Resource has been exhausted (e.g. check quota)., Status: RESOURCE_EXHAUSTED, Details: [retryDelay:42s]";
+        let failure = antigravity_usage_failure("end_turn", Some(text), 0).unwrap();
+        assert_eq!(
+            failure.message,
+            "Resource has been exhausted (e.g. check quota)."
+        );
+        assert_eq!(
+            failure.reset_at.as_deref(),
+            Some("1970-01-01T00:00:42.000Z")
+        );
+        assert!(
+            antigravity_usage_failure(
+                "end_turn",
+                Some("Error 500, Message: backend failed, Status: INTERNAL"),
+                0,
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn antigravity_error_step_reads_only_rows_after_baseline() {
+        let path =
+            std::env::temp_dir().join(format!("synara-antigravity-outcome-{}.db", uuid_v4()));
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute(
+                "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO steps VALUES (0, 15, ?1), (1, 17, ?2)",
+                params![b"planner".as_slice(), b"old quota".as_slice()],
+            )
+            .unwrap();
+            assert_eq!(antigravity_step_index(&path), Some(1));
+            conn.execute(
+                "INSERT INTO steps VALUES (2, 17, ?1)",
+                params![b"Error 429, Message: Resource exhausted, Status: RESOURCE_EXHAUSTED, Details: [retryDelay:42s]".as_slice()],
+            )
+            .unwrap();
+        }
+        let text = antigravity_error_text_after(&path, 1).unwrap();
+        assert!(text.contains("RESOURCE_EXHAUSTED"));
+        assert!(antigravity_error_text_after(&path, 2).is_none());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn acp_prompt_usage_normalizes_antigravity_token_fields() {
+        let usage = acp_prompt_model_usage(
+            &json!({
+                "totalTokens": 54,
+                "inputTokens": 42,
+                "outputTokens": 3,
+                "thoughtTokens": 9,
+                "cachedReadTokens": 5,
+                "cachedWriteTokens": 1,
+            }),
+            "gemini-3.8-pro-high",
+        )
+        .unwrap();
+        let row = &usage["gemini-3.8-pro-high"];
+        assert_eq!(row["totalTokens"], json!(54));
+        assert_eq!(row["cacheReadInputTokens"], json!(5));
+        assert_eq!(row["cacheCreationInputTokens"], json!(1));
+        assert_eq!(row["thoughtTokens"], json!(9));
+        assert!(acp_prompt_model_usage(&json!({"inputTokens": 1}), "model").is_none());
+    }
+
+    #[test]
+    fn acp_cost_patch_replaces_retains_and_clears() {
+        let first_update = json!({
+            "used": 10,
+            "size": 100,
+            "cost": {"amount": 0.045, "currency": "USD"},
+        });
+        let mut first = acp_usage_snapshot(&first_update).unwrap();
+        apply_acp_cost_patch(&mut first, &first_update, None);
+        assert_eq!(first["costAmount"], json!(0.045));
+        assert_eq!(acp_total_cost_usd(Some(&first)), json!(0.045));
+
+        let second_update = json!({"used": 20, "size": 100});
+        let mut second = acp_usage_snapshot(&second_update).unwrap();
+        apply_acp_cost_patch(&mut second, &second_update, Some(&first));
+        assert_eq!(second["costAmount"], json!(0.045));
+
+        let cleared_update = json!({"used": 30, "size": 100, "cost": null});
+        let mut cleared = acp_usage_snapshot(&cleared_update).unwrap();
+        apply_acp_cost_patch(&mut cleared, &cleared_update, Some(&second));
+        assert!(cleared.get("costAmount").is_none());
+    }
 
     #[test]
     fn devin_supervised_modes_prefer_smart_and_fail_closed() {
@@ -4238,7 +4682,86 @@ mod tests {
         let err = resolve_acp_mode("omp", &modes, "auto", "", "native").unwrap_err();
         assert_eq!(
             err,
-            "Provider \"omp\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code and Devin."
+            "Provider \"omp\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code, Devin and Antigravity."
+        );
+    }
+
+    #[test]
+    fn antigravity_native_auto_prefers_agy_auto_and_degrades_to_default() {
+        let modes = json!({
+            "availableModes": [
+                {"id": "default", "name": "Default"},
+                {"id": "accept-edits", "name": "Accept edits"},
+                {"id": "auto", "name": "Auto"},
+                {"id": "plan", "name": "Plan"},
+            ],
+            "currentModeId": "default",
+        });
+        assert_eq!(
+            resolve_acp_mode("antigravity", &modes, "auto", "", "native").unwrap(),
+            Some("auto".to_string())
+        );
+
+        let enterprise_modes = json!({
+            "availableModes": [
+                {"id": "default", "name": "Default"},
+                {"id": "accept-edits", "name": "Accept edits"},
+                {"id": "plan", "name": "Plan"},
+            ],
+            "currentModeId": "accept-edits",
+        });
+        assert_eq!(
+            resolve_acp_mode("antigravity", &enterprise_modes, "auto", "", "native").unwrap(),
+            Some("default".to_string())
+        );
+    }
+
+    #[test]
+    fn antigravity_approval_required_never_widens_to_accept_edits() {
+        let modes = json!({
+            "availableModes": [
+                {"id": "default", "name": "Default"},
+                {"id": "accept-edits", "name": "Accept edits"},
+                {"id": "auto", "name": "Auto"},
+            ],
+            "currentModeId": "auto",
+        });
+        assert_eq!(
+            resolve_acp_mode("antigravity", &modes, "approval-required", "", "native").unwrap(),
+            Some("default".to_string())
+        );
+
+        let without_default = json!({
+            "availableModes": [
+                {"id": "accept-edits", "name": "Accept edits"},
+                {"id": "auto", "name": "Auto"},
+            ],
+            "currentModeId": "auto",
+        });
+        let err = resolve_acp_mode(
+            "antigravity",
+            &without_default,
+            "approval-required",
+            "",
+            "native",
+        )
+        .unwrap_err();
+        assert!(err.contains("does not match any available ACP mode"));
+    }
+
+    #[test]
+    fn antigravity_full_access_uses_default_so_synara_auto_approves() {
+        let modes = json!({
+            "availableModes": [
+                {"id": "default", "name": "Default"},
+                {"id": "accept-edits", "name": "Accept edits"},
+                {"id": "auto", "name": "Auto"},
+            ],
+            "currentModeId": "auto",
+        });
+        assert_eq!(
+            resolve_acp_mode("antigravity", &modes, "full-access", "", "native").unwrap(),
+            Some("default".to_string())
         );
     }
 

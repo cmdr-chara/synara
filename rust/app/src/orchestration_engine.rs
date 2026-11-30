@@ -5750,11 +5750,14 @@ fn auto_runtime_issue(runtime_mode: &str, model_sel: &Value) -> Option<String> {
             provider,
             "devin" | "cursor" | "antigravity" | "grok" | "droid" | "omp"
         );
-    let supported =
-        provider == "codex" || provider == "claudeAgent" || provider == "devin" || local_gate;
+    let supported = provider == "codex"
+        || provider == "claudeAgent"
+        || provider == "devin"
+        || provider == "antigravity"
+        || local_gate;
     if !supported {
         return Some(format!(
-            "Provider \"{provider}\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code and Devin."
+            "Provider \"{provider}\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code, Devin and Antigravity."
         ));
     }
     if provider == "claudeAgent"

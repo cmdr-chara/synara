@@ -1526,6 +1526,9 @@ pub struct Native {
     // Right dock pane tabs (upstream RightDock/SurfaceContentTabs):
     // 0 = Git, 1 = Subagents, 2 = Background tasks, 3 = Side chats.
     dock_tab: usize,
+    pub(super) canvas_works: Vec<Value>,
+    pub(super) canvas_open: Option<Value>,
+    pub(super) canvas_loading: bool,
     view_terminal: bool,
     /// Browser panel: embedded webview for dev-server preview.
     view_browser: bool,
@@ -3599,6 +3602,9 @@ impl Native {
                 changes_loading: false,
                 changes_unavailable: false,
                 dock_tab: 0,
+                canvas_works: Vec::new(),
+                canvas_open: None,
+                canvas_loading: false,
                 view_terminal: false,
                 view_browser: false,
                 browser_webview: None,

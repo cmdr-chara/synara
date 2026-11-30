@@ -131,7 +131,7 @@ impl Native {
                         .child(
                             // Fixed natural width so Taffy reports real
                             // overflow for the scroll range (tabs ~430px).
-                            h_flex().gap_1().w(px(430.)).children(
+                            h_flex().gap_1().w(px(510.)).children(
                                 [
                                     (0usize, "dock-tab-git", "Git", icons::GIT_COMMIT),
                                     (1usize, "dock-tab-sub", "Subagents", icons::ROBOT),
@@ -142,6 +142,12 @@ impl Native {
                                         icons::DOWN_WALL,
                                     ),
                                     (3usize, "dock-tab-side", "Side chats", icons::SIDECHAT),
+                                    (
+                                        4usize,
+                                        "dock-tab-design",
+                                        "Design",
+                                        icons::S_COLOR_PALETTE,
+                                    ),
                                 ]
                                 .into_iter()
                                 .map(|(tab, id, label, icon)| {
@@ -170,6 +176,9 @@ impl Native {
                                         .child(label)
                                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                                             this.dock_tab = tab;
+                                            if tab == 4 && this.canvas_works.is_empty() {
+                                                this.fetch_canvas_works(cx);
+                                            }
                                             cx.notify();
                                         }))
                                 }),
@@ -614,6 +623,134 @@ impl Native {
                 }
             }
             changes_pane = changes_pane.child(side_area);
+        } else if self.dock_tab == 4 {
+            // Design dock pane (Synara Alto): works library and a read-only
+            // native viewer of the open work's frames.
+            let mut design_area = v_flex()
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .id("design-scroll")
+                .overflow_y_scrollbar()
+                .px(px(6.))
+                .py_2()
+                .gap_2();
+            if let Some(work) = self.canvas_open.clone() {
+                let work_title = str_at(&work, "title").to_string();
+                design_area = design_area.child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("design-back")
+                                .cursor_pointer()
+                                .text_color(theme.muted_foreground)
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    this.canvas_open = None;
+                                    cx.notify();
+                                }))
+                                .child(svg_icon(icons::CHEVRON_LEFT).size(px(14.))),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(work_title),
+                        ),
+                );
+                for page in arr(&work, "pages") {
+                    for frame in arr(page, "frames") {
+                        let frame_title = str_at(frame, "title").to_string();
+                        let fw = get(frame, "width").as_f64().unwrap_or(375.0) as f32;
+                        let fh = get(frame, "height").as_f64().unwrap_or(500.0) as f32;
+                        let layers = get(frame, "layers").clone();
+                        let mut frame_el = div()
+                            .w(px(fw.min(340.)))
+                            .h(px((fh * (fw.min(340.) / fw.max(1.))).min(420.)))
+                            .bg(gpui::white())
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(theme.border)
+                            .overflow_hidden()
+                            .flex()
+                            .flex_col();
+                        for element in super::canvas_render::render_layers(&layers) {
+                            frame_el = frame_el.child(element);
+                        }
+                        design_area = design_area.child(
+                            v_flex()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(theme.muted_foreground)
+                                        .child(frame_title),
+                                )
+                                .child(frame_el),
+                        );
+                    }
+                }
+            } else {
+                design_area = design_area.child(
+                    div()
+                        .id("design-refresh")
+                        .px_2()
+                        .py(px(5.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(subtle))
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.fetch_canvas_works(cx);
+                        }))
+                        .child(div().text_size(px(13.)).child("Refresh library")),
+                );
+                if self.canvas_works.is_empty() && !self.canvas_loading {
+                    design_area = design_area.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.muted_foreground)
+                            .child("No design works yet. Works created by the agent or imported appear here."),
+                    );
+                }
+                for work in self.canvas_works.clone() {
+                    let wid = str_at(&work, "id").to_string();
+                    let title = str_at(&work, "title").to_string();
+                    let frames = get(&work, "frameCount").as_i64().unwrap_or(0);
+                    design_area = design_area.child(
+                        div()
+                            .id(format!("design-work-{wid}"))
+                            .w_full()
+                            .px_2()
+                            .py(px(5.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(subtle))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.open_canvas_work(wid.clone(), cx);
+                            }))
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        svg_icon(icons::S_COLOR_PALETTE)
+                                            .size(px(14.))
+                                            .text_color(theme.muted_foreground),
+                                    )
+                                    .child(div().text_size(px(13.)).child(title))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(theme.muted_foreground)
+                                            .child(format!("{frames} frames")),
+                                    ),
+                            ),
+                    );
+                }
+            }
+            changes_pane = changes_pane.child(design_area);
         } else {
             let mut files_area = v_flex()
                 .w_full()

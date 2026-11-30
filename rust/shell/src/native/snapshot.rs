@@ -546,6 +546,56 @@ impl Native {
         }
     }
 
+    pub(super) fn fetch_canvas_works(&mut self, cx: &mut Context<Self>) {
+        self.canvas_loading = true;
+        let client = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let cell = client.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&cell) })
+                .await;
+            let Some(client) = client else { return };
+            let res = cx
+                .background_executor()
+                .spawn(async move { client.call("canvas.list", json!({})) })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.canvas_loading = false;
+                if let Some(v) = res {
+                    this.canvas_works = arr(&v, "works").to_vec();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn open_canvas_work(&mut self, work_id: String, cx: &mut Context<Self>) {
+        self.canvas_loading = true;
+        let client = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let cell = client.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&cell) })
+                .await;
+            let Some(client) = client else { return };
+            let res = cx
+                .background_executor()
+                .spawn(async move { client.call("canvas.get", json!({"id": work_id})) })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.canvas_loading = false;
+                if let Some(v) = res {
+                    this.canvas_open = v.get("work").cloned();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn fetch_changes(&mut self, cx: &mut Context<Self>) {
         let Some(cwd) = self.files_root() else {
             self.changes_unavailable = true;

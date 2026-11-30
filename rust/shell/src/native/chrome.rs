@@ -655,15 +655,67 @@ impl Native {
                                 .child(work_title),
                         ),
                 );
+                // Spatial viewport: frames sit at their canvas x,y scaled by
+                // the zoom level inside a content-sized scroll surface, with
+                // zoom controls in the toolbar row — upstream's infinite
+                // canvas, navigated here through native two-axis scrolling.
+                let zoom = self.canvas_zoom.clamp(0.1, 4.0);
+                let zoom_btn = |label: &'static str, delta: f32, id: &'static str| {
+                    div()
+                        .id(id)
+                        .cursor_pointer()
+                        .px(px(6.))
+                        .py(px(1.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(theme.border)
+                        .text_size(px(11.))
+                        .text_color(theme.muted_foreground)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.canvas_zoom = (this.canvas_zoom + delta).clamp(0.1, 4.0);
+                            cx.notify();
+                        }))
+                        .child(label)
+                };
+                design_area = design_area.child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap_1()
+                        .child(zoom_btn("-", -0.25, "design-zoom-out"))
+                        .child(
+                            div()
+                                .id("design-zoom-reset")
+                                .cursor_pointer()
+                                .text_size(px(11.))
+                                .text_color(theme.muted_foreground)
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    this.canvas_zoom = 1.0;
+                                    cx.notify();
+                                }))
+                                .child(format!("{:.0}%", zoom * 100.0)),
+                        )
+                        .child(zoom_btn("+", 0.25, "design-zoom-in")),
+                );
+                let mut max_x: f32 = 0.0;
+                let mut max_y: f32 = 0.0;
+                let mut surface = div().relative().flex();
                 for page in arr(&work, "pages") {
                     for frame in arr(page, "frames") {
                         let frame_title = str_at(frame, "title").to_string();
                         let fw = get(frame, "width").as_f64().unwrap_or(375.0) as f32;
                         let fh = get(frame, "height").as_f64().unwrap_or(500.0) as f32;
+                        let fx = get(frame, "x").as_f64().unwrap_or(0.0) as f32;
+                        let fy = get(frame, "y").as_f64().unwrap_or(0.0) as f32;
+                        if get(frame, "hidden").as_bool() == Some(true) {
+                            continue;
+                        }
+                        max_x = max_x.max((fx + fw) * zoom + 80.0);
+                        max_y = max_y.max((fy + fh) * zoom + 80.0);
                         let layers = get(frame, "layers").clone();
                         let mut frame_el = div()
-                            .w(px(fw.min(340.)))
-                            .h(px((fh * (fw.min(340.) / fw.max(1.))).min(420.)))
+                            .w(px(fw * zoom))
+                            .h(px(fh * zoom))
                             .bg(gpui::white())
                             .rounded(px(8.))
                             .border_1()
@@ -678,19 +730,27 @@ impl Native {
                         ) {
                             frame_el = frame_el.child(element);
                         }
-                        design_area = design_area.child(
-                            v_flex()
-                                .gap_1()
+                        surface = surface.child(
+                            div()
+                                .absolute()
+                                .left(px(fx * zoom))
+                                .top(px(fy * zoom))
                                 .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .text_color(theme.muted_foreground)
-                                        .child(frame_title),
-                                )
-                                .child(frame_el),
+                                    v_flex()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_size(px(12.))
+                                                .text_color(theme.muted_foreground)
+                                                .child(frame_title),
+                                        )
+                                        .child(frame_el),
+                                ),
                         );
                     }
                 }
+                surface = surface.w(px(max_x.max(600.))).h(px(max_y.max(400.)));
+                design_area = design_area.child(surface);
             } else {
                 design_area = design_area.child(
                     div()

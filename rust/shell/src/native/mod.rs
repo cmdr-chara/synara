@@ -1528,6 +1528,7 @@ pub struct Native {
     dock_tab: usize,
     pub(super) canvas_works: Vec<Value>,
     pub(super) canvas_open: Option<Value>,
+    pub(super) canvas_zoom: f32,
     pub(super) canvas_loading: bool,
     view_terminal: bool,
     /// Browser panel: embedded webview for dev-server preview.
@@ -3604,6 +3605,7 @@ impl Native {
                 dock_tab: 0,
                 canvas_works: Vec::new(),
                 canvas_open: None,
+                canvas_zoom: 1.0,
                 canvas_loading: false,
                 view_terminal: false,
                 view_browser: false,

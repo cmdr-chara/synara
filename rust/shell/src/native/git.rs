@@ -3452,7 +3452,7 @@ impl Native {
             let Some(v) = res else {
                 let _ = this.update(cx, |this: &mut Self, cx| {
                     this.feedback_toast =
-                        Some(("Failed to prepare pull request thread.".to_string(), true));
+                        Some((crate::i18n::t("git:failedToPreparePullRequestThread"), true));
                     cx.notify();
                 });
                 return;

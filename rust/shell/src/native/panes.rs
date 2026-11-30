@@ -1040,8 +1040,7 @@ impl Native {
                                     Self::setting_switch(cx, "enableTaskCompletionToasts", self.setting_bool("enableTaskCompletionToasts", true), accent),
                                 ))
                                 .child(divider())
-                                .child(srow_st(
-                                    "Desktop notifications",
+                                .child(srow_st(&crate::i18n::t("settings:changed_desktopNotifications"),
                                     "Show an OS notification when a chat or managed terminal agent finishes or needs input while the app is in the background.",
                                     "Desktop app notifications use your operating system notification center.",
                                     h_flex()

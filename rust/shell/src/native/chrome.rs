@@ -133,16 +133,16 @@ impl Native {
                             // overflow for the scroll range (tabs ~430px).
                             h_flex().gap_1().w(px(510.)).children(
                                 [
-                                    (0usize, "dock-tab-git", "Git", icons::GIT_COMMIT),
-                                    (1usize, "dock-tab-sub", "Subagents", icons::ROBOT),
+                                    (0usize, "dock-tab-git", crate::i18n::t("chat:git").to_string(), icons::GIT_COMMIT),
+                                    (1usize, "dock-tab-sub", crate::i18n::t("chat:subagents").to_string(), icons::ROBOT),
                                     (
                                         2usize,
                                         "dock-tab-tasks",
-                                        "Background tasks",
+                                        crate::i18n::t("chat:backgroundTasks").to_string(),
                                         icons::DOWN_WALL,
                                     ),
-                                    (3usize, "dock-tab-side", "Side chats", icons::SIDECHAT),
-                                    (4usize, "dock-tab-design", "Design", icons::S_COLOR_PALETTE),
+                                    (3usize, "dock-tab-side", crate::i18n::t("chat:sideChats").to_string(), icons::SIDECHAT),
+                                    (4usize, "dock-tab-design", crate::i18n::t("workspace:projectIconDesign").to_string(), icons::S_COLOR_PALETTE),
                                 ]
                                 .into_iter()
                                 .map(|(tab, id, label, icon)| {

@@ -227,10 +227,10 @@ impl Native {
                 match res {
                     Ok(_) => {
                         this.feedback_open = false;
-                        this.feedback_toast = Some(("Feedback sent".to_string(), false));
+                        this.feedback_toast = Some((crate::i18n::t("common:feedbackSent"), false));
                     }
                     Err(_) => {
-                        this.feedback_toast = Some(("Could not send feedback".to_string(), true));
+                        this.feedback_toast = Some((crate::i18n::t("common:couldNotSendFeedback"), true));
                     }
                 }
                 cx.spawn(async move |this2: WeakEntity<Self>, cx2: &mut AsyncApp| {

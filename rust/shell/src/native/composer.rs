@@ -1050,11 +1050,11 @@ impl Native {
                 // sent-message stack, right aligned (automation > agent >
                 // steer precedence).
                 let marker = match str_at(m, "dispatchOrigin") {
-                    "automation" => Some(("Sent via Automation", icons::CLOCK)),
-                    "agent" => Some(("Sent by agent", icons::BOT)),
+                    "automation" => Some((crate::i18n::t("chat:timeline_sentViaAutomation"), icons::CLOCK)),
+                    "agent" => Some((crate::i18n::t("chat:sentByAgent"), icons::BOT)),
                     _ => {
                         if str_at(m, "dispatchMode") == "steer" {
-                            Some(("Steering conversation", icons::STEER))
+                            Some((crate::i18n::t("chat:timeline_steeringConversation"), icons::STEER))
                         } else {
                             None
                         }

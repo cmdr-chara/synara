@@ -2839,7 +2839,7 @@ fn pr_checks_summary(checks: &[Value]) -> (String, &'static str) {
         );
     }
     if checks.is_empty() {
-        return ("No checks".to_string(), "none");
+        return (crate::i18n::t_text("No checks"), "none");
     }
     if count("success") == 0 {
         return ("No required checks".to_string(), "none");
@@ -2944,7 +2944,7 @@ fn pr_comments_summary(count: usize, truncated: bool) -> String {
         return if truncated {
             "Comments may exist".to_string()
         } else {
-            "No comments".to_string()
+            crate::i18n::t_text("No comments")
         };
     }
     let noun = if count == 1 { "comment" } else { "comments" };

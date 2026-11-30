@@ -326,7 +326,7 @@ impl Native {
                         d.catalog = Some(cat);
                     }
                     None => {
-                        d.error = Some("Could not find local projects.".to_string());
+                        d.error = Some(crate::i18n::t_text("Could not find local projects."));
                     }
                 }
                 cx.notify();

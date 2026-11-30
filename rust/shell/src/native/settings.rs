@@ -81,7 +81,7 @@ impl Native {
                 format!("Weekly {} at {}", AUTOM_DAYS[d], time)
             }
             "cron" => str_at(schedule, "expression").to_string(),
-            "project-event" => "On project events".to_string(),
+            "project-event" => crate::i18n::t_text("On project events"),
             other => other.to_string(),
         }
     }

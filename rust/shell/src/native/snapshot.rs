@@ -200,7 +200,7 @@ impl Native {
             }
             let title = str_at(thread, "title");
             let title = if title.trim().is_empty() {
-                "Untitled thread".to_string()
+                crate::i18n::t_text("Untitled thread")
             } else {
                 title.to_string()
             };
@@ -267,13 +267,13 @@ impl Native {
                 self.notification_keys.insert(completion_key.clone());
                 let title = str_at(thread, "title");
                 let title = if title.trim().is_empty() {
-                    "Untitled thread".to_string()
+                    crate::i18n::t_text("Untitled thread")
                 } else {
                     title.to_string()
                 };
                 let preview = str_at(thread, "latestReplyPreview");
                 let body = if preview.trim().is_empty() {
-                    "Finished working.".to_string()
+                    crate::i18n::t_text("Finished working.")
                 } else {
                     preview.to_string()
                 };
@@ -282,7 +282,7 @@ impl Native {
             if !previous_attention && attention && get(thread, "snoozedUntil").is_null() {
                 let title = str_at(thread, "title");
                 let title = if title.trim().is_empty() {
-                    "Untitled thread".to_string()
+                    crate::i18n::t_text("Untitled thread")
                 } else {
                     title.to_string()
                 };
@@ -294,7 +294,7 @@ impl Native {
                 if self.notification_keys.insert(key.clone()) {
                     events.push((
                         id.clone(),
-                        "Input needed".to_string(),
+                        crate::i18n::t_text("Input needed"),
                         format!("{title}: input requested"),
                         true,
                         key,

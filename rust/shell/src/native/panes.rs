@@ -778,30 +778,30 @@ impl Native {
                             .text_color(theme.muted_foreground)
                             .line_height(px(21.125))
                             .child(match &*self.settings_section {
-                                "general" => "Defaults for new chats, power, time, and getting started.".to_string(),
-                                "appearance" => "Customize the theme, typography, density, and time format.".to_string(),
-                                "notifications" => "Choose how Synara tells you when work finishes or needs attention.".to_string(),
-                                "layout" => "Choose what the sidebar, the chat top bar, and the Environment panel show.".to_string(),
-                                "chats" => "Control live responses, follow-ups, review defaults, and safety confirmations.".to_string(),
-                                "shortcuts" => "Change, add, or remove the shortcut for every Synara command.".to_string(),
-                                "profile" => "Your local activity, streaks, and a shareable stats card.".to_string(),
+                                "general" => crate::i18n::t_text("Defaults for new chats, power, time, and getting started."),
+                                "appearance" => crate::i18n::t_text("Customize the theme, typography, density, and time format."),
+                                "notifications" => crate::i18n::t_text("Choose how Synara tells you when work finishes or needs attention."),
+                                "layout" => crate::i18n::t_text("Choose what the sidebar, the chat top bar, and the Environment panel show."),
+                                "chats" => crate::i18n::t_text("Control live responses, follow-ups, review defaults, and safety confirmations."),
+                                "shortcuts" => crate::i18n::t_text("Change, add, or remove the shortcut for every Synara command."),
+                                "profile" => crate::i18n::t_text("Your local activity, streaks, and a shareable stats card."),
                                 "accounts" => "Sign in to each agent once per account. Every account gets its own tab in the model picker, its own usage limits, and its own sign-in folder.".to_string(),
-                                "providers" => "Choose visible coding agents and manage their installed CLI tools.".to_string(),
-                                "models" => "Choose the source control writing style, Git writing model, and custom model slugs.".to_string(),
-                                "skills" => "Review reusable workflows discovered across all configured providers.".to_string(),
-                                "usage" => "See remaining quota and credits for every signed-in provider.".to_string(),
-                                "connectors" => "Sign in to Supabase, Linear, Notion, and other services your agents can use.".to_string(),
-                                "integrations" => "Give Codex, Claude, and other local agents scoped access to Synara tasks.".to_string(),
+                                "providers" => crate::i18n::t_text("Choose visible coding agents and manage their installed CLI tools."),
+                                "models" => crate::i18n::t_text("Choose the source control writing style, Git writing model, and custom model slugs."),
+                                "skills" => crate::i18n::t_text("Review reusable workflows discovered across all configured providers."),
+                                "usage" => crate::i18n::t_text("See remaining quota and credits for every signed-in provider."),
+                                "connectors" => crate::i18n::t_text("Sign in to Supabase, Linear, Notion, and other services your agents can use."),
+                                "integrations" => crate::i18n::t_text("Give Codex, Claude, and other local agents scoped access to Synara tasks."),
                                 "devices" => "Control this computer from your other devices, or control other computers from here.".to_string(),
-                                "computer" => "Let agents see and control this computer's desktop, and check backend status.".to_string(),
-                                "appsnap" => "Capture another app's frontmost window directly into a task.".to_string(),
-                                "worktrees" => "Review and clean up isolated workspaces created by Synara.".to_string(),
-                                "archive" => "Find and restore threads you previously archived.".to_string(),
+                                "computer" => crate::i18n::t_text("Let agents see and control this computer's desktop, and check backend status."),
+                                "appsnap" => crate::i18n::t_text("Capture another app's frontmost window directly into a task."),
+                                "worktrees" => crate::i18n::t_text("Review and clean up isolated workspaces created by Synara."),
+                                "archive" => crate::i18n::t_text("Find and restore threads you previously archived."),
                                 "saved-logins" => "Manage passwords saved by the browser, master-password protection, and agent metadata access.".to_string(),
                                 "beta" => "Install Synara Beta, copy stable data into it, or switch back.".to_string(),
-                                "privacy" => "What Synara shares, and what it can read on this computer.".to_string(),
-                                "advanced" => "Recovery tools and this browser's session.".to_string(),
-                                "about" => "Version, release channel, and what changed.".to_string(),
+                                "privacy" => crate::i18n::t_text("What Synara shares, and what it can read on this computer."),
+                                "advanced" => crate::i18n::t_text("Recovery tools and this browser's session."),
+                                "about" => crate::i18n::t_text("Version, release channel, and what changed."),
                                 _ => format!("{section_title} settings are not yet ported to the native shell."),
                             }),
                     ),
@@ -918,7 +918,7 @@ impl Native {
                                         .unwrap_or("system")
                                         .to_string();
                                     let cur_label = if pref == "system" {
-                                        "System default".to_string()
+                                        crate::i18n::t_text("System default")
                                     } else {
                                         LANGS
                                             .iter()
@@ -2150,9 +2150,9 @@ impl Native {
                         let setup = if !avail {
                             "Unavailable".to_string()
                         } else if auth == "unauthenticated" {
-                            "Needs sign-in".to_string()
+                            crate::i18n::t_text("Needs sign-in")
                         } else if str_at(p, "status") != "ready" {
-                            "Needs attention".to_string()
+                            crate::i18n::t_text("Needs attention")
                         } else if auth == "unknown" {
                             if str_at(p, "driver") == "opencode" || pid == "opencode" {
                                 "Installed \u{b7} authentication managed by OpenCode".to_string()
@@ -2168,11 +2168,11 @@ impl Native {
                             current.map(|v| format!("Current {v}"))
                         } else {
                             match str_at(get(p, "updateState"), "status") {
-                                "queued" => Some("Update queued".to_string()),
+                                "queued" => Some(crate::i18n::t_text("Update queued")),
                                 "running" => Some("Updating".to_string()),
                                 "succeeded" => Some("Updated".to_string()),
-                                "failed" => Some("Update failed".to_string()),
-                                "unchanged" => Some("Still outdated".to_string()),
+                                "failed" => Some(crate::i18n::t_text("Update failed")),
+                                "unchanged" => Some(crate::i18n::t_text("Still outdated")),
                                 _ => {
                                     let latest = fmt_ver(str_at(advisory, "latestVersion"));
                                     if str_at(advisory, "status") == "behind_latest"
@@ -2734,7 +2734,7 @@ impl Native {
                         })
                     } else {
                         match str_at(inst, "displayName").trim() {
-                            "" if !inst_id.is_empty() => Some("Default account".to_string()),
+                            "" if !inst_id.is_empty() => Some(crate::i18n::t_text("Default account")),
                             "" => None,
                             n => Some(n.to_string()),
                         }
@@ -2808,7 +2808,7 @@ impl Native {
                         body_text(match str_at(s, "detail") {
                             "" => match sign_in_cmd(&pid) {
                                 Some(c) => format!("Sign in with `{c}` to see usage."),
-                                None => "Sign in with the provider CLI to see usage.".to_string(),
+                                None => crate::i18n::t_text("Sign in with the provider CLI to see usage."),
                             },
                             d => d.to_string(),
                         })
@@ -3995,7 +3995,7 @@ impl Native {
                                                 .min_w_0()
                                                 .gap(px(2.))
                                                 .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(origin))
-                                                .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child(if username.is_empty() { "No username".to_string() } else { username }))
+                                                .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child(if username.is_empty() { crate::i18n::t_text("No username") } else { username }))
                                                 .child(div().text_xs().text_color(theme.muted_foreground).child(format!(
                                                     "{}{}{}",
                                                     match source.as_str() {
@@ -4528,7 +4528,7 @@ impl Native {
                     let variant = if dark { "dark" } else { "light" };
                     let desc: String = match (dark == resolved_dark, mode == "system") {
                         (true, true) => format!("System is currently using this {variant} slot."),
-                        (true, false) => "This is the active theme right now.".to_string(),
+                        (true, false) => crate::i18n::t_text("This is the active theme right now."),
                         (false, true) => format!("Used when your system switches to {variant}."),
                         (false, false) => format!("Inactive while the app is locked to {mode}."),
                     };

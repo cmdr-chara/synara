@@ -1637,7 +1637,7 @@ impl Native {
             let base = str_at(&detail, "baseBranch").to_string();
             let (title, desc, confirm_label) = if kind == "close" {
                 (
-                    "Close pull request".to_string(),
+                    crate::i18n::t_text("Close pull request"),
                     format!("This will close #{num} without merging it."),
                     "Close pull request",
                 )
@@ -3565,7 +3565,7 @@ impl Native {
                 let _ = this.update(cx, |this: &mut Self, cx| {
                     this.pr_busy = false;
                     this.pr_dialog_error =
-                        Some("Failed to prepare pull request thread.".to_string());
+                        Some(crate::i18n::t_text("Failed to prepare pull request thread."));
                     cx.notify();
                 });
                 return;

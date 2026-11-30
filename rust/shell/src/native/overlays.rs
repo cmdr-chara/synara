@@ -474,7 +474,7 @@ impl Native {
                 menu = menu
                     .child(row(
                         "ctx-rename",
-                        "Rename thread".to_string(),
+                        crate::i18n::t_text("Rename thread"),
                         Box::new(move |this, w, cx| {
                             this.open_thread(tid_rename.clone(), cx);
                             let input =
@@ -505,7 +505,7 @@ impl Native {
                         let tid_c = menu_tid.clone();
                         m.child(row(
                             "ctx-clearnotif",
-                            "Clear notification".to_string(),
+                            crate::i18n::t_text("Clear notification"),
                             Box::new(move |this, _w, cx| {
                                 if is_key {
                                     this.dismissed_status.insert(tid_c.clone(), val.clone());
@@ -520,7 +520,7 @@ impl Native {
                         let tid_u = menu_tid.clone();
                         m.child(row(
                             "ctx-markunread",
-                            "Mark unread".to_string(),
+                            crate::i18n::t_text("Mark unread"),
                             Box::new(move |this, _w, cx| {
                                 this.visited_threads.insert(tid_u.clone(), stamp.clone());
                                 this.persist_sidebar_ui(cx);
@@ -568,7 +568,7 @@ impl Native {
                         let tid_sc = menu_tid.clone();
                         m.child(row(
                             "ctx-snooze-cancel",
-                            "Return now".to_string(),
+                            crate::i18n::t_text("Return now"),
                             Box::new(move |this, _w, cx| {
                                 this.dispatch_cmd(
                                     json!({
@@ -641,7 +641,7 @@ impl Native {
                 if let Some(path) = ws_path.clone() {
                     menu = menu.child(row(
                         "ctx-open-term",
-                        "Open Path in Terminal".to_string(),
+                        crate::i18n::t_text("Open Path in Terminal"),
                         Box::new(move |this, w, cx| this.open_terminal_at(path.clone(), w, cx)),
                     ));
                 }
@@ -657,7 +657,7 @@ impl Native {
                 menu = menu
                     .child(row(
                         "ctx-close",
-                        "Close tab".to_string(),
+                        crate::i18n::t_text("Close tab"),
                         Box::new(move |this, _w, cx| {
                             this.close_tab(tid_close.clone(), cx);
                         }),
@@ -778,7 +778,7 @@ impl Native {
                                     let tid_s = menu_tid.clone();
                                     row(
                                         "ctx-snooze-tomorrow",
-                                        "Until tomorrow at 9am".to_string(),
+                                        crate::i18n::t_text("Until tomorrow at 9am"),
                                         Box::new(move |this, _w, cx| {
                                             let now = chrono::Local::now();
                                             let mut d = now + chrono::Duration::days(1);
@@ -858,7 +858,7 @@ impl Native {
                             let t_id = menu_tid.clone();
                             fly = fly.child(row(
                                 "ctx-copy-id",
-                                "Thread ID".to_string(),
+                                crate::i18n::t_text("Thread ID"),
                                 Box::new(move |_this, _w, cx| {
                                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                         t_id.clone(),
@@ -1610,7 +1610,7 @@ impl Native {
                 let name = {
                     let t = str_at(&p, "title");
                     if t.is_empty() {
-                        "Untitled project".to_string()
+                        crate::i18n::t_text("Untitled project")
                     } else {
                         t.to_string()
                     }
@@ -5390,13 +5390,13 @@ impl Native {
                                         s.text_color(theme.muted_foreground)
                                     })
                                     .child(if str_at(t, "title").is_empty() {
-                                        "Untitled conversation".to_string()
+                                        crate::i18n::t_text("Untitled conversation")
                                     } else {
                                         str_at(t, "title").to_string()
                                     }),
                             );
                             let status = if imported {
-                                "Already present".to_string()
+                                crate::i18n::t_text("Already present")
                             } else if archived {
                                 "Archived".to_string()
                             } else {
@@ -5563,14 +5563,14 @@ impl Native {
                         Button::new("imp-run")
                             .primary()
                             .label(if dlg.progress.is_some() {
-                                "Import remaining".to_string()
+                                crate::i18n::t_text("Import remaining")
                             } else if conv_n > 0 {
                                 format!(
                                     "Import {conv_n} conversation{}",
                                     if conv_n == 1 { "" } else { "s" }
                                 )
                             } else {
-                                "Import selected".to_string()
+                                crate::i18n::t_text("Import selected")
                             })
                             .on_click(cx.listener(|this, _ev, _w, cx| this.import_run(false, cx))),
                     );

@@ -318,7 +318,7 @@ impl Native {
                 {
                     items.push((
                         "action".to_string(),
-                        "New automation".to_string(),
+                        crate::i18n::t_text("New automation"),
                         String::new(),
                         "new-automation".to_string(),
                     ));

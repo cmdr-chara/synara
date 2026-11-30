@@ -1160,7 +1160,7 @@ impl Native {
         let landing_title: Option<String> = if self.selected_thread.is_none() {
             // Home scope: upstream global copy; project drafts use the
             // folder-specific variant below.
-            Some("What should we work on?".to_string())
+            Some(crate::i18n::t_text("What should we work on?"))
         } else if thread_msgs_empty {
             let tid = self.selected_thread.as_deref().unwrap_or("");
             let snap = self.snapshot.as_ref().unwrap_or(&Value::Null);

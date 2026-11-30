@@ -177,6 +177,11 @@ pub struct DesignWork {
     /// Upstream `chats`: structured `{threadId, pageId, usedAt}` bindings.
     #[serde(rename = "chats", default, skip_serializing_if = "Vec::is_empty")]
     pub chats: Vec<Value>,
+    /// Paper-style design tokens: a flat name → value map styles reference
+    /// as `var(--name)`. Flat by design — nested token groups are a UI
+    /// concern, not a storage one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<Value>,
     #[serde(rename = "coverFrameId", skip_serializing_if = "Option::is_none")]
     pub cover_frame_id: Option<String>,
     #[serde(rename = "pageDividers", default)]
@@ -523,6 +528,7 @@ pub fn empty_work(id: &str, title: &str) -> DesignWork {
         assets: Vec::new(),
         chat_thread_ids: Vec::new(),
         chats: Vec::new(),
+        tokens: None,
         cover_frame_id: None,
         page_dividers: Vec::new(),
     }

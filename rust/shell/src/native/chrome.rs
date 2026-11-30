@@ -1090,6 +1090,7 @@ impl Native {
                             zoom,
                             self.canvas_layer_sel.as_deref(),
                             Some(&layer_clicker),
+                            work.get("tokens"),
                         ) {
                             frame_el = frame_el.child(element);
                         }

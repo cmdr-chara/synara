@@ -301,6 +301,15 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
             if let Some(cover) = payload.get("coverFrameId").and_then(Value::as_str) {
                 work.cover_frame_id = Some(cover.to_string());
             }
+            if let Some(tokens) = payload.get("tokens") {
+                if !tokens.is_object() && !tokens.is_null() {
+                    return Err(err("canvas tokens must be an object"));
+                }
+                if tokens.is_object() && tokens.as_object().map(|m| m.len()).unwrap_or(0) > 256 {
+                    return Err(err("canvas tokens out of bounds"));
+                }
+                work.tokens = if tokens.is_null() { None } else { Some(tokens.clone()) };
+            }
             save_work(&mut work)?;
             crate::design_canvas::publish_library_changed();
             Ok(json!({"work": work, "summary": work_summary(&work)}))

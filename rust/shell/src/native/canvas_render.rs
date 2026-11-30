@@ -270,7 +270,7 @@ pub fn render_layers_with_assets(
         >,
     >,
 ) -> Vec<AnyElement> {
-    render_layers_scaled(layers, assets, images, 1.0, None, None)
+    render_layers_scaled(layers, assets, images, 1.0, None, None, None)
 }
 
 /// Zoom-aware rendering: every measurement in the layer styles is
@@ -372,8 +372,9 @@ pub fn render_layers_scaled(
     scale: f32,
     selected: Option<&str>,
     on_layer_click: Option<&LayerClickHandler>,
+    tokens: Option<&Value>,
 ) -> Vec<AnyElement> {
-    render_layers_inner(layers, assets, images, scale, selected, on_layer_click)
+    render_layers_inner(layers, assets, images, scale, selected, on_layer_click, tokens)
 }
 
 fn render_layers_inner(
@@ -387,6 +388,7 @@ fn render_layers_inner(
     scale: f32,
     selected: Option<&str>,
     on_layer_click: Option<&LayerClickHandler>,
+    tokens: Option<&Value>,
 ) -> Vec<AnyElement> {
     let roots = layers
         .get("roots")
@@ -418,6 +420,7 @@ fn render_layers_inner(
                     scale,
                     selected,
                     on_click: on_layer_click,
+                    tokens,
                 },
             )
         })
@@ -434,6 +437,7 @@ struct RenderCtx<'a> {
     scale: f32,
     selected: Option<&'a str>,
     on_click: Option<&'a LayerClickHandler>,
+    tokens: Option<&'a Value>,
 }
 
 fn wrap_layer_click(el: gpui_kit::gpui::Div, id: &str, rcx: &RenderCtx) -> AnyElement {
@@ -473,6 +477,13 @@ fn render_node(
         "element" => {
             let attrs = node.get("attributes").cloned().unwrap_or(Value::Null);
             let style = attrs.get("style").and_then(Value::as_str).unwrap_or("");
+            let substituted;
+            let style = if style.contains("var(--") {
+                substituted = substitute_tokens(style, rcx.tokens);
+                substituted.as_str()
+            } else {
+                style
+            };
             let parsed = parse_frame_style(style).scaled(rcx.scale);
             if parsed.display_none {
                 return None;
@@ -877,4 +888,34 @@ fn collect_svg_shapes(
         shapes.push((points, color, width, closed));
     }
     shapes
+}
+
+/// Resolve `var(--name)` references against the work's design tokens.
+/// Unknown names resolve to nothing — the declaration then fails to parse
+/// and is ignored, same as an unset CSS variable in upstream's DOM.
+pub fn substitute_tokens(style: &str, tokens: Option<&Value>) -> String {
+    let Some(tokens) = tokens.and_then(Value::as_object) else {
+        return style.to_string();
+    };
+    let mut out = String::with_capacity(style.len());
+    let mut rest = style;
+    while let Some(start) = rest.find("var(--") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 4..];
+        if let Some(end) = after.find(')') {
+            // Token keys are bare names; the reference carries the CSS
+            // custom-property  prefix.
+            let name = after[..end].trim().trim_start_matches('-');
+            if let Some(value) = tokens.get(name).and_then(Value::as_str) {
+                out.push_str(value);
+            }
+            rest = &after[end + 1..];
+        } else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
 }

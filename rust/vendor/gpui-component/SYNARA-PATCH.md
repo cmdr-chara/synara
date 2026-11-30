@@ -1,6 +1,6 @@
 # Synara local patch
 
-Base: `gpui-component` 0.11.0 from crates.io, Apache-2.0.
+Base: `gpui-component` 0.12.0 from crates.io, Apache-2.0.
 
 Only these files differ from the published crate:
 

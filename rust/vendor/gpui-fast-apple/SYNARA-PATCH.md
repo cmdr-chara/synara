@@ -1,6 +1,6 @@
 # Synara patch: Metal renderer prewarm
 
-Base: crates.io `gpui-fast-apple` 0.1.19.
+Base: crates.io `gpui-fast-apple` 0.1.20.
 
 This vendor copy adds a controlled startup optimization in
 `src/metal_renderer.rs`:

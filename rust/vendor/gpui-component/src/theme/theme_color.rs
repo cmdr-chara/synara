@@ -1,6 +1,6 @@
 use std::{ops::Deref, sync::Arc};
 
-use crate::{ThemeMode, theme::default_theme_colors};
+use crate::{ThemeMode, theme::DEFAULT_THEME_COLORS};
 
 use gpui::{Background, Fill, Hsla};
 use schemars::JsonSchema;
@@ -552,11 +552,11 @@ define_theme_tokens! {
 impl ThemeColor {
     /// Get the default light theme colors.
     pub fn light() -> Arc<Self> {
-        default_theme_colors(ThemeMode::Light).0.clone()
+        DEFAULT_THEME_COLORS[&ThemeMode::Light].0.clone()
     }
 
     /// Get the default dark theme colors.
     pub fn dark() -> Arc<Self> {
-        default_theme_colors(ThemeMode::Dark).0.clone()
+        DEFAULT_THEME_COLORS[&ThemeMode::Dark].0.clone()
     }
 }

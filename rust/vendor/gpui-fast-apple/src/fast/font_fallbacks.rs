@@ -46,7 +46,8 @@ impl AppFallbacks {
             if memory_source.select_family_by_name(name).is_err() {
                 continue;
             }
-            let properties = *properties.get_or_insert_with(|| font.properties());
+            let properties =
+                *properties.get_or_insert_with(|| crate::fast::font_traits::properties(font));
             let loaded = memory_source
                 .select_best_match(&[FamilyName::Title(name.clone())], &properties)
                 .ok()

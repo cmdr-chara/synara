@@ -308,7 +308,11 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
                 if tokens.is_object() && tokens.as_object().map(|m| m.len()).unwrap_or(0) > 256 {
                     return Err(err("canvas tokens out of bounds"));
                 }
-                work.tokens = if tokens.is_null() { None } else { Some(tokens.clone()) };
+                work.tokens = if tokens.is_null() {
+                    None
+                } else {
+                    Some(tokens.clone())
+                };
             }
             save_work(&mut work)?;
             crate::design_canvas::publish_library_changed();
@@ -1141,26 +1145,25 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
                 .iter()
                 .find(|p| p.id == page_id)
                 .ok_or_else(|| err("Canvas page not found."))?;
-            let (png, width, height) = if let Some(frame_id) =
-                payload.get("frameId").and_then(Value::as_str)
-            {
-                let frame = page
-                    .frames
-                    .iter()
-                    .find(|f| f.id == frame_id)
-                    .ok_or_else(|| err("Canvas frame not found."))?;
-                crate::design_canvas_raster::rasterize_frame(
-                    frame,
-                    &work.assets,
-                    scale,
-                    2048,
-                    payload.get("layerId").and_then(Value::as_str),
-                )
-                .map_err(|e| err(e))?
-            } else {
-                crate::design_canvas_raster::rasterize_page(page, &work.assets, scale, 2048)
+            let (png, width, height) =
+                if let Some(frame_id) = payload.get("frameId").and_then(Value::as_str) {
+                    let frame = page
+                        .frames
+                        .iter()
+                        .find(|f| f.id == frame_id)
+                        .ok_or_else(|| err("Canvas frame not found."))?;
+                    crate::design_canvas_raster::rasterize_frame(
+                        frame,
+                        &work.assets,
+                        scale,
+                        2048,
+                        payload.get("layerId").and_then(Value::as_str),
+                    )
                     .map_err(|e| err(e))?
-            };
+                } else {
+                    crate::design_canvas_raster::rasterize_page(page, &work.assets, scale, 2048)
+                        .map_err(|e| err(e))?
+                };
             use base64::Engine as _;
             Ok(json!({
                 "png": base64::engine::general_purpose::STANDARD.encode(&png),

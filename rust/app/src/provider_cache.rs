@@ -1569,7 +1569,7 @@ fn list_commands(payload: &Value) -> Result<Value, WsErr> {
             "cached": false,
         }));
     }
-    if matches!(provider, "devin" | "omp" | "droid") {
+    if matches!(provider, "devin" | "omp" | "droid" | "antigravity") {
         let force_reload = payload
             .get("forceReload")
             .and_then(Value::as_bool)
@@ -1774,7 +1774,7 @@ fn compact_thread(payload: &Value) -> Result<Value, WsErr> {
         "pi" => crate::pi_runner::compact_thread(thread_id)?,
         "codex" => crate::codex_runner::compact_thread(thread_id)?,
         "claudeAgent" => crate::claude_runner::compact_thread(thread_id)?,
-        "devin" | "grok" => crate::acp_runner::compact_thread(thread_id)?,
+        "devin" | "grok" | "antigravity" => crate::acp_runner::compact_thread(thread_id)?,
         _ => false,
     };
     Ok(json!({"compacted": compacted}))

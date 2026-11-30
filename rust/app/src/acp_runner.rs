@@ -842,6 +842,13 @@ fn acp_launch_profile_ex(
         }
     }
     if provider == "antigravity" {
+        if runtime_mode == "auto" {
+            // Native Auto is built around agy's terminal sandbox. The flag is
+            // a no-op on installations where that sandbox is unavailable.
+            args.push("--sandbox".into());
+        } else if runtime_mode == "full-access" {
+            args.push("--dangerously-skip-permissions".into());
+        }
         for dir in additional_dirs {
             args.push("--add-dir".into());
             args.push(dir.clone());
@@ -2290,6 +2297,88 @@ fn acp_usage_snapshot(update: &Value) -> Option<Value> {
     Some(usage)
 }
 
+/// ACP `cost` is a patch field: an object replaces the cumulative session
+/// cost, explicit null clears it, and omission keeps the last reported value.
+fn apply_acp_cost_patch(usage: &mut Value, update: &Value, previous: Option<&Value>) {
+    if update
+        .as_object()
+        .is_some_and(|object| object.contains_key("cost"))
+    {
+        match update.get("cost") {
+            Some(cost) if cost.is_object() => {
+                if let (Some(amount), Some(currency)) = (
+                    cost.get("amount").and_then(Value::as_f64),
+                    cost.get("currency").and_then(Value::as_str),
+                ) {
+                    usage["costAmount"] = json!(amount);
+                    usage["costCurrency"] = json!(currency);
+                }
+            }
+            Some(_) => {
+                if let Some(object) = usage.as_object_mut() {
+                    object.remove("costAmount");
+                    object.remove("costCurrency");
+                }
+            }
+            None => {}
+        }
+    } else if let Some(previous) = previous {
+        for key in ["costAmount", "costCurrency"] {
+            if let Some(value) = previous.get(key) {
+                usage[key] = value.clone();
+            }
+        }
+    }
+}
+
+fn acp_total_cost_usd(usage: Option<&Value>) -> Value {
+    usage
+        .filter(|usage| {
+            usage
+                .get("costCurrency")
+                .and_then(Value::as_str)
+                .is_some_and(|currency| currency.eq_ignore_ascii_case("USD"))
+        })
+        .and_then(|usage| usage.get("costAmount").cloned())
+        .unwrap_or(Value::Null)
+}
+
+/// Normalize the ACP end-turn token object into Synara's per-model accounting
+/// shape. Antigravity reports these counters for the completed prompt turn;
+/// cache fields use the ACP names rather than Claude's names on the wire.
+fn acp_prompt_model_usage(usage: &Value, model: &str) -> Option<Value> {
+    let object = usage.as_object()?;
+    let required = ["totalTokens", "inputTokens", "outputTokens"];
+    if required
+        .iter()
+        .any(|key| object.get(*key).and_then(Value::as_u64).is_none())
+    {
+        return None;
+    }
+    let mut row = serde_json::Map::new();
+    for key in required {
+        row.insert(
+            key.to_string(),
+            object.get(key).cloned().unwrap_or(Value::Null),
+        );
+    }
+    for (acp_key, synara_key) in [
+        ("cachedReadTokens", "cacheReadInputTokens"),
+        ("cachedWriteTokens", "cacheCreationInputTokens"),
+        ("thoughtTokens", "thoughtTokens"),
+    ] {
+        if let Some(value) = object.get(acp_key).filter(|value| value.is_u64()) {
+            row.insert(synara_key.to_string(), value.clone());
+        }
+    }
+    let model = if model.trim().is_empty() {
+        "antigravity"
+    } else {
+        model
+    };
+    Some(json!({model: Value::Object(row)}))
+}
+
 /// Called after a `thread.turn-start-requested` event is committed for an
 /// ACP-capable provider thread. Spawns the runner thread that drives the session.
 pub fn start_turn(
@@ -3235,6 +3324,10 @@ fn local_auto_gate_provider(provider: &str) -> bool {
     )
 }
 
+fn native_auto_acp_provider(provider: &str) -> bool {
+    devin_acp_provider(provider) || provider == "antigravity"
+}
+
 fn resolve_acp_mode(
     provider: &str,
     mode_state: &Value,
@@ -3243,9 +3336,9 @@ fn resolve_acp_mode(
     auto_engine: &str,
 ) -> Result<Option<String>, String> {
     let local_auto = auto_engine == "local" && local_auto_gate_provider(provider);
-    if runtime_mode == "auto" && !devin_acp_provider(provider) && !local_auto {
+    if runtime_mode == "auto" && !native_auto_acp_provider(provider) && !local_auto {
         return Err(format!(
-            "Provider \"{provider}\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code and Devin."
+            "Provider \"{provider}\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code, Devin and Antigravity."
         ));
     }
     let modes = mode_state
@@ -3262,12 +3355,10 @@ fn resolve_acp_mode(
         || (devin_acp_provider(provider) && runtime_mode == "auto" && !local_auto);
     let required_by = if interaction_mode == "plan" {
         Some("plan interaction mode")
+    } else if runtime_mode == "auto" {
+        Some("runtime mode \"auto\"")
     } else if supervised {
-        Some(if runtime_mode == "auto" {
-            "runtime mode \"auto\""
-        } else {
-            "runtime mode \"approval-required\""
-        })
+        Some("runtime mode \"approval-required\"")
     } else {
         None
     };
@@ -3288,6 +3379,21 @@ fn resolve_acp_mode(
         acp_mode_matches(&modes, &["accept-edits", "code"], false)
             .or_else(|| acp_mode_matches(&modes, &["smart"], false))
             .or_else(|| acp_mode_matches(&modes, &["accept-edits", "code"], true))
+    } else if provider == "antigravity" && runtime_mode == "auto" {
+        // agy 1.5.4+ exposes its own reviewed Auto mode over ACP. Enterprise
+        // accounts can omit it; in that case degrade to supervised Default,
+        // never to accept-edits or an unrestricted mode.
+        acp_mode_matches(&modes, &["auto"], false)
+            .or_else(|| acp_mode_matches(&modes, &["default", "request-review"], false))
+    } else if provider == "antigravity"
+        && matches!(runtime_mode, "approval-required" | "full-access")
+    {
+        // Keep both supervised modes out of agy's startup Auto default. For
+        // approval-required, Default forwards permission requests to Synara.
+        // For full-access the process also launches with agy's documented
+        // --dangerously-skip-permissions flag, so Default is only the stable
+        // baseline underneath that explicit unrestricted policy.
+        acp_mode_matches(&modes, &["default", "request-review"], false)
     } else if supervised {
         // Devin's Smart mode is its native reviewer. Falling back to Accept
         // Edits or Ask Everytime only adds prompts; never fall through to bypass.
@@ -3570,6 +3676,7 @@ fn run_turn(
     };
 
     let mut session_id_out = String::new();
+    let mut prompt_response_usage = Value::Null;
     let result = (|| -> Result<String, WsErr> {
         let session_id = if let Some(sid) = reused_session_id.clone() {
             // The parked process already completed initialize/authenticate
@@ -3889,8 +3996,10 @@ fn run_turn(
                         }
                     }
                     "usage_update" => {
-                        if let Some(usage) = acp_usage_snapshot(&update) {
+                        if let Some(mut usage) = acp_usage_snapshot(&update) {
                             if let Ok(mut map) = TURN_USAGE.lock() {
+                                let previous = map.get(&t_id).cloned();
+                                apply_acp_cost_patch(&mut usage, &update, previous.as_ref());
                                 map.insert(t_id.clone(), usage.clone());
                             }
                             if let Ok(c) = open_state_rw() {
@@ -4007,6 +4116,7 @@ fn run_turn(
                 eprintln!("acp_runner: final settle failed: {}", e.0);
             }
         }
+        prompt_response_usage = result.get("usage").cloned().unwrap_or(Value::Null);
         Ok(result
             .get("stopReason")
             .and_then(Value::as_str)
@@ -4021,7 +4131,6 @@ fn run_turn(
         map.remove(thread_id);
     }
     let cancelled_flag = cancelled.load(Ordering::SeqCst);
-
     // Park the live process for the next turn when the prompt completed
     // normally: upstream keeps one authenticated agent process per session
     // alive, so the next turn prompts the same session instead of paying
@@ -4065,6 +4174,23 @@ fn run_turn(
         .lock()
         .ok()
         .and_then(|mut map| map.remove(&turn_id));
+    let prompt_model_usage = if provider == "antigravity" {
+        acp_prompt_model_usage(
+            &prompt_response_usage,
+            selected_model.as_deref().unwrap_or(""),
+        )
+    } else {
+        None
+    };
+    let activity_usage = if captured_usage.is_some() || prompt_model_usage.is_some() {
+        Some(json!({
+            "usage": captured_usage.clone().unwrap_or(Value::Null),
+            "modelUsage": prompt_model_usage.clone().unwrap_or(Value::Null),
+            "totalCostUsd": acp_total_cost_usd(captured_usage.as_ref()),
+        }))
+    } else {
+        None
+    };
     match result {
         Ok(reason) => {
             let interrupted = cancelled_flag || reason == "cancelled";
@@ -4080,16 +4206,7 @@ fn run_turn(
                 &turn_id,
                 state,
                 provider,
-                captured_usage
-                    .as_ref()
-                    .map(|u| {
-                        json!({
-                            "usage": u,
-                            "modelUsage": Value::Null,
-                            "totalCostUsd": Value::Null,
-                        })
-                    })
-                    .as_ref(),
+                activity_usage.as_ref(),
                 None,
             );
             set_turn_state(&conn, thread_id, &turn_id, state, true)?;
@@ -4122,16 +4239,7 @@ fn run_turn(
                 &turn_id,
                 state,
                 provider,
-                captured_usage
-                    .as_ref()
-                    .map(|u| {
-                        json!({
-                            "usage": u,
-                            "modelUsage": Value::Null,
-                            "totalCostUsd": Value::Null,
-                        })
-                    })
-                    .as_ref(),
+                activity_usage.as_ref(),
                 None,
             );
             set_turn_state(&conn, thread_id, &turn_id, state, true)?;
@@ -4160,6 +4268,51 @@ fn run_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn acp_prompt_usage_normalizes_antigravity_token_fields() {
+        let usage = acp_prompt_model_usage(
+            &json!({
+                "totalTokens": 54,
+                "inputTokens": 42,
+                "outputTokens": 3,
+                "thoughtTokens": 9,
+                "cachedReadTokens": 5,
+                "cachedWriteTokens": 1,
+            }),
+            "gemini-3.8-pro-high",
+        )
+        .unwrap();
+        let row = &usage["gemini-3.8-pro-high"];
+        assert_eq!(row["totalTokens"], json!(54));
+        assert_eq!(row["cacheReadInputTokens"], json!(5));
+        assert_eq!(row["cacheCreationInputTokens"], json!(1));
+        assert_eq!(row["thoughtTokens"], json!(9));
+        assert!(acp_prompt_model_usage(&json!({"inputTokens": 1}), "model").is_none());
+    }
+
+    #[test]
+    fn acp_cost_patch_replaces_retains_and_clears() {
+        let first_update = json!({
+            "used": 10,
+            "size": 100,
+            "cost": {"amount": 0.045, "currency": "USD"},
+        });
+        let mut first = acp_usage_snapshot(&first_update).unwrap();
+        apply_acp_cost_patch(&mut first, &first_update, None);
+        assert_eq!(first["costAmount"], json!(0.045));
+        assert_eq!(acp_total_cost_usd(Some(&first)), json!(0.045));
+
+        let second_update = json!({"used": 20, "size": 100});
+        let mut second = acp_usage_snapshot(&second_update).unwrap();
+        apply_acp_cost_patch(&mut second, &second_update, Some(&first));
+        assert_eq!(second["costAmount"], json!(0.045));
+
+        let cleared_update = json!({"used": 30, "size": 100, "cost": null});
+        let mut cleared = acp_usage_snapshot(&cleared_update).unwrap();
+        apply_acp_cost_patch(&mut cleared, &cleared_update, Some(&second));
+        assert!(cleared.get("costAmount").is_none());
+    }
 
     #[test]
     fn devin_supervised_modes_prefer_smart_and_fail_closed() {
@@ -4238,7 +4391,86 @@ mod tests {
         let err = resolve_acp_mode("omp", &modes, "auto", "", "native").unwrap_err();
         assert_eq!(
             err,
-            "Provider \"omp\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code and Devin."
+            "Provider \"omp\" does not support Auto runtime mode. Auto is available only for Codex, Claude Code, Devin and Antigravity."
+        );
+    }
+
+    #[test]
+    fn antigravity_native_auto_prefers_agy_auto_and_degrades_to_default() {
+        let modes = json!({
+            "availableModes": [
+                {"id": "default", "name": "Default"},
+                {"id": "accept-edits", "name": "Accept edits"},
+                {"id": "auto", "name": "Auto"},
+                {"id": "plan", "name": "Plan"},
+            ],
+            "currentModeId": "default",
+        });
+        assert_eq!(
+            resolve_acp_mode("antigravity", &modes, "auto", "", "native").unwrap(),
+            Some("auto".to_string())
+        );
+
+        let enterprise_modes = json!({
+            "availableModes": [
+                {"id": "default", "name": "Default"},
+                {"id": "accept-edits", "name": "Accept edits"},
+                {"id": "plan", "name": "Plan"},
+            ],
+            "currentModeId": "accept-edits",
+        });
+        assert_eq!(
+            resolve_acp_mode("antigravity", &enterprise_modes, "auto", "", "native").unwrap(),
+            Some("default".to_string())
+        );
+    }
+
+    #[test]
+    fn antigravity_approval_required_never_widens_to_accept_edits() {
+        let modes = json!({
+            "availableModes": [
+                {"id": "default", "name": "Default"},
+                {"id": "accept-edits", "name": "Accept edits"},
+                {"id": "auto", "name": "Auto"},
+            ],
+            "currentModeId": "auto",
+        });
+        assert_eq!(
+            resolve_acp_mode("antigravity", &modes, "approval-required", "", "native").unwrap(),
+            Some("default".to_string())
+        );
+
+        let without_default = json!({
+            "availableModes": [
+                {"id": "accept-edits", "name": "Accept edits"},
+                {"id": "auto", "name": "Auto"},
+            ],
+            "currentModeId": "auto",
+        });
+        let err = resolve_acp_mode(
+            "antigravity",
+            &without_default,
+            "approval-required",
+            "",
+            "native",
+        )
+        .unwrap_err();
+        assert!(err.contains("does not match any available ACP mode"));
+    }
+
+    #[test]
+    fn antigravity_full_access_uses_default_so_synara_auto_approves() {
+        let modes = json!({
+            "availableModes": [
+                {"id": "default", "name": "Default"},
+                {"id": "accept-edits", "name": "Accept edits"},
+                {"id": "auto", "name": "Auto"},
+            ],
+            "currentModeId": "auto",
+        });
+        assert_eq!(
+            resolve_acp_mode("antigravity", &modes, "full-access", "", "native").unwrap(),
+            Some("default".to_string())
         );
     }
 
@@ -4421,6 +4653,24 @@ mod tests {
 
         let antigravity = acp_launch_profile("antigravity", "approval-required", None).unwrap();
         assert_eq!(antigravity.args, vec!["acp"]);
+
+        let antigravity_auto = acp_launch_profile("antigravity", "auto", None).unwrap();
+        assert!(antigravity_auto.args.iter().any(|arg| arg == "--sandbox"));
+        assert!(
+            !antigravity_auto
+                .args
+                .iter()
+                .any(|arg| arg == "--dangerously-skip-permissions")
+        );
+
+        let antigravity_full = acp_launch_profile("antigravity", "full-access", None).unwrap();
+        assert!(
+            antigravity_full
+                .args
+                .iter()
+                .any(|arg| arg == "--dangerously-skip-permissions")
+        );
+        assert!(!antigravity_full.args.iter().any(|arg| arg == "--sandbox"));
     }
 
     #[test]

@@ -454,10 +454,10 @@ impl Native {
                     // Muted threads keep their row but never light up: a dimmed
                     // bell marks the silence instead of the status glyph.
                     el = el.child(
-                        svg_icon(icons::S_BELL)
+                        svg_icon(icons::S_BELL_OFF)
                             .size(px(11.))
                             .text_color(theme.muted_foreground)
-                            .opacity(0.45),
+                            ,
                     );
                 } else if let Some(k) =
                     inbox_needs_you_kind(thread, &self.dismissed_status, &self.visited_threads)

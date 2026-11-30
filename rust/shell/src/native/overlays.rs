@@ -134,7 +134,7 @@ impl Native {
                     "ctx-rename" => Some(icons::PENCIL),
                     "ctx-pin" => Some(icons::PIN),
                     "ctx-clearnotif" => Some(icons::S_BELL),
-                    "ctx-mute" => Some(icons::S_BELL),
+                    "ctx-mute" => Some(icons::S_BELL_OFF),
                     "ctx-markunread" => Some(icons::EYE),
                     "ctx-markdone" => Some(icons::CHECK),
                     "ctx-handoff" => Some(icons::HANDOFF),

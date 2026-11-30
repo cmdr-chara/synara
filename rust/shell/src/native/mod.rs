@@ -156,6 +156,7 @@ mod icons {
     pub const S_LAYOUT_SIDEBAR: &[u8] = include_bytes!("../../assets/icons/layout-sidebar.svg");
     pub const S_CHAT_BUBBLES: &[u8] = include_bytes!("../../assets/icons/chat-bubbles.svg");
     pub const S_BELL: &[u8] = include_bytes!("../../assets/icons/bell.svg");
+    pub const S_BELL_OFF: &[u8] = include_bytes!("../../assets/icons/bell-off.svg");
     pub const S_SHORTCUT: &[u8] = include_bytes!("../../assets/icons/shortcut.svg");
     pub const S_PUZZLE: &[u8] = include_bytes!("../../assets/icons/puzzle.svg");
     pub const S_BRAIN: &[u8] = include_bytes!("../../assets/icons/brain.svg");

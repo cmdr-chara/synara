@@ -56,3 +56,4 @@ __screenshots__/
 
 # Local Cloudflare deployment bundles and source maps.
 .wrangler/
+rust/browserhost-rs/target/

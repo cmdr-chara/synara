@@ -31,4 +31,6 @@ zeroize = "1"
 getrandom = "0.2"
 keyring = "3"
 time = { version = "0.3", features = ["formatting", "parsing"] }
+
+[target.'cfg(unix)'.dependencies]
 rookie-cookies = { version = "0.6.0", default-features = false }

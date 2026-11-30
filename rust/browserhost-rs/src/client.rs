@@ -3,6 +3,7 @@
 //! protocol assertions, then `executeTool`.
 
 use serde_json::{json, Value};
+#[cfg(unix)]
 use tokio::net::UnixStream;
 
 use crate::protocol::{self, HOST_TYPE, PROTOCOL_VERSION};
@@ -20,6 +21,20 @@ impl HostClient {
         }
     }
 
+    #[cfg(not(unix))]
+    pub async fn execute_tool(
+        &self,
+        _session_id: &str,
+        _thread_id: Option<&str>,
+        _name: &str,
+        _arguments: Value,
+    ) -> Result<Value, String> {
+        // The browser host transports over unix sockets; a Windows port needs
+        // named pipes, which is a dedicated slice.
+        Err("browser host is not available on this platform".into())
+    }
+
+    #[cfg(unix)]
     pub async fn execute_tool(
         &self,
         session_id: &str,

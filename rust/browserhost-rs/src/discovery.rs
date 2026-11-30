@@ -14,7 +14,9 @@ pub fn synara_home() -> PathBuf {
             return PathBuf::from(home);
         }
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_else(|_| std::env::temp_dir().to_string_lossy().into_owned());
     PathBuf::from(home).join(".synara")
 }
 
@@ -28,7 +30,7 @@ pub fn default_pipe_path() -> PathBuf {
     let uid = unsafe { libc_getuid() };
     let dir = format!("synara-browser-host-{uid}");
     let suffix = format!("{}-{}", std::process::id(), uuid::Uuid::new_v4());
-    PathBuf::from("/tmp").join(dir).join(format!("{suffix}.sock"))
+    std::env::temp_dir().join(dir).join(format!("{suffix}.sock"))
 }
 
 fn libc_getuid() -> u32 {

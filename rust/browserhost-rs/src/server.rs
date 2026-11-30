@@ -4,6 +4,7 @@
 
 use serde_json::{json, Value};
 use std::sync::Arc;
+#[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::protocol::{self, HOST_TYPE, PROTOCOL_VERSION};
@@ -29,6 +30,14 @@ pub struct HostServer {
 impl HostServer {
     /// Bind the socket and serve forever on the current tokio runtime.
     /// `getInfo`/`executeTool` mirror the upstream methods exactly.
+    #[cfg(not(unix))]
+    pub async fn serve(self, _executor: Arc<dyn HostExecutor>) -> Result<(), String> {
+        // See client.rs: the transport is unix sockets; named pipes are a
+        // dedicated Windows slice.
+        Err("browser host is not available on this platform".into())
+    }
+
+    #[cfg(unix)]
     pub async fn serve(self, executor: Arc<dyn HostExecutor>) -> Result<(), String> {
         let path = std::path::Path::new(&self.pipe_path);
         if let Some(parent) = path.parent() {
@@ -56,6 +65,7 @@ impl HostServer {
     }
 }
 
+#[cfg(unix)]
 async fn handle_connection(
     stream: UnixStream,
     capability: Arc<String>,

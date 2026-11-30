@@ -487,13 +487,10 @@ pub(crate) fn call_canvas_tool(
                 .iter()
                 .find(|f| f.id == frame_id)
                 .ok_or_else(|| format!("frame {frame_id} not found"))?;
-            let frame_value = serde_json::to_value(frame)
-                .map_err(|e| format!("frame serialize: {e}"))?;
+            let frame_value =
+                serde_json::to_value(frame).map_err(|e| format!("frame serialize: {e}"))?;
             let layer_id = args.get("layerId").and_then(Value::as_str);
-            let format_arg = args
-                .get("format")
-                .and_then(Value::as_str)
-                .unwrap_or("css");
+            let format_arg = args.get("format").and_then(Value::as_str).unwrap_or("css");
             if format_arg != "css" && format_arg != "tailwind" {
                 return Err("format must be css or tailwind".to_string());
             }

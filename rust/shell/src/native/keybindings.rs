@@ -1534,7 +1534,7 @@ impl Native {
                             return;
                         }
                     }
-                    "]" | "[" if !shift => {
+                    "]" | "[" if !m.platform => {
                         // Paper: ] brings forward, [ sends backward — reorder
                         // the layer among its siblings with a move op.
                         if let (Some(lid), Some((wid, pid, fid))) =
@@ -1544,17 +1544,27 @@ impl Native {
                                 if let Some((sibs, pos)) =
                                     super::canvas_render::layer_siblings(&layers, &lid)
                                 {
+                                    // Upstream arrange: plain [/] jump to the
+                                    // back/front extremes, ⇧ steps one position.
                                     let forward = key == "]";
-                                    // forward: place before the sibling two
-                                    // slots ahead (i.e. after the next one);
-                                    // backward: before the previous sibling.
-                                    // backward at the top already: nothing to do
-                                    let before_id = if forward {
-                                        sibs.get(pos + 2).cloned()
+                                    let before_id = if shift {
+                                        if forward {
+                                            sibs.get(pos + 2).cloned()
+                                        } else {
+                                            sibs.get(pos.wrapping_sub(1)).cloned()
+                                        }
+                                    } else if forward {
+                                        None
                                     } else {
-                                        sibs.get(pos.wrapping_sub(1)).cloned()
+                                        sibs.first().cloned()
                                     };
-                                    let movable = forward || pos > 0;
+                                    let movable = if shift {
+                                        forward || pos > 0
+                                    } else if forward {
+                                        pos + 1 < sibs.len()
+                                    } else {
+                                        pos > 0
+                                    };
                                     if movable {
                                         let parent = super::canvas_render::layer_parent(&layers, &lid);
                                         let op = json!({

@@ -461,7 +461,11 @@ impl Native {
                 if let (Some(lid), Some((wid, pid, fid))) =
                     (self.canvas_layer_sel.clone(), self.canvas_ids())
                 {
-                    let direction = if event.keystroke.key.as_str() == "-" { -1.0 } else { 1.0 };
+                    let direction = if event.keystroke.key.as_str() == "-" {
+                        -1.0
+                    } else {
+                        1.0
+                    };
                     let (prop, step, unit, lo, hi) = if m.platform && m.shift {
                         ("font-size", 2.0, "px", 6.0, 400.0)
                     } else if m.platform && m.alt {
@@ -498,10 +502,9 @@ impl Native {
                                     .filter_map(|part| {
                                         let mut it = part.splitn(2, ':');
                                         match (it.next(), it.next()) {
-                                            (Some(k), Some(v)) if !k.trim().is_empty() => Some((
-                                                k.trim().to_string(),
-                                                v.trim().to_string(),
-                                            )),
+                                            (Some(k), Some(v)) if !k.trim().is_empty() => {
+                                                Some((k.trim().to_string(), v.trim().to_string()))
+                                            }
                                             _ => None,
                                         }
                                     })
@@ -518,9 +521,7 @@ impl Native {
                                 let cur = decls
                                     .iter()
                                     .find(|(k, _)| k == prop)
-                                    .and_then(|(_, v)| {
-                                        v.trim_end_matches("px").parse::<f32>().ok()
-                                    })
+                                    .and_then(|(_, v)| v.trim_end_matches("px").parse::<f32>().ok())
                                     .unwrap_or(default);
                                 let next = (cur + direction * step).clamp(lo, hi);
                                 let formatted = if prop == "line-height" {
@@ -532,10 +533,8 @@ impl Native {
                                 };
                                 decls.retain(|(k, _)| k != prop);
                                 decls.push((prop.to_string(), formatted));
-                                let merged: Vec<String> = decls
-                                    .iter()
-                                    .map(|(k, v)| format!("{k}:{v}"))
-                                    .collect();
+                                let merged: Vec<String> =
+                                    decls.iter().map(|(k, v)| format!("{k}:{v}")).collect();
                                 let op = json!({
                                     "type": "set_attributes",
                                     "nodeId": lid,
@@ -601,8 +600,7 @@ impl Native {
                                     super::canvas_render::layer_siblings(&layers, &lid)
                                 {
                                     let _ = (sibs, pos);
-                                    let parent =
-                                        super::canvas_render::layer_parent(&layers, &lid);
+                                    let parent = super::canvas_render::layer_parent(&layers, &lid);
                                     let cid = format!("shell-{}", uuid::Uuid::new_v4().simple());
                                     let container = json!({
                                         "type": "element",
@@ -617,8 +615,7 @@ impl Native {
                                         "beforeId": lid,
                                         "layers": {"roots": [cid], "nodes": [container]},
                                     });
-                                    let parent2 =
-                                        super::canvas_render::layer_parent(&layers, &lid);
+                                    let parent2 = super::canvas_render::layer_parent(&layers, &lid);
                                     let cid2 = insert
                                         .pointer("/layers/roots/0")
                                         .and_then(Value::as_str)
@@ -660,9 +657,7 @@ impl Native {
                                         .and_then(Value::as_array)
                                         .map(|cs| {
                                             cs.iter()
-                                                .filter_map(|c| {
-                                                    c.as_str().map(str::to_string)
-                                                })
+                                                .filter_map(|c| c.as_str().map(str::to_string))
                                                 .collect()
                                         })
                                         .unwrap_or_default();
@@ -711,7 +706,11 @@ impl Native {
             && matches!(event.keystroke.key.as_str(), "h" | "l")
         {
             let key = event.keystroke.key.as_str();
-            let attr = if key == "h" { "data-hidden" } else { "data-locked" };
+            let attr = if key == "h" {
+                "data-hidden"
+            } else {
+                "data-locked"
+            };
             if m.alt && key == "l" {
                 // Unlock-all: strip data-locked from every layer in the frame,
                 // batched into one mutation.
@@ -752,17 +751,18 @@ impl Native {
                     (self.canvas_layer_sel.clone(), self.canvas_ids())
                 {
                     if let Some(layers) = self.canvas_frame_layers(&fid) {
-                        if let Some(node) = layers
-                            .get("nodes")
-                            .and_then(Value::as_array)
-                            .and_then(|ns| {
-                                ns.iter()
-                                    .find(|n| {
-                                        n.get("id").and_then(Value::as_str)
-                                            == Some(lid.as_str())
-                                    })
-                                    .cloned()
-                            })
+                        if let Some(node) =
+                            layers
+                                .get("nodes")
+                                .and_then(Value::as_array)
+                                .and_then(|ns| {
+                                    ns.iter()
+                                        .find(|n| {
+                                            n.get("id").and_then(Value::as_str)
+                                                == Some(lid.as_str())
+                                        })
+                                        .cloned()
+                                })
                         {
                             let flagged = node
                                 .get("attributes")
@@ -795,7 +795,10 @@ impl Native {
             && m.alt
             && !m.function
             && self.canvas_open.is_some()
-            && matches!(event.keystroke.key.as_str(), "a" | "d" | "w" | "s" | "h" | "v")
+            && matches!(
+                event.keystroke.key.as_str(),
+                "a" | "d" | "w" | "s" | "h" | "v"
+            )
         {
             let ids = self.canvas_selected_frame_ids();
             let is_distribute = m.control;
@@ -811,18 +814,15 @@ impl Native {
                     let rects: Vec<(String, f32, f32, f32, f32)> = ids
                         .iter()
                         .filter_map(|id| {
-                            self.canvas_frame_rect(id).map(|(x, y, w, h)| {
-                                (id.clone(), x, y, w, h)
-                            })
+                            self.canvas_frame_rect(id)
+                                .map(|(x, y, w, h)| (id.clone(), x, y, w, h))
                         })
                         .collect();
                     if rects.len() == ids.len() {
                         let left = rects.iter().map(|r| r.1).fold(f32::MAX, f32::min);
-                        let right =
-                            rects.iter().map(|r| r.1 + r.3).fold(f32::MIN, f32::max);
+                        let right = rects.iter().map(|r| r.1 + r.3).fold(f32::MIN, f32::max);
                         let top = rects.iter().map(|r| r.2).fold(f32::MAX, f32::min);
-                        let bottom =
-                            rects.iter().map(|r| r.2 + r.4).fold(f32::MIN, f32::max);
+                        let bottom = rects.iter().map(|r| r.2 + r.4).fold(f32::MIN, f32::max);
                         let boxes: Vec<(f32, f32, f32, f32)> =
                             rects.iter().map(|r| (r.1, r.2, r.3, r.4)).collect();
                         let _ = (left, right, top, bottom);
@@ -841,11 +841,7 @@ impl Native {
                         };
                         let mut patches: Vec<(String, f64, f64)> = Vec::new();
                         for (r, (dx, dy)) in rects.iter().zip(shifts.iter()) {
-                            patches.push((
-                                r.0.clone(),
-                                (r.1 + dx) as f64,
-                                (r.2 + dy) as f64,
-                            ));
+                            patches.push((r.0.clone(), (r.1 + dx) as f64, (r.2 + dy) as f64));
                         }
                         if let Some((wid, pid, _)) = self.canvas_ids() {
                             self.layout_canvas_frames(wid, pid, patches, cx);
@@ -879,16 +875,18 @@ impl Native {
                         _ => "justify",
                     };
                     if let Some(layers) = self.canvas_frame_layers(&fid) {
-                        if let Some(node) = layers
-                            .get("nodes")
-                            .and_then(Value::as_array)
-                            .and_then(|ns| {
-                                ns.iter()
-                                    .find(|n| {
-                                        n.get("id").and_then(Value::as_str) == Some(lid.as_str())
-                                    })
-                                    .cloned()
-                            })
+                        if let Some(node) =
+                            layers
+                                .get("nodes")
+                                .and_then(Value::as_array)
+                                .and_then(|ns| {
+                                    ns.iter()
+                                        .find(|n| {
+                                            n.get("id").and_then(Value::as_str)
+                                                == Some(lid.as_str())
+                                        })
+                                        .cloned()
+                                })
                         {
                             let style = node
                                 .get("attributes")
@@ -938,9 +936,8 @@ impl Native {
                     if let Some(layers) = self.canvas_frame_layers(&fid) {
                         let nodes = layers.get("nodes").and_then(Value::as_array);
                         let node = nodes.and_then(|ns| {
-                            ns.iter().find(|n| {
-                                n.get("id").and_then(Value::as_str) == Some(lid.as_str())
-                            })
+                            ns.iter()
+                                .find(|n| n.get("id").and_then(Value::as_str) == Some(lid.as_str()))
                         });
                         if let Some(node) = node {
                             let style = node
@@ -960,15 +957,17 @@ impl Native {
                                 .filter_map(|part| {
                                     let mut it = part.splitn(2, ':');
                                     match (it.next(), it.next()) {
-                                        (Some(k), Some(v)) if !k.trim().is_empty() => Some((
-                                            k.trim().to_string(),
-                                            v.trim().to_string(),
-                                        )),
+                                        (Some(k), Some(v)) if !k.trim().is_empty() => {
+                                            Some((k.trim().to_string(), v.trim().to_string()))
+                                        }
                                         _ => None,
                                     }
                                 })
                                 .collect();
-                            let cur = decls.iter().find(|(k, _)| k == prop).map(|(_, v)| v.clone());
+                            let cur = decls
+                                .iter()
+                                .find(|(k, _)| k == prop)
+                                .map(|(_, v)| v.clone());
                             let next = if cur.as_deref() == Some(on_value) {
                                 off_value
                             } else {
@@ -1316,9 +1315,12 @@ impl Native {
                                     .get("nodes")
                                     .and_then(Value::as_array)
                                     .and_then(|ns| {
-                                        ns.iter().find(|n| {
-                                            n.get("id").and_then(Value::as_str) == Some(lid.as_str())
-                                        }).cloned()
+                                        ns.iter()
+                                            .find(|n| {
+                                                n.get("id").and_then(Value::as_str)
+                                                    == Some(lid.as_str())
+                                            })
+                                            .cloned()
                                     })
                                 {
                                     let style = node
@@ -1331,9 +1333,7 @@ impl Native {
                                         .split(';')
                                         .map(str::trim)
                                         .filter(|d| !d.is_empty())
-                                        .filter(|d| {
-                                            !d.to_ascii_lowercase().starts_with("opacity")
-                                        })
+                                        .filter(|d| !d.to_ascii_lowercase().starts_with("opacity"))
                                         .map(str::to_string)
                                         .collect();
                                     if percent < 100 {
@@ -1387,8 +1387,10 @@ impl Native {
                                 if !frames.is_empty() {
                                     let min_x = frames.iter().map(|r| r.0).fold(f32::MAX, f32::min);
                                     let min_y = frames.iter().map(|r| r.1).fold(f32::MAX, f32::min);
-                                    let max_x = frames.iter().map(|r| r.0 + r.2).fold(f32::MIN, f32::max);
-                                    let max_y = frames.iter().map(|r| r.1 + r.3).fold(f32::MIN, f32::max);
+                                    let max_x =
+                                        frames.iter().map(|r| r.0 + r.2).fold(f32::MIN, f32::max);
+                                    let max_y =
+                                        frames.iter().map(|r| r.1 + r.3).fold(f32::MIN, f32::max);
                                     let bw = (max_x - min_x).max(1.0) + 160.0;
                                     let bh = (max_y - min_y).max(1.0) + 160.0;
                                     let zoom = (vw / bw).min(vh / bh).clamp(0.1, 4.0);
@@ -1397,10 +1399,8 @@ impl Native {
                                     // middle lands at the viewport middle.
                                     let cx_box = (min_x + max_x) / 2.0;
                                     let cy_box = (min_y + max_y) / 2.0;
-                                    self.canvas_pan = (
-                                        vw / 2.0 - cx_box * zoom,
-                                        vh / 2.0 - cy_box * zoom,
-                                    );
+                                    self.canvas_pan =
+                                        (vw / 2.0 - cx_box * zoom, vh / 2.0 - cy_box * zoom);
                                     cx.notify();
                                     return;
                                 }
@@ -1452,9 +1452,9 @@ impl Native {
                                         .filter_map(|part| {
                                             let mut it = part.splitn(2, ':');
                                             match (it.next(), it.next()) {
-                                                (Some(k), Some(v)) if !k.trim().is_empty() => {
-                                                    Some((k.trim().to_string(), v.trim().to_string()))
-                                                }
+                                                (Some(k), Some(v)) if !k.trim().is_empty() => Some(
+                                                    (k.trim().to_string(), v.trim().to_string()),
+                                                ),
                                                 _ => None,
                                             }
                                         })
@@ -1471,8 +1471,7 @@ impl Native {
                                             "row-gap",
                                         ];
                                         decls.retain(|(k, _)| {
-                                            !FLEX_PROPS.contains(&k.as_str())
-                                                && k != "column-gap"
+                                            !FLEX_PROPS.contains(&k.as_str()) && k != "column-gap"
                                         });
                                     } else {
                                         decls.retain(|(k, _)| {
@@ -1484,10 +1483,8 @@ impl Native {
                                             "column".to_string(),
                                         ));
                                     }
-                                    let merged: Vec<String> = decls
-                                        .iter()
-                                        .map(|(k, v)| format!("{k}:{v}"))
-                                        .collect();
+                                    let merged: Vec<String> =
+                                        decls.iter().map(|(k, v)| format!("{k}:{v}")).collect();
                                     let op = json!({
                                         "type": "set_attributes",
                                         "nodeId": lid,
@@ -1524,17 +1521,15 @@ impl Native {
                                         .and_then(Value::as_str)
                                         .unwrap_or("")
                                         .to_string();
-                                    let clipped = style
-                                        .split(';')
-                                        .any(|d| d.trim().starts_with("overflow:hidden")
-                                            || d.trim().starts_with("overflow: hidden"));
+                                    let clipped = style.split(';').any(|d| {
+                                        d.trim().starts_with("overflow:hidden")
+                                            || d.trim().starts_with("overflow: hidden")
+                                    });
                                     let mut decls: Vec<String> = style
                                         .split(';')
                                         .map(str::trim)
                                         .filter(|d| !d.is_empty())
-                                        .filter(|d| {
-                                            !d.to_ascii_lowercase().starts_with("overflow")
-                                        })
+                                        .filter(|d| !d.to_ascii_lowercase().starts_with("overflow"))
                                         .map(str::to_string)
                                         .collect();
                                     if !clipped {
@@ -1640,11 +1635,7 @@ impl Native {
                                 let mut patches: Vec<(String, f64, f64)> = Vec::new();
                                 for id in &ids {
                                     if let Some((x, y)) = self.canvas_frame_pos(id) {
-                                        patches.push((
-                                            id.clone(),
-                                            x + dx as f64,
-                                            y + dy as f64,
-                                        ));
+                                        patches.push((id.clone(), x + dx as f64, y + dy as f64));
                                     }
                                 }
                                 if patches.len() == ids.len() {
@@ -1690,7 +1681,8 @@ impl Native {
                                         pos > 0
                                     };
                                     if movable {
-                                        let parent = super::canvas_render::layer_parent(&layers, &lid);
+                                        let parent =
+                                            super::canvas_render::layer_parent(&layers, &lid);
                                         let op = json!({
                                             "type": "move",
                                             "nodeId": lid,
@@ -1942,7 +1934,10 @@ impl Native {
 
     /// Upstream ShortcutsDialog (isKeyboardShortcutsHelpShortcut, mod+/).
     pub(super) fn open_sc_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("common:shortcuts_searchPlaceholder")));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::i18n::t("common:shortcuts_searchPlaceholder"))
+        });
         cx.subscribe_in(&input, window, |_this, _s, event, _w, cx| {
             if let InputEvent::Change = event {
                 cx.notify();

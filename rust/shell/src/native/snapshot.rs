@@ -783,11 +783,16 @@ impl Native {
                 if let Some(result) = client.call("canvas.renderFrame", payload) {
                     if let Some(png_b64) = result.get("png").and_then(Value::as_str) {
                         use base64::Engine as _;
-                        if let Ok(png) = base64::engine::general_purpose::STANDARD.decode(png_b64)
-                        {
+                        if let Ok(png) = base64::engine::general_purpose::STANDARD.decode(png_b64) {
                             let safe: String = title
                                 .chars()
-                                .map(|c| if c.is_alphanumeric() || c == '-' { c } else { '-' })
+                                .map(|c| {
+                                    if c.is_alphanumeric() || c == '-' {
+                                        c
+                                    } else {
+                                        '-'
+                                    }
+                                })
                                 .collect();
                             let name = format!("synara-{safe}@2x.png");
                             let dir = std::env::var("HOME")
@@ -831,7 +836,12 @@ impl Native {
     }
 
     /// Replace the work's design-token map (canvas.update) and refresh.
-    pub(super) fn set_canvas_tokens(&mut self, work_id: String, tokens: Value, cx: &mut Context<Self>) {
+    pub(super) fn set_canvas_tokens(
+        &mut self,
+        work_id: String,
+        tokens: Value,
+        cx: &mut Context<Self>,
+    ) {
         let cell = self.client.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let c2 = cell.clone();
@@ -884,9 +894,7 @@ impl Native {
                         .map(str::to_string);
                     if let Some(data) = data {
                         use base64::Engine;
-                        if let Ok(bytes) =
-                            base64::engine::general_purpose::STANDARD.decode(&data)
-                        {
+                        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&data) {
                             let image = gpui::Image {
                                 format: gpui::ImageFormat::Png,
                                 bytes,
@@ -922,7 +930,11 @@ impl Native {
                     continue;
                 }
                 let marker = bytes[i + 1];
-                if (0xc0..=0xcf).contains(&marker) && marker != 0xc4 && marker != 0xc8 && marker != 0xcc {
+                if (0xc0..=0xcf).contains(&marker)
+                    && marker != 0xc4
+                    && marker != 0xc8
+                    && marker != 0xcc
+                {
                     let h = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
                     let w = u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]) as u32;
                     if w > 0 && h > 0 {
@@ -1293,7 +1305,9 @@ impl Native {
         h: f64,
         cx: &mut Context<Self>,
     ) {
-        let Some(work) = self.canvas_open.clone() else { return };
+        let Some(work) = self.canvas_open.clone() else {
+            return;
+        };
         let work_id = str_at(&work, "id").to_string();
         let pages = arr(&work, "pages");
         if pages.is_empty() {
@@ -1354,8 +1368,12 @@ impl Native {
         h: f64,
         cx: &mut Context<Self>,
     ) {
-        let Some(work) = self.canvas_open.clone() else { return };
-        let Some(frame_id) = self.canvas_selection.clone() else { return };
+        let Some(work) = self.canvas_open.clone() else {
+            return;
+        };
+        let Some(frame_id) = self.canvas_selection.clone() else {
+            return;
+        };
         let work_id = str_at(&work, "id").to_string();
         let mut page_id = String::new();
         'outer: for page in arr(&work, "pages") {
@@ -1388,20 +1406,22 @@ impl Native {
         let parent_id = self
             .canvas_open
             .as_ref()
-            .and_then(|w| arr(w, "pages").into_iter().find_map(|pg| {
-                arr(&pg, "frames")
-                    .into_iter()
-                    .find(|fr| str_at(fr, "id") == frame_id)
-                    .map(|fr| {
-                        get(fr, "layers")
-                            .get("roots")
-                            .and_then(Value::as_array)
-                            .and_then(|r| r.first())
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string()
-                    })
-            }))
+            .and_then(|w| {
+                arr(w, "pages").into_iter().find_map(|pg| {
+                    arr(&pg, "frames")
+                        .into_iter()
+                        .find(|fr| str_at(fr, "id") == frame_id)
+                        .map(|fr| {
+                            get(fr, "layers")
+                                .get("roots")
+                                .and_then(Value::as_array)
+                                .and_then(|r| r.first())
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string()
+                        })
+                })
+            })
             .filter(|s| !s.is_empty());
         let op = json!({
             "type": "insert_layers",
@@ -1630,12 +1650,12 @@ impl Native {
                 .spawn(async move { ensure_client(&cell) })
                 .await;
             let Some(client) = client else { return };
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    client.call("canvas.turnActivity", json!({"threadId": thread_id}))
-                })
-                .await;
+            let res =
+                cx.background_executor()
+                    .spawn(async move {
+                        client.call("canvas.turnActivity", json!({"threadId": thread_id}))
+                    })
+                    .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
                 if let Some(v) = res {
                     this.canvas_turns = v

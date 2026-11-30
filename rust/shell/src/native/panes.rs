@@ -10,7 +10,7 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants as _},
-        input::{Editor, EditorState, Input, InputEvent, InputState},
+    input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{Slider, SliderEvent, SliderState},
@@ -297,10 +297,7 @@ impl Native {
                 .child(ctrl)
         };
         // SettingsRow with upstream `status` line (pt-1 text-ui-sm muted) below the description.
-        let srow_st = |title: &str,
-                       desc: &str,
-                       status: &str,
-                       ctrl: gpui::AnyElement| {
+        let srow_st = |title: &str, desc: &str, status: &str, ctrl: gpui::AnyElement| {
             let (title, desc, status) = (title.to_string(), desc.to_string(), status.to_string());
             crate::rtl::h_flex_dir()
                 .w_full()
@@ -357,13 +354,18 @@ impl Native {
                         .text_color(theme.muted_foreground),
                 );
             }
-            b.child(div().text_size(px(13.)).whitespace_nowrap().child(crate::i18n::t_text(label)))
-                .child(
-                    svg_icon(icons::CHEVRON_DOWN)
-                        .size(px(12.))
-                        .text_color(theme.muted_foreground),
-                )
-                .into_any_element()
+            b.child(
+                div()
+                    .text_size(px(13.))
+                    .whitespace_nowrap()
+                    .child(crate::i18n::t_text(label)),
+            )
+            .child(
+                svg_icon(icons::CHEVRON_DOWN)
+                    .size(px(12.))
+                    .text_color(theme.muted_foreground),
+            )
+            .into_any_element()
         };
         // Upstream Button size="xs" variant="outline": h-6, px 7px, text-ui-xs,
         // rounded-sm, medium weight.
@@ -737,7 +739,11 @@ impl Native {
                 .gap_4()
                 .pb(px(7.));
             if self.settings_section == "profile" {
-                head = crate::rtl::h_flex_dir().items_start().w_full().justify_flex_end().gap_4();
+                head = crate::rtl::h_flex_dir()
+                    .items_start()
+                    .w_full()
+                    .justify_flex_end()
+                    .gap_4();
             } else {
                 head = head.child(
                 v_flex()
@@ -1192,17 +1198,20 @@ impl Native {
                     ))
                     .into_any_element();
                 let safety = v_flex()
-                    .child(srow(&crate::i18n::t("settings:changed_deleteConfirmation"),
+                    .child(srow(
+                        &crate::i18n::t("settings:changed_deleteConfirmation"),
                         "Ask before deleting a thread and its chat history.",
                         sw(cx, "confirmThreadDelete", true),
                     ))
                     .child(divider())
-                    .child(srow(&crate::i18n::t("settings:changed_archiveConfirmation"),
+                    .child(srow(
+                        &crate::i18n::t("settings:changed_archiveConfirmation"),
                         "Ask before archiving a thread.",
                         sw(cx, "confirmThreadArchive", false),
                     ))
                     .child(divider())
-                    .child(srow(&crate::i18n::t("settings:changed_terminalCloseConfirmation"),
+                    .child(srow(
+                        &crate::i18n::t("settings:changed_terminalCloseConfirmation"),
                         "Ask before closing a terminal tab and clearing its history.",
                         sw(cx, "confirmTerminalTabClose", true),
                     ))
@@ -1225,7 +1234,9 @@ impl Native {
                         .child(
                             v_flex()
                                 .gap_1p5()
-                                .child(section_label(&crate::i18n::t("settings:behavior_safetyConfirmations")))
+                                .child(section_label(&crate::i18n::t(
+                                    "settings:behavior_safetyConfirmations",
+                                )))
                                 .child(card(safety)),
                         ),
                 );
@@ -1739,155 +1750,169 @@ impl Native {
                 let months = [
                     "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
                 ];
-                settings_pane =
-                    settings_pane
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .items_center()
-                                .gap(px(6.))
-                                .py_4()
-                                // Upstream ProfileSettingsPanel hero: 64px avatar (default
-                                // emerald) with 20px initials, 24px/32 semibold name from
-                                // toDisplayName(identity.homeDirBasename), 13px handle line.
-                                .child(
-                                    div()
-                                        .size(px(64.))
-                                        .rounded_full()
-                                        .bg(rgb(0x22c55e))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(
-                                            div()
-                                                .text_size(px(20.))
-                                                .line_height(px(28.))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(gpui::white())
-                                                .child(profile_initials.clone()),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .mt(px(6.))
-                                        .text_size(px(24.))
-                                        .line_height(px(32.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(profile_name.clone()),
-                                )
-                                .child(
-                                    crate::rtl::h_flex_dir()
-                                        .gap(px(6.))
-                                        .text_size(px(13.))
-                                        .line_height(px(17.875))
-                                        .text_color(theme.muted_foreground)
-                                        .child(profile_handle.clone())
-                                        .child("\u{b7}")
-                                        // Upstream: the app name sits in a small
-                                        // rounded-full chip (border foreground 7%,
-                                        // px-1.5 py-px).
-                                        .child(
-                                            div()
-                                                .px(px(6.))
-                                                .py(px(1.))
-                                                .rounded_full()
-                                                .border_1()
-                                                .border_color(theme.foreground.opacity(0.07))
-                                                .child(crate::i18n::t("settings:navGroup_synara")),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            crate::rtl::h_flex_dir()
-                                .w_full()
-                                .py_2()
-                                .child(stat(
-                                    num("lifetimeTokens").unwrap_or_else(|| "\u{2014}".into()),
-                                    "Lifetime tokens",
-                                ))
-                                .child(stat(
-                                    num("peakDay").unwrap_or_else(|| "\u{2014}".into()),
-                                    "Peak day",
-                                ))
-                                .child(stat(
-                                    num("totalPrompts").unwrap_or_else(|| "0".into()),
-                                    "Total prompts",
-                                ))
-                                .child(stat(
-                                    num("currentStreak")
-                                        .map(|s| crate::i18n::t_with("common:days", &[("amount", s)]))
-                                        .unwrap_or_else(|| "0 days".into()),
-                                    "Current streak",
-                                ))
-                                .child(stat(
-                                    num("longestStreak")
-                                        .map(|s| crate::i18n::t_with("common:days", &[("amount", s)]))
-                                        .unwrap_or_else(|| "0 days".into()),
-                                    "Longest streak",
-                                )),
-                        )
-                        .child(section_label(&crate::i18n::t("onboarding:phoneActivity")))
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .gap_2()
-                                .child(crate::rtl::h_flex_dir().gap(px(3.)).children((0..44).map(|_| heat_col())))
-                                .child(crate::rtl::h_flex_dir().w_full().justify_between().children(months.map(
-                                    |m| {
+                settings_pane = settings_pane
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .items_center()
+                            .gap(px(6.))
+                            .py_4()
+                            // Upstream ProfileSettingsPanel hero: 64px avatar (default
+                            // emerald) with 20px initials, 24px/32 semibold name from
+                            // toDisplayName(identity.homeDirBasename), 13px handle line.
+                            .child(
+                                div()
+                                    .size(px(64.))
+                                    .rounded_full()
+                                    .bg(rgb(0x22c55e))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        div()
+                                            .text_size(px(20.))
+                                            .line_height(px(28.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(gpui::white())
+                                            .child(profile_initials.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .mt(px(6.))
+                                    .text_size(px(24.))
+                                    .line_height(px(32.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(profile_name.clone()),
+                            )
+                            .child(
+                                crate::rtl::h_flex_dir()
+                                    .gap(px(6.))
+                                    .text_size(px(13.))
+                                    .line_height(px(17.875))
+                                    .text_color(theme.muted_foreground)
+                                    .child(profile_handle.clone())
+                                    .child("\u{b7}")
+                                    // Upstream: the app name sits in a small
+                                    // rounded-full chip (border foreground 7%,
+                                    // px-1.5 py-px).
+                                    .child(
+                                        div()
+                                            .px(px(6.))
+                                            .py(px(1.))
+                                            .rounded_full()
+                                            .border_1()
+                                            .border_color(theme.foreground.opacity(0.07))
+                                            .child(crate::i18n::t("settings:navGroup_synara")),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        crate::rtl::h_flex_dir()
+                            .w_full()
+                            .py_2()
+                            .child(stat(
+                                num("lifetimeTokens").unwrap_or_else(|| "\u{2014}".into()),
+                                "Lifetime tokens",
+                            ))
+                            .child(stat(
+                                num("peakDay").unwrap_or_else(|| "\u{2014}".into()),
+                                "Peak day",
+                            ))
+                            .child(stat(
+                                num("totalPrompts").unwrap_or_else(|| "0".into()),
+                                "Total prompts",
+                            ))
+                            .child(stat(
+                                num("currentStreak")
+                                    .map(|s| crate::i18n::t_with("common:days", &[("amount", s)]))
+                                    .unwrap_or_else(|| "0 days".into()),
+                                "Current streak",
+                            ))
+                            .child(stat(
+                                num("longestStreak")
+                                    .map(|s| crate::i18n::t_with("common:days", &[("amount", s)]))
+                                    .unwrap_or_else(|| "0 days".into()),
+                                "Longest streak",
+                            )),
+                    )
+                    .child(section_label(&crate::i18n::t("onboarding:phoneActivity")))
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .gap_2()
+                            .child(
+                                crate::rtl::h_flex_dir()
+                                    .gap(px(3.))
+                                    .children((0..44).map(|_| heat_col())),
+                            )
+                            .child(
+                                crate::rtl::h_flex_dir()
+                                    .w_full()
+                                    .justify_between()
+                                    .children(months.map(|m| {
                                         div()
                                             .text_xs()
                                             .text_color(theme.muted_foreground)
                                             .child(m)
                                             .into_any_element()
-                                    },
-                                ))),
-                        )
-                        .child(
-                            crate::rtl::h_flex_dir()
-                                .w_full()
-                                .items_start()
-                                .gap_6()
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .gap_1()
-                                        .child(section_label(&crate::i18n::t("settings:profile_activityInsights")))
-                                        .child(ins("Most used provider", "\u{2014}".into()))
-                                        .child(ins("Most used reasoning", "\u{2014}".into()))
-                                        .child(ins("Most active hour", "\u{2014}".into()))
-                                        .child(ins("Most worked project", "\u{2014}".into()))
-                                        .child(ins("Skills explored", "0".into()))
-                                        .child(ins("Total skills used", "0".into()))
-                                        .child(ins("Total threads", format!("{threads_total}"))),
-                                )
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .gap_1()
-                                        .child(section_label(&crate::i18n::t("settings:profile_mostUsedPlugins")))
-                                        .child(
-                                            div()
-                                                .py(px(4.))
-                                                .text_size(px(13.))
-                                                .text_color(theme.muted_foreground)
-                                                .child(crate::i18n::t("settings:profile_noSkillsOrAgentsUsed")),
-                                        ),
-                                ),
-                        )
-                        .child(section_label(&crate::i18n::t("settings:profile_modelUsage")))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(theme.muted_foreground)
-                                .child("Share of turns."),
-                        )
-                        .child(
-                            div()
-                                .pt_1()
-                                .text_size(px(13.))
-                                .text_color(theme.muted_foreground)
-                                .child(crate::i18n::t("settings:profile_noModelActivity")),
-                        );
+                                    })),
+                            ),
+                    )
+                    .child(
+                        crate::rtl::h_flex_dir()
+                            .w_full()
+                            .items_start()
+                            .gap_6()
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .gap_1()
+                                    .child(section_label(&crate::i18n::t(
+                                        "settings:profile_activityInsights",
+                                    )))
+                                    .child(ins("Most used provider", "\u{2014}".into()))
+                                    .child(ins("Most used reasoning", "\u{2014}".into()))
+                                    .child(ins("Most active hour", "\u{2014}".into()))
+                                    .child(ins("Most worked project", "\u{2014}".into()))
+                                    .child(ins("Skills explored", "0".into()))
+                                    .child(ins("Total skills used", "0".into()))
+                                    .child(ins("Total threads", format!("{threads_total}"))),
+                            )
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .gap_1()
+                                    .child(section_label(&crate::i18n::t(
+                                        "settings:profile_mostUsedPlugins",
+                                    )))
+                                    .child(
+                                        div()
+                                            .py(px(4.))
+                                            .text_size(px(13.))
+                                            .text_color(theme.muted_foreground)
+                                            .child(crate::i18n::t(
+                                                "settings:profile_noSkillsOrAgentsUsed",
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .child(section_label(&crate::i18n::t(
+                        "settings:profile_modelUsage",
+                    )))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(theme.muted_foreground)
+                            .child("Share of turns."),
+                    )
+                    .child(
+                        div()
+                            .pt_1()
+                            .text_size(px(13.))
+                            .text_color(theme.muted_foreground)
+                            .child(crate::i18n::t("settings:profile_noModelActivity")),
+                    );
             }
 
             // ---------- Accounts ----------
@@ -2165,7 +2190,8 @@ impl Native {
                         let current = fmt_ver(str_at(p, "version"));
                         let advisory = get(p, "versionAdvisory");
                         let update_label = if !update_checks {
-                            current.map(|v| crate::i18n::t_with("settings:current", &[("value0", v)]))
+                            current
+                                .map(|v| crate::i18n::t_with("settings:current", &[("value0", v)]))
                         } else {
                             match str_at(get(p, "updateState"), "status") {
                                 "queued" => Some(crate::i18n::t_text("Update queued")),
@@ -2189,7 +2215,12 @@ impl Native {
                                             )),
                                         }
                                     } else {
-                                        current.map(|v| crate::i18n::t_with("settings:current", &[("value0", v)]))
+                                        current.map(|v| {
+                                            crate::i18n::t_with(
+                                                "settings:current",
+                                                &[("value0", v)],
+                                            )
+                                        })
                                     }
                                 }
                             }
@@ -2496,8 +2527,21 @@ impl Native {
                             .px_3()
                             .py(px(10.))
                             .gap(px(2.))
-                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("common:plugin_noSkillsFound")))
-                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:addASkillFolderContainingASKILLMdTo")))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(crate::i18n::t("common:plugin_noSkillsFound")),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .text_size(px(13.))
+                                    .text_color(theme.muted_foreground)
+                                    .child(crate::i18n::t(
+                                        "settings:addASkillFolderContainingASKILLMdTo",
+                                    )),
+                            )
                             .into_any_element(),
                     ));
                 }
@@ -2734,7 +2778,9 @@ impl Native {
                         })
                     } else {
                         match str_at(inst, "displayName").trim() {
-                            "" if !inst_id.is_empty() => Some(crate::i18n::t_text("Default account")),
+                            "" if !inst_id.is_empty() => {
+                                Some(crate::i18n::t_text("Default account"))
+                            }
                             "" => None,
                             n => Some(n.to_string()),
                         }
@@ -2773,46 +2819,50 @@ impl Native {
                             .child(t)
                             .into_any_element()
                     };
-                    let body: gpui::AnyElement = if status == "ok"
-                        && (!limits.is_empty() || !lines.is_empty())
-                    {
-                        // Meter rows are a follow-up; label/value rows for now.
-                        let row = |l: String, v: String| {
-                            crate::rtl::h_flex_dir()
-                                .justify_between()
-                                .text_size(px(13.))
-                                .line_height(px(21.125))
-                                .child(div().text_color(theme.muted_foreground).child(l))
-                                .child(div().child(v))
+                    let body: gpui::AnyElement =
+                        if status == "ok" && (!limits.is_empty() || !lines.is_empty()) {
+                            // Meter rows are a follow-up; label/value rows for now.
+                            let row = |l: String, v: String| {
+                                crate::rtl::h_flex_dir()
+                                    .justify_between()
+                                    .text_size(px(13.))
+                                    .line_height(px(21.125))
+                                    .child(div().text_color(theme.muted_foreground).child(l))
+                                    .child(div().child(v))
+                                    .into_any_element()
+                            };
+                            v_flex()
+                                .gap(px(4.))
+                                .children(limits.iter().map(|l| {
+                                    let pct = get(l, "usedPercent")
+                                        .as_f64()
+                                        .map(|p| format!("{}% used", p.round()))
+                                        .unwrap_or_default();
+                                    row(str_at(l, "window").to_string(), pct)
+                                }))
+                                .children(lines.iter().map(|l| {
+                                    row(
+                                        str_at(l, "label").to_string(),
+                                        str_at(l, "value").to_string(),
+                                    )
+                                }))
                                 .into_any_element()
+                        } else if status == "ok" {
+                            body_text("No usage data reported yet.".into())
+                        } else {
+                            body_text(match str_at(s, "detail") {
+                                "" => match sign_in_cmd(&pid) {
+                                    Some(c) => crate::i18n::t_with(
+                                        "settings:usageSignInCommand",
+                                        &[("command", c)],
+                                    ),
+                                    None => crate::i18n::t_text(
+                                        "Sign in with the provider CLI to see usage.",
+                                    ),
+                                },
+                                d => d.to_string(),
+                            })
                         };
-                        v_flex()
-                            .gap(px(4.))
-                            .children(limits.iter().map(|l| {
-                                let pct = get(l, "usedPercent")
-                                    .as_f64()
-                                    .map(|p| format!("{}% used", p.round()))
-                                    .unwrap_or_default();
-                                row(str_at(l, "window").to_string(), pct)
-                            }))
-                            .children(lines.iter().map(|l| {
-                                row(
-                                    str_at(l, "label").to_string(),
-                                    str_at(l, "value").to_string(),
-                                )
-                            }))
-                            .into_any_element()
-                    } else if status == "ok" {
-                        body_text("No usage data reported yet.".into())
-                    } else {
-                        body_text(match str_at(s, "detail") {
-                            "" => match sign_in_cmd(&pid) {
-                                Some(c) => crate::i18n::t_with("settings:usageSignInCommand", &[("command", c)]),
-                                None => crate::i18n::t_text("Sign in with the provider CLI to see usage."),
-                            },
-                            d => d.to_string(),
-                        })
-                    };
                     card(
                         v_flex()
                             .p(px(16.))
@@ -3119,16 +3169,19 @@ impl Native {
                     ),
                 ];
                 settings_pane = settings_pane.child(search).child(
-                    crate::rtl::h_flex_dir().gap_2().child(dark_btn("Add custom")).child(
-                        crate::rtl::h_flex_dir()
-                            .h(px(32.))
-                            .px(px(11.))
-                            .items_center()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(theme.border)
-                            .child(div().text_size(px(13.)).child("Add local server")),
-                    ),
+                    crate::rtl::h_flex_dir()
+                        .gap_2()
+                        .child(dark_btn("Add custom"))
+                        .child(
+                            crate::rtl::h_flex_dir()
+                                .h(px(32.))
+                                .px(px(11.))
+                                .items_center()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(theme.border)
+                                .child(div().text_size(px(13.)).child("Add local server")),
+                        ),
                 );
                 let mut catalog_grid = v_flex().w_full().gap(px(2.));
                 let mut first_cat = true;
@@ -3144,57 +3197,61 @@ impl Native {
                     for chunk in cat_items.chunks(2) {
                         let mut row = crate::rtl::h_flex_dir().w_full().gap(px(24.));
                         for (_, name, desc, icon) in chunk {
-                            row = row.child(
-                                crate::rtl::h_flex_dir()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap_3()
-                                    .py(px(10.))
-                                    .child(
-                                        div()
-                                            .w(px(44.))
-                                            .h(px(44.))
-                                            .flex_shrink_0()
-                                            .rounded(px(14.))
-                                            .border_1()
-                                            .border_color(theme.border)
-                                            .bg(gpui::white())
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(
-                                                gpui::img(super::asset_dir().join(format!("icons/brands/{}.svg", *icon)))
-                                                .size(px(20.)),
-                                            ),
-                                    )
-                                    .child(
-                                        v_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .gap(px(1.))
-                                            .child(
-                                                div()
-                                                    .text_size(px(14.))
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .child(*name),
-                                            )
-                                            .child(
-                                                div()
-                                                    .w_full()
-                                                    .text_size(px(13.))
-                                                    .text_color(theme.muted_foreground)
-                                                    .child(crate::i18n::t_text(desc)),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .px_2()
-                                            .text_size(px(13.))
-                                            .text_color(theme.muted_foreground)
-                                            .child("+"),
-                                    ),
-                            );
+                            row =
+                                row.child(
+                                    crate::rtl::h_flex_dir()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .items_center()
+                                        .gap_3()
+                                        .py(px(10.))
+                                        .child(
+                                            div()
+                                                .w(px(44.))
+                                                .h(px(44.))
+                                                .flex_shrink_0()
+                                                .rounded(px(14.))
+                                                .border_1()
+                                                .border_color(theme.border)
+                                                .bg(gpui::white())
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    gpui::img(super::asset_dir().join(format!(
+                                                        "icons/brands/{}.svg",
+                                                        *icon
+                                                    )))
+                                                    .size(px(20.)),
+                                                ),
+                                        )
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap(px(1.))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(14.))
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .child(*name),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .w_full()
+                                                        .text_size(px(13.))
+                                                        .text_color(theme.muted_foreground)
+                                                        .child(crate::i18n::t_text(desc)),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .px_2()
+                                                .text_size(px(13.))
+                                                .text_color(theme.muted_foreground)
+                                                .child("+"),
+                                        ),
+                                );
                         }
                         if chunk.len() == 1 {
                             row = row.child(div().flex_1());
@@ -3316,8 +3373,20 @@ impl Native {
                             .px_3()
                             .py(px(10.))
                             .gap(px(2.))
-                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:noConnectedAgents")))
-                            .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:connectCodexClaudeOrAnotherLocalMCPAgentTo")))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(crate::i18n::t("settings:noConnectedAgents")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(theme.muted_foreground)
+                                    .child(crate::i18n::t(
+                                        "settings:connectCodexClaudeOrAnotherLocalMCPAgentTo",
+                                    )),
+                            )
                             .into_any_element(),
                     ));
                 }
@@ -3630,7 +3699,9 @@ impl Native {
                                 div()
                                     .text_size(px(13.))
                                     .text_color(theme.muted_foreground)
-                                    .child(crate::i18n::t("settings:noAppManagedWorktreesFoundYet")),
+                                    .child(crate::i18n::t(
+                                        "settings:noAppManagedWorktreesFoundYet",
+                                    )),
                             ),
                     );
                 }
@@ -3673,9 +3744,25 @@ impl Native {
                         .items_center()
                         .justify_center()
                         .gap_2()
-                        .child(svg_icon(icons::TRASH).size(px(20.)).text_color(theme.muted_foreground))
-                        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:archived_noArchivedThreads")))
-                        .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:archivedThreadsWillAppearHereAndCanBeRestored"))),
+                        .child(
+                            svg_icon(icons::TRASH)
+                                .size(px(20.))
+                                .text_color(theme.muted_foreground),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(crate::i18n::t("settings:archived_noArchivedThreads")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(theme.muted_foreground)
+                                .child(crate::i18n::t(
+                                    "settings:archivedThreadsWillAppearHereAndCanBeRestored",
+                                )),
+                        ),
                 );
             }
 
@@ -3926,7 +4013,8 @@ impl Native {
                     }
 
                     let logins = arr(&snapshot, "logins").to_vec();
-                    settings_pane = settings_pane.child(section_label(&crate::i18n::t("computer:logins")));
+                    settings_pane =
+                        settings_pane.child(section_label(&crate::i18n::t("computer:logins")));
                     if locked {
                         settings_pane = settings_pane.child(card(
                             div()
@@ -4082,9 +4170,9 @@ impl Native {
                                         .justify_between()
                                         .gap_3()
                                         .child(
-                                            div()
-                                                .text_size(px(13.))
-                                                .child(crate::i18n::t("computer:deleteThisSavedLogin")),
+                                            div().text_size(px(13.)).child(crate::i18n::t(
+                                                "computer:deleteThisSavedLogin",
+                                            )),
                                         )
                                         .child(
                                             crate::rtl::h_flex_dir()
@@ -4341,7 +4429,8 @@ impl Native {
                 };
                 let mut rows = v_flex();
                 if crate::desktop_identity::runtime_flavor() == "beta" {
-                    rows = rows.child(srow(&crate::i18n::t("settings:switchBackToSynara"),
+                    rows = rows.child(srow(
+                        &crate::i18n::t("settings:switchBackToSynara"),
                         "Open stable Synara with its own data. Beta data is never copied back.",
                         beta_button("leave", "leave", "Open Synara", cx),
                     ));
@@ -4428,37 +4517,40 @@ impl Native {
                         .into_any_element()
                 };
                 settings_pane = settings_pane.child(
-                    v_flex().gap_1p5().child(section_label(&crate::i18n::t("onboarding:changed_theme"))).child(
-                        crate::rtl::h_flex_dir()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .id("theme-card-system")
-                                    .cursor_pointer()
-                                    .child(theme_card(0, "System", self.appearance_mode == 0))
-                                    .on_click(cx.listener(|this, _ev, w, cx| {
-                                        this.set_appearance_mode(0, w, cx)
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id("theme-card-light")
-                                    .cursor_pointer()
-                                    .child(theme_card(1, "Light", self.appearance_mode == 1))
-                                    .on_click(cx.listener(|this, _ev, w, cx| {
-                                        this.set_appearance_mode(1, w, cx)
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id("theme-card-dark")
-                                    .cursor_pointer()
-                                    .child(theme_card(2, "Dark", self.appearance_mode == 2))
-                                    .on_click(cx.listener(|this, _ev, w, cx| {
-                                        this.set_appearance_mode(2, w, cx)
-                                    })),
-                            ),
-                    ),
+                    v_flex()
+                        .gap_1p5()
+                        .child(section_label(&crate::i18n::t("onboarding:changed_theme")))
+                        .child(
+                            crate::rtl::h_flex_dir()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .id("theme-card-system")
+                                        .cursor_pointer()
+                                        .child(theme_card(0, "System", self.appearance_mode == 0))
+                                        .on_click(cx.listener(|this, _ev, w, cx| {
+                                            this.set_appearance_mode(0, w, cx)
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .id("theme-card-light")
+                                        .cursor_pointer()
+                                        .child(theme_card(1, "Light", self.appearance_mode == 1))
+                                        .on_click(cx.listener(|this, _ev, w, cx| {
+                                            this.set_appearance_mode(1, w, cx)
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .id("theme-card-dark")
+                                        .cursor_pointer()
+                                        .child(theme_card(2, "Dark", self.appearance_mode == 2))
+                                        .on_click(cx.listener(|this, _ev, w, cx| {
+                                            this.set_appearance_mode(2, w, cx)
+                                        })),
+                                ),
+                        ),
                 );
                 // Upstream CODE_THEME_OPTIONS (theme.logic.ts): id, label,
                 // supported variants.
@@ -4523,10 +4615,19 @@ impl Native {
                     let mode = ["system", "light", "dark"][self.appearance_mode.min(2) as usize];
                     let variant = if dark { "dark" } else { "light" };
                     let desc: String = match (dark == resolved_dark, mode == "system") {
-                        (true, true) => crate::i18n::t_with("common:systemIsCurrentlyUsingThisSlot", &[("value0", variant)]),
+                        (true, true) => crate::i18n::t_with(
+                            "common:systemIsCurrentlyUsingThisSlot",
+                            &[("value0", variant)],
+                        ),
                         (true, false) => crate::i18n::t_text("This is the active theme right now."),
-                        (false, true) => crate::i18n::t_with("common:usedWhenYourSystemSwitchesTo", &[("value0", variant)]),
-                        (false, false) => crate::i18n::t_with("common:inactiveWhileTheAppIsLockedTo", &[("value0", mode)]),
+                        (false, true) => crate::i18n::t_with(
+                            "common:usedWhenYourSystemSwitchesTo",
+                            &[("value0", variant)],
+                        ),
+                        (false, false) => crate::i18n::t_with(
+                            "common:inactiveWhileTheAppIsLockedTo",
+                            &[("value0", mode)],
+                        ),
                     };
                     // Stored pack overrides win over the built-in swatches.
                     let pk = self
@@ -4808,7 +4909,9 @@ impl Native {
                                                                 this.tp_reset_pack(dark, cx);
                                                             },
                                                         ))
-                                                        .child(crate::i18n::t("common:theme_reset")),
+                                                        .child(crate::i18n::t(
+                                                            "common:theme_reset",
+                                                        )),
                                                 )
                                             }),
                                     )
@@ -4838,7 +4941,9 @@ impl Native {
                                                             cx.notify();
                                                         },
                                                     ))
-                                                    .child(crate::i18n::t("workspace:theme_import")),
+                                                    .child(crate::i18n::t(
+                                                        "workspace:theme_import",
+                                                    )),
                                             )
                                             .child(
                                                 div()
@@ -5022,21 +5127,31 @@ impl Native {
                                 v_flex()
                                     .items_end()
                                     .gap(px(4.))
-                                    .child(swatch_click(dark, "fontUi", font_field(font_ui.clone(), "System default")))
+                                    .child(swatch_click(
+                                        dark,
+                                        "fontUi",
+                                        font_field(font_ui.clone(), "System default"),
+                                    ))
                                     .child(
                                         div()
                                             .text_size(px(12.))
                                             .line_height(px(18.))
                                             .whitespace_nowrap()
                                             .text_color(theme.foreground.opacity(0.58))
-                                            .child(crate::i18n::t("common:useSystemUIFontIsOnThemeFontsAre")),
+                                            .child(crate::i18n::t(
+                                                "common:useSystemUIFontIsOnThemeFontsAre",
+                                            )),
                                     )
                                     .into_any_element(),
                             ))
                             .child(divider())
                             .child(prow(
                                 "Code font",
-                                swatch_click(dark, "fontCode", font_field(font_code.clone(), "\"JetBrains Mono\"")),
+                                swatch_click(
+                                    dark,
+                                    "fontCode",
+                                    font_field(font_code.clone(), "\"JetBrains Mono\""),
+                                ),
                             ))
                             .child(divider())
                             .child(prow("Window", window_seg.into_any_element()))
@@ -5201,7 +5316,12 @@ impl Native {
                 } else {
                     theme.muted_foreground
                 }))
-                .child(div().text_size(px(13.)).whitespace_nowrap().child(crate::i18n::t_text(label)));
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .whitespace_nowrap()
+                        .child(crate::i18n::t_text(label)),
+                );
             if let Some(b) = badge {
                 row = row.child(
                     div()
@@ -5255,7 +5375,11 @@ impl Native {
             let mut any = false;
             for (_group, items) in settings_nav {
                 for (id, label, icon, badge) in *items {
-                    if !label.to_lowercase().contains(nav_query.as_str()) && !crate::i18n::t_text(label).to_lowercase().contains(nav_query.as_str()) {
+                    if !label.to_lowercase().contains(nav_query.as_str())
+                        && !crate::i18n::t_text(label)
+                            .to_lowercase()
+                            .contains(nav_query.as_str())
+                    {
                         continue;
                     }
                     any = true;
@@ -5617,7 +5741,10 @@ impl Native {
                             .border_color(rgb(0xf2c94c))
                             .into_any_element()
                     };
-                    let mut tail = crate::rtl::h_flex_dir().ml_auto().gap(px(8.)).items_center();
+                    let mut tail = crate::rtl::h_flex_dir()
+                        .ml_auto()
+                        .gap(px(8.))
+                        .items_center();
                     if lt_error {
                         tail = tail.child(
                             div()
@@ -5634,12 +5761,16 @@ impl Native {
                                 .child(when),
                         )
                         .child(
-                            crate::rtl::h_flex_dir().gap(px(4.)).items_center().child(icon_el).child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(theme.muted_foreground.opacity(0.8))
-                                    .child(klabel),
-                            ),
+                            crate::rtl::h_flex_dir()
+                                .gap(px(4.))
+                                .items_center()
+                                .child(icon_el)
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(theme.muted_foreground.opacity(0.8))
+                                        .child(klabel),
+                                ),
                         ),
                     );
                     col = col.child(
@@ -5756,7 +5887,9 @@ impl Native {
                         .text_size(px(13.))
                         .line_height(px(18.))
                         .text_color(theme.muted_foreground)
-                        .child(crate::i18n::t("common:draftedPromptsRunningTurnsAndCompletedChatsWillShow")),
+                        .child(crate::i18n::t(
+                            "common:draftedPromptsRunningTurnsAndCompletedChatsWillShow",
+                        )),
                 )
                 .into_any_element()
         } else {
@@ -6303,14 +6436,18 @@ impl Native {
                             .icon(svg_icon(icons::MORE).size(px(14.)).text_color(gh_icon_ink))
                             .dropdown_menu(move |menu, _, _| {
                                 let weak = gh_actions_weak.clone();
-                                menu.min_w(px(150.))
-                                    .item(PopupMenuItem::new(crate::i18n::t("chat:list_refreshAriaLabel")).on_click(
+                                menu.min_w(px(150.)).item(
+                                    PopupMenuItem::new(crate::i18n::t(
+                                        "chat:list_refreshAriaLabel",
+                                    ))
+                                    .on_click(
                                         move |_, _w, cx| {
                                             let _ = weak.update(cx, |this, cx| {
                                                 this.fetch_github_inbox(cx);
                                             });
                                         },
-                                    ))
+                                    ),
+                                )
                             }),
                     ),
             )
@@ -6405,7 +6542,11 @@ impl Native {
                             .size(px(14.))
                             .text_color(theme.foreground),
                     )
-                    .child(div().text_size(px(13.)).child(crate::i18n::t("automation:list_newAutomation"))),
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .child(crate::i18n::t("automation:list_newAutomation")),
+                    ),
             );
         for def in self.autom_defs.clone() {
             let id = str_at(&def, "id").to_string();
@@ -6677,7 +6818,11 @@ impl Native {
                             .border_color(theme.border)
                             .cursor_pointer()
                             .hover(|d| d.bg(theme.secondary))
-                            .child(div().text_size(px(12.)).child(crate::i18n::t("desktop:profile_edit")))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .child(crate::i18n::t("desktop:profile_edit")),
+                            )
                             .on_click(cx.listener(move |this, _e, w, cx| {
                                 this.open_autom_dialog(Some(def_edit.clone()), w, cx);
                             })),
@@ -6809,7 +6954,11 @@ impl Native {
                             .size(px(14.))
                             .text_color(theme.muted_foreground),
                     )
-                    .child(div().text_size(px(13.)).child(crate::i18n::t("workspace:newHub"))),
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .child(crate::i18n::t("workspace:newHub")),
+                    ),
             )
             .child(
                 div()
@@ -6850,7 +6999,9 @@ impl Native {
                     .mt(px(4.))
                     .text_size(px(13.))
                     .text_color(theme.muted_foreground)
-                    .child(crate::i18n::t("common:createOneFromTheSidebarToCoordinateWorkAcross")),
+                    .child(crate::i18n::t(
+                        "common:createOneFromTheSidebarToCoordinateWorkAcross",
+                    )),
             );
 
         // ---- terminal surface (upstream workspace mode: the Terminal surface

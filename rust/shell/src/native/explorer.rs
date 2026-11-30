@@ -9,7 +9,7 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants as _},
-        input::{Editor, EditorState, Input, InputEvent, InputState},
+    input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{Slider, SliderEvent, SliderState},
@@ -566,9 +566,7 @@ impl Native {
                 let still_open = this
                     .update(cx, |this: &mut Self, cx| {
                         if let Some(v) = v {
-                            if let Some(f) =
-                                this.open_files.iter_mut().find(|f| f.path == path)
-                            {
+                            if let Some(f) = this.open_files.iter_mut().find(|f| f.path == path) {
                                 f.text = str_at(&v, "contents").to_string();
                                 f.meta = (
                                     str_at(&v, "version").to_string(),

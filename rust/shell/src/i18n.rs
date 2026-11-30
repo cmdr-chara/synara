@@ -89,7 +89,9 @@ fn catalog(lang: &str) -> HashMap<String, String> {
         .unwrap_or_default();
     // Shell-specific overlay: strings upstream doesn't carry, authored in
     // tools/gen_extra_locales.py. Overlay wins on key collisions (shell: ns).
-    if let Some(extra) = embedded_extra(lang).and_then(|raw| serde_json::from_str::<HashMap<String, String>>(raw).ok()) {
+    if let Some(extra) = embedded_extra(lang)
+        .and_then(|raw| serde_json::from_str::<HashMap<String, String>>(raw).ok())
+    {
         parsed.extend(extra);
     }
     if let Ok(mut w) = CATALOGS.write() {
@@ -225,8 +227,7 @@ pub fn t_with<K: AsRef<str>, V: std::fmt::Display>(key: &str, vars: &[(K, V)]) -
         .find_map(|(_, v)| v.to_string().parse::<i64>().ok());
     let locale = current_locale();
     let mut out = if locale != "en" {
-        lookup_plural(&locale, key, count)
-            .or_else(|| lookup_plural("en", key, count))
+        lookup_plural(&locale, key, count).or_else(|| lookup_plural("en", key, count))
     } else {
         lookup_plural("en", key, count)
     }
@@ -237,8 +238,8 @@ pub fn t_with<K: AsRef<str>, V: std::fmt::Display>(key: &str, vars: &[(K, V)]) -
     out
 }
 
-
-static REVERSE_EN: LazyLock<RwLock<Option<HashMap<String, String>>>> = LazyLock::new(|| RwLock::new(None));
+static REVERSE_EN: LazyLock<RwLock<Option<HashMap<String, String>>>> =
+    LazyLock::new(|| RwLock::new(None));
 
 fn reverse_en() -> HashMap<String, String> {
     if let Ok(r) = REVERSE_EN.read() {
@@ -405,11 +406,12 @@ mod tests {
     #[test]
     fn english_catalog_loads() {
         let cat = catalog("en");
-        assert!(cat.len() > 5000, "expected the full catalog, got {}", cat.len());
+        assert!(
+            cat.len() > 5000,
+            "expected the full catalog, got {}",
+            cat.len()
+        );
     }
-
-
-
 
     #[test]
     fn unknown_key_returns_the_key() {
@@ -435,7 +437,12 @@ mod tests {
         let cat_en = catalog("en");
         let sample = cat_en
             .keys()
-            .find(|k| catalog("it").get(*k).map(|v| v != &cat_en[*k]).unwrap_or(false))
+            .find(|k| {
+                catalog("it")
+                    .get(*k)
+                    .map(|v| v != &cat_en[*k])
+                    .unwrap_or(false)
+            })
             .cloned();
         if let Some(key) = sample {
             assert_eq!(t(&key), catalog("it")[&key]);
@@ -451,7 +458,10 @@ mod tests {
         if let Some(english) = sample2 {
             assert_ne!(t_text(&english), english);
         }
-        assert_eq!(t_text("no such english string xyz"), "no such english string xyz");
+        assert_eq!(
+            t_text("no such english string xyz"),
+            "no such english string xyz"
+        );
         assert_eq!(t_text("ab"), "ab");
         // Plural forms: count 1 picks _one when present, otherwise _other.
         set_language_preference("en");
@@ -479,11 +489,23 @@ mod tests {
         assert_eq!(t_text("Active · 3"), "Attive · 3");
         assert_eq!(t_text("Comments · open"), "Commenti · open");
         assert_eq!(t_text("42 tasks"), "42 compiti");
-        assert_eq!(t_text("Weekly Monday at 09:00"), "Settimanale Monday alle 09:00");
-        assert_eq!(t_text("Importing 2 of 5: hello"), "Importazione di 2 su 5: hello");
-        assert_eq!(t_text("Sidechat: refactor auth"), "Chat laterale: refactor auth");
+        assert_eq!(
+            t_text("Weekly Monday at 09:00"),
+            "Settimanale Monday alle 09:00"
+        );
+        assert_eq!(
+            t_text("Importing 2 of 5: hello"),
+            "Importazione di 2 su 5: hello"
+        );
+        assert_eq!(
+            t_text("Sidechat: refactor auth"),
+            "Chat laterale: refactor auth"
+        );
         // untranslated-ish passthrough: unknown sentence stays as-is
-        assert_eq!(t_text("some random user content here"), "some random user content here");
-                set_language_preference("system");
+        assert_eq!(
+            t_text("some random user content here"),
+            "some random user content here"
+        );
+        set_language_preference("system");
     }
 }

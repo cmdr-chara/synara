@@ -8,7 +8,10 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use gpui_webview::WebView;
 
-actions!(shell, [QuitApp, HideApp, HideOthers, ToggleAlwaysOnTop, NewWindow]);
+actions!(
+    shell,
+    [QuitApp, HideApp, HideOthers, ToggleAlwaysOnTop, NewWindow]
+);
 
 mod appsnap;
 mod backdrop;

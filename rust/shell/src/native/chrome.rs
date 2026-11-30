@@ -10,7 +10,7 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants as _},
-        input::{Editor, EditorState, Input, InputEvent, InputState},
+    input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{Slider, SliderEvent, SliderState},
@@ -133,16 +133,36 @@ impl Native {
                             // overflow for the scroll range (tabs ~430px).
                             crate::rtl::h_flex_dir().gap_1().w(px(510.)).children(
                                 [
-                                    (0usize, "dock-tab-git", crate::i18n::t("chat:git").to_string(), icons::GIT_COMMIT),
-                                    (1usize, "dock-tab-sub", crate::i18n::t("chat:subagents").to_string(), icons::ROBOT),
+                                    (
+                                        0usize,
+                                        "dock-tab-git",
+                                        crate::i18n::t("chat:git").to_string(),
+                                        icons::GIT_COMMIT,
+                                    ),
+                                    (
+                                        1usize,
+                                        "dock-tab-sub",
+                                        crate::i18n::t("chat:subagents").to_string(),
+                                        icons::ROBOT,
+                                    ),
                                     (
                                         2usize,
                                         "dock-tab-tasks",
                                         crate::i18n::t("chat:backgroundTasks").to_string(),
                                         icons::DOWN_WALL,
                                     ),
-                                    (3usize, "dock-tab-side", crate::i18n::t("chat:sideChats").to_string(), icons::SIDECHAT),
-                                    (4usize, "dock-tab-design", crate::i18n::t("workspace:projectIconDesign").to_string(), icons::S_COLOR_PALETTE),
+                                    (
+                                        3usize,
+                                        "dock-tab-side",
+                                        crate::i18n::t("chat:sideChats").to_string(),
+                                        icons::SIDECHAT,
+                                    ),
+                                    (
+                                        4usize,
+                                        "dock-tab-design",
+                                        crate::i18n::t("workspace:projectIconDesign").to_string(),
+                                        icons::S_COLOR_PALETTE,
+                                    ),
                                 ]
                                 .into_iter()
                                 .map(|(tab, id, label, icon)| {
@@ -552,7 +572,11 @@ impl Native {
                                     .size(px(13.))
                                     .text_color(theme.muted_foreground),
                             )
-                            .child(div().text_size(px(13.)).child(crate::i18n::t("git:newSideChat"))),
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .child(crate::i18n::t("git:newSideChat")),
+                            ),
                     ),
             );
             let sides: Vec<&Value> = arr(self.snapshot.as_ref().unwrap_or(&Value::Null), "threads")
@@ -715,7 +739,11 @@ impl Native {
                         let pid = str_at(page, "id").to_string();
                         let title = {
                             let t = str_at(page, "title").to_string();
-                            if t.is_empty() { "Page".to_string() } else { t }
+                            if t.is_empty() {
+                                "Page".to_string()
+                            } else {
+                                t
+                            }
                         };
                         let active = pid == current;
                         let mut tab = div()
@@ -748,16 +776,12 @@ impl Native {
                         .gap_1()
                         .items_center()
                         .pb_1();
-                    for (label, key_hint, action) in [
-                        ("Frame", "F", 0u8),
-                        ("Rect", "R", 1u8),
-                        ("Text", "T", 2u8),
-                    ] {
+                    for (label, key_hint, action) in
+                        [("Frame", "F", 0u8), ("Rect", "R", 1u8), ("Text", "T", 2u8)]
+                    {
                         tools = tools.child(
                             div()
-                                .id(gpui::ElementId::Name(
-                                    format!("design-tool-{label}").into(),
-                                ))
+                                .id(gpui::ElementId::Name(format!("design-tool-{label}").into()))
                                 .cursor_pointer()
                                 .px_2()
                                 .py(px(2.))
@@ -1007,8 +1031,7 @@ impl Native {
                         max_y = max_y.max((fy + fh) * zoom + 80.0);
                         let layers = get(frame, "layers").clone();
                         let frame_id = str_at(frame, "id").to_string();
-                        let selected = self.canvas_selection.as_deref()
-                            == Some(frame_id.as_str())
+                        let selected = self.canvas_selection.as_deref() == Some(frame_id.as_str())
                             || self.canvas_frame_multi.contains(&frame_id);
                         let mut frame_el = div()
                             .id(gpui::ElementId::Name(
@@ -1068,16 +1091,12 @@ impl Native {
                                 // (upstream align/distribute primitive); a plain
                                 // click collapses back to the single selection.
                                 if _ev.modifiers().shift {
-                                    if this.canvas_selection.as_deref()
-                                        == Some(frame_id.as_str())
-                                    {
+                                    if this.canvas_selection.as_deref() == Some(frame_id.as_str()) {
                                         if !this.canvas_frame_multi.contains(&frame_id) {
                                             this.canvas_frame_multi.push(frame_id.clone());
                                         }
-                                    } else if let Some(pos) = this
-                                        .canvas_frame_multi
-                                        .iter()
-                                        .position(|f| f == &frame_id)
+                                    } else if let Some(pos) =
+                                        this.canvas_frame_multi.iter().position(|f| f == &frame_id)
                                     {
                                         this.canvas_frame_multi.remove(pos);
                                     } else {
@@ -1107,10 +1126,7 @@ impl Native {
                                     let target = if deep {
                                         lid.clone()
                                     } else {
-                                        super::canvas_render::root_ancestor(
-                                            &layers_for_click,
-                                            &lid,
-                                        )
+                                        super::canvas_render::root_ancestor(&layers_for_click, &lid)
                                     };
                                     // Upstream lock: data-locked layers (or
                                     // anything inside them) are not selectable.
@@ -1317,11 +1333,7 @@ impl Native {
                                 .w_full()
                                 .items_center()
                                 .justify_between()
-                                .child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .child(format!("{name} = {val}")),
-                                )
+                                .child(div().text_size(px(11.)).child(format!("{name} = {val}")))
                                 .child(
                                     div()
                                         .id(format!("token-del-{name}"))
@@ -1343,9 +1355,9 @@ impl Native {
                         );
                     }
                     if self.canvas_token_input.is_none() {
-                        self.canvas_token_input = Some(cx.new(|cx| {
-                            InputState::new(window, cx).placeholder("name = value")
-                        }));
+                        self.canvas_token_input = Some(
+                            cx.new(|cx| InputState::new(window, cx).placeholder("name = value")),
+                        );
                     }
                     if let Some(input) = self.canvas_token_input.clone() {
                         let all = tokens.clone();
@@ -1368,11 +1380,9 @@ impl Native {
                                         .text_size(px(11.))
                                         .child("Add")
                                         .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                            let text =
-                                                input.read(cx).value().trim().to_string();
+                                            let text = input.read(cx).value().trim().to_string();
                                             let mut parts = text.splitn(2, '=');
-                                            let (Some(k), Some(v)) =
-                                                (parts.next(), parts.next())
+                                            let (Some(k), Some(v)) = (parts.next(), parts.next())
                                             else {
                                                 return;
                                             };
@@ -1426,58 +1436,56 @@ impl Native {
                                     .child(div().text_size(px(11.)).child(value))
                             };
                             let mut insp = v_flex()
-                                    .w_full()
-                                    .gap_1()
-                                    .mt_2()
-                                    .pt_2()
-                                    .border_t_1()
-                                    .border_color(theme.border)
-                                    .child(
-                                        div()
-                                            .text_size(px(11.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(theme.muted_foreground)
-                                            .child("Inspector"),
-                                    )
-                                    .child(row("Frame", str_at(frame, "title").to_string()))
-                                    .child(row("Position", format!("{fx:.0}, {fy:.0}")))
-                                    .child(row("Size", format!("{fw:.0} × {fh:.0}")))
-                                    .child(row("Layers", format!("{node_count}")))
-                                    .child({
-                                        let wid_ex = str_at(&work, "id").to_string();
-                                        let pid_ex = str_at(page, "id").to_string();
-                                        let fid_ex = str_at(frame, "id").to_string();
-                                        let title_ex = str_at(frame, "title").to_string();
-                                        div()
-                                            .id(gpui::ElementId::Name("frame-export".into()))
-                                            .cursor_pointer()
-                                            .mt_1()
-                                            .px_2()
-                                            .py(px(2.))
-                                            .rounded_sm()
-                                            .bg(theme.accent)
-                                            .text_color(theme.accent_foreground)
-                                            .text_size(px(11.))
-                                            .child("Export PNG")
-                                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                                this.export_canvas_frame(
-                                                    wid_ex.clone(),
-                                                    pid_ex.clone(),
-                                                    fid_ex.clone(),
-                                                    title_ex.clone(),
-                                                    cx,
-                                                );
-                                            }))
-                                    });
+                                .w_full()
+                                .gap_1()
+                                .mt_2()
+                                .pt_2()
+                                .border_t_1()
+                                .border_color(theme.border)
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.muted_foreground)
+                                        .child("Inspector"),
+                                )
+                                .child(row("Frame", str_at(frame, "title").to_string()))
+                                .child(row("Position", format!("{fx:.0}, {fy:.0}")))
+                                .child(row("Size", format!("{fw:.0} × {fh:.0}")))
+                                .child(row("Layers", format!("{node_count}")))
+                                .child({
+                                    let wid_ex = str_at(&work, "id").to_string();
+                                    let pid_ex = str_at(page, "id").to_string();
+                                    let fid_ex = str_at(frame, "id").to_string();
+                                    let title_ex = str_at(frame, "title").to_string();
+                                    div()
+                                        .id(gpui::ElementId::Name("frame-export".into()))
+                                        .cursor_pointer()
+                                        .mt_1()
+                                        .px_2()
+                                        .py(px(2.))
+                                        .rounded_sm()
+                                        .bg(theme.accent)
+                                        .text_color(theme.accent_foreground)
+                                        .text_size(px(11.))
+                                        .child("Export PNG")
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.export_canvas_frame(
+                                                wid_ex.clone(),
+                                                pid_ex.clone(),
+                                                fid_ex.clone(),
+                                                title_ex.clone(),
+                                                cx,
+                                            );
+                                        }))
+                                });
                             // Layer tree: one row per node, indented by depth;
                             // clicking a row selects the layer for inspection.
                             let mut tree_rows: Vec<(String, usize, String, bool)> = Vec::new();
                             let nodes_by_id: std::collections::HashMap<String, Value> =
                                 arr(layers, "nodes")
                                     .iter()
-                                    .map(|n| {
-                                        (str_at(n, "id").to_string(), (*n).clone())
-                                    })
+                                    .map(|n| (str_at(n, "id").to_string(), (*n).clone()))
                                     .collect();
                             fn walk_layers(
                                 id: &str,
@@ -1521,9 +1529,7 @@ impl Native {
                                         .rounded_sm()
                                         .text_size(px(10.))
                                         .cursor_pointer()
-                                        .id(gpui::ElementId::Name(
-                                            format!("layer-{lid}").into(),
-                                        ))
+                                        .id(gpui::ElementId::Name(format!("layer-{lid}").into()))
                                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                                             this.canvas_layer_sel = Some(lid.clone());
                                             cx.notify();
@@ -1557,9 +1563,8 @@ impl Native {
                                         if self.canvas_layer_edit_for.as_deref()
                                             != Some(layer_id.as_str())
                                         {
-                                            self.canvas_layer_edit = Some(cx.new(|cx| {
-                                                InputState::new(window, cx)
-                                            }));
+                                            self.canvas_layer_edit =
+                                                Some(cx.new(|cx| InputState::new(window, cx)));
                                             if let Some(input) = self.canvas_layer_edit.clone() {
                                                 input.update(cx, |input, cx| {
                                                     input.set_value(current.clone(), window, cx);
@@ -1786,8 +1791,7 @@ impl Native {
                         let turn_id = str_at(activity, "turnId").to_string();
                         let thread_id = str_at(activity, "threadId").to_string();
                         let work_id = str_at(activity, "workId").to_string();
-                        let restorable =
-                            get(activity, "restorable").as_bool().unwrap_or(false);
+                        let restorable = get(activity, "restorable").as_bool().unwrap_or(false);
                         let restored = !str_at(activity, "restoredAt").is_empty()
                             && !get(activity, "restoredAt").is_null();
                         let when = str_at(activity, "updatedAt").to_string();
@@ -1797,7 +1801,10 @@ impl Native {
                             parts.push(format!("{created} created"));
                         }
                         if updated > 0 {
-                            parts.push(crate::i18n::t_with("common:updated2", &[("value0", updated)]));
+                            parts.push(crate::i18n::t_with(
+                                "common:updated2",
+                                &[("value0", updated)],
+                            ));
                         }
                         let summary = if parts.is_empty() {
                             "Canvas changes".to_string()
@@ -1905,7 +1912,9 @@ impl Native {
                                             .size(px(14.))
                                             .text_color(theme.muted_foreground),
                                     )
-                                    .child(div().text_size(px(13.)).child(crate::i18n::t_text(title)))
+                                    .child(
+                                        div().text_size(px(13.)).child(crate::i18n::t_text(title)),
+                                    )
                                     .child(
                                         div()
                                             .text_size(px(11.))
@@ -2178,9 +2187,7 @@ impl Native {
                                 } else {
                                     theme.muted_foreground
                                 })
-                                .when(active, |b| {
-                                    b.bg(theme.accent.opacity(0.35))
-                                })
+                                .when(active, |b| b.bg(theme.accent.opacity(0.35)))
                                 .label(label)
                                 .on_click(cx.listener(move |_this, _ev, _w, cx| {
                                     ent.update(cx, |state, cx| {

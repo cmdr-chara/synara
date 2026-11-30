@@ -14,7 +14,7 @@ use serde_json::json;
 use gpui_kit::base::input::{CompletionProvider, DefinitionProvider, HoverProvider};
 use lsp_types::{CompletionContext, CompletionResponse};
 
-use super::{LspClient, byte_to_position, position_to_byte};
+use super::{byte_to_position, position_to_byte, LspClient};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -89,7 +89,11 @@ impl CompletionProvider for LspCompletionProvider {
                         CompletionResponse::Array(a) => a.len(),
                         CompletionResponse::List(l) => l.items.len(),
                     };
-                    let _ = writeln!(f, "PROVIDER completion raw_items={} converted={}", raw_items, converted);
+                    let _ = writeln!(
+                        f,
+                        "PROVIDER completion raw_items={} converted={}",
+                        raw_items, converted
+                    );
                 }
             }
             Ok(response)
@@ -145,7 +149,8 @@ impl DefinitionProvider for LspDefinitionProvider {
                 .map_err(anyhow::Error::msg)?;
             // Servers answer either LocationLink[] (linkSupport) or Location[];
             // normalize Locations into links with the target as both ranges.
-            if let Ok(links) = serde_json::from_value::<Vec<lsp_types::LocationLink>>(result.clone())
+            if let Ok(links) =
+                serde_json::from_value::<Vec<lsp_types::LocationLink>>(result.clone())
             {
                 return Ok(links);
             }

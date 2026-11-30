@@ -153,8 +153,9 @@ impl Native {
     }
 
     pub(super) fn open_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("common:shareDetailsRequired")));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::t("common:shareDetailsRequired"))
+        });
         self.feedback_input = Some(input.clone());
         self.feedback_category = None;
         self.feedback_open = true;
@@ -230,7 +231,8 @@ impl Native {
                         this.feedback_toast = Some((crate::i18n::t("common:feedbackSent"), false));
                     }
                     Err(_) => {
-                        this.feedback_toast = Some((crate::i18n::t("common:couldNotSendFeedback"), true));
+                        this.feedback_toast =
+                            Some((crate::i18n::t("common:couldNotSendFeedback"), true));
                     }
                 }
                 cx.spawn(async move |this2: WeakEntity<Self>, cx2: &mut AsyncApp| {

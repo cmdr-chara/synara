@@ -26,7 +26,9 @@ impl Native {
     pub(super) fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find_open = !self.find_open;
         if self.find_open {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("chat:findInThread")));
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::i18n::t("chat:findInThread"))
+            });
             cx.subscribe_in(&input, window, |this: &mut Self, state, ev, _w, cx| {
                 if let InputEvent::Change = ev {
                     this.find_query = state.read(cx).value().to_string();

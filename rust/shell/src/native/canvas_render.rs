@@ -5,8 +5,8 @@
 //! subset (positioning, transforms, shadows beyond a flat color, fonts the
 //! system does not have) are ignored rather than approximated wrongly.
 
-use gpui_kit::gpui as gpui;
 use crate::rtl::RtlStyledExt as _;
+use gpui_kit::gpui;
 use gpui_kit::gpui::{
     div, img, px, rgb, rgba, AnyElement, App, FontWeight, Hsla, ImageSource, InteractiveElement,
     IntoElement, ParentElement, RenderImage, StatefulInteractiveElement, Styled, Window,
@@ -295,7 +295,9 @@ pub fn root_ancestor(layers: &Value, id: &str) -> String {
     if roots.contains(&id) {
         return id.to_string();
     }
-    let Some(nodes) = nodes else { return id.to_string() };
+    let Some(nodes) = nodes else {
+        return id.to_string();
+    };
     let parent_of = |needle: &str| -> Option<String> {
         for node in nodes {
             if node.get("type").and_then(Value::as_str) != Some("element") {
@@ -375,7 +377,15 @@ pub fn render_layers_scaled(
     on_layer_click: Option<&LayerClickHandler>,
     tokens: Option<&Value>,
 ) -> Vec<AnyElement> {
-    render_layers_inner(layers, assets, images, scale, selected, on_layer_click, tokens)
+    render_layers_inner(
+        layers,
+        assets,
+        images,
+        scale,
+        selected,
+        on_layer_click,
+        tokens,
+    )
 }
 
 fn render_layers_inner(
@@ -446,9 +456,7 @@ fn wrap_layer_click(el: gpui_kit::gpui::Div, id: &str, rcx: &RenderCtx) -> AnyEl
         let cb = cb.clone();
         let lid = id.to_string();
         return el
-            .id(gpui_kit::gpui::ElementId::Name(
-                format!("cl-{lid}").into(),
-            ))
+            .id(gpui_kit::gpui::ElementId::Name(format!("cl-{lid}").into()))
             .cursor_pointer()
             .on_click(move |ev, _w, cx| {
                 let m = ev.modifiers();
@@ -575,10 +583,7 @@ fn render_node(
                             let ox: f32 = bounds.origin.x.into();
                             let oy: f32 = bounds.origin.y.into();
                             for (i, (x, y)) in points.iter().enumerate() {
-                                let pt = gpui::point(
-                                    px(ox + x * scale),
-                                    px(oy + y * scale),
-                                );
+                                let pt = gpui::point(px(ox + x * scale), px(oy + y * scale));
                                 if i == 0 {
                                     builder.move_to(pt);
                                 } else {
@@ -641,9 +646,7 @@ fn render_node(
                 el = el.border_color(bc);
             }
             if rcx.selected == Some(id) {
-                el = el
-                    .border_1()
-                    .border_color(Hsla::from(rgb(0x3b82f6)));
+                el = el.border_1().border_color(Hsla::from(rgb(0x3b82f6)));
             }
             if let Some(g) = parsed.gap {
                 el = el.gap(px(g));
@@ -760,7 +763,9 @@ mod tests {
 /// clipboard format upstream canvasClipboard.ts produces for copies.
 pub fn serialize_layer_html(layers: &serde_json::Value, layer_id: &str) -> String {
     fn esc(s: &str) -> String {
-        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
     }
     fn render(nodes: &[serde_json::Value], id: &str, out: &mut String) -> bool {
         for n in nodes {
@@ -769,10 +774,16 @@ pub fn serialize_layer_html(layers: &serde_json::Value, layer_id: &str) -> Strin
             }
             match n.get("type").and_then(serde_json::Value::as_str) {
                 Some("text") => {
-                    out.push_str(&esc(n.get("text").and_then(serde_json::Value::as_str).unwrap_or("")));
+                    out.push_str(&esc(n
+                        .get("text")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")));
                 }
                 _ => {
-                    let tag = n.get("tag").and_then(serde_json::Value::as_str).unwrap_or("div");
+                    let tag = n
+                        .get("tag")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("div");
                     let style = n
                         .get("attributes")
                         .and_then(|a| a.get("style"))
@@ -783,7 +794,8 @@ pub fn serialize_layer_html(layers: &serde_json::Value, layer_id: &str) -> Strin
                     } else {
                         out.push_str(&format!("<{tag} style=\"{}\">", esc(style)));
                     }
-                    if let Some(children) = n.get("children").and_then(serde_json::Value::as_array) {
+                    if let Some(children) = n.get("children").and_then(serde_json::Value::as_array)
+                    {
                         for c in children {
                             if let Some(cid) = c.as_str() {
                                 render(nodes, cid, out);
@@ -963,10 +975,7 @@ pub(super) fn layer_has_flag(layers: &Value, layer_id: &str, attr: &str) -> bool
                     .find(|n| {
                         n.get("children")
                             .and_then(Value::as_array)
-                            .map(|cs| {
-                                cs.iter()
-                                    .any(|c| c.as_str() == Some(id.as_str()))
-                            })
+                            .map(|cs| cs.iter().any(|c| c.as_str() == Some(id.as_str())))
                             .unwrap_or(false)
                     })
                     .and_then(|n| n.get("id"))

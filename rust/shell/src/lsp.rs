@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 mod providers;
 pub use providers::*;
@@ -49,7 +49,8 @@ impl LspClient {
         let stdin = Arc::new(Mutex::new(child.stdin.take().ok_or("lsp stdin missing")?));
         let stdout = child.stdout.take().ok_or("lsp stdout missing")?;
 
-        let pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>> = Arc::new(Mutex::new(HashMap::new()));
+        let pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
         let notifications: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
         {
             let pending = pending.clone();
@@ -217,7 +218,10 @@ impl LspClient {
             }
             Err(_) => {
                 self.pending.lock().unwrap().remove(&id);
-                Err(format!("{method}: no response within {}s", timeout.as_secs()))
+                Err(format!(
+                    "{method}: no response within {}s",
+                    timeout.as_secs()
+                ))
             }
         }
     }

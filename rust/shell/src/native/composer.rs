@@ -9,7 +9,7 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants as _},
-        input::{Editor, EditorState, Input, InputEvent, InputState},
+    input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{Slider, SliderEvent, SliderState},
@@ -888,12 +888,15 @@ impl Native {
                     // Footer: hint + Send (disabled until every question's
                     // effective pick exists).
                     let sendable = all_answerable;
-                    let mut foot = crate::rtl::h_flex_dir().items_center().justify_between().child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme.muted_foreground)
-                            .child("The agent can keep working"),
-                    );
+                    let mut foot = crate::rtl::h_flex_dir()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme.muted_foreground)
+                                .child("The agent can keep working"),
+                        );
                     if sendable {
                         let mid3 = msg_id.clone();
                         let qs: Vec<String> = questions
@@ -1094,11 +1097,17 @@ impl Native {
                 // sent-message stack, right aligned (automation > agent >
                 // steer precedence).
                 let marker = match str_at(m, "dispatchOrigin") {
-                    "automation" => Some((crate::i18n::t("chat:timeline_sentViaAutomation"), icons::CLOCK)),
+                    "automation" => Some((
+                        crate::i18n::t("chat:timeline_sentViaAutomation"),
+                        icons::CLOCK,
+                    )),
                     "agent" => Some((crate::i18n::t("chat:sentByAgent"), icons::BOT)),
                     _ => {
                         if str_at(m, "dispatchMode") == "steer" {
-                            Some((crate::i18n::t("chat:timeline_steeringConversation"), icons::STEER))
+                            Some((
+                                crate::i18n::t("chat:timeline_steeringConversation"),
+                                icons::STEER,
+                            ))
                         } else {
                             None
                         }
@@ -1133,180 +1142,199 @@ impl Native {
                 };
                 col = col.child(
                     crate::rtl::h_flex_dir().w_full().justify_center().child(
-                        crate::rtl::h_flex_dir().w_full().max_w(chat_mw).justify_flex_end().child(
-                            div()
-                                .id(ElementId::Name(format!("umsg-hover-{msg_id}").into()))
-                                .w_full()
-                                // Upstream user row: px-1 keeps the bubble 4px
-                                // inside the column edge; pb-4 under it plus the
-                                // reply row's py-0.5 puts the reply text 18px
-                                // below (the column's gap_2 covers 8 of it).
-                                .ped(px(4.))
-                                .pb(px(10.))
-                                .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
-                                    if *hovered {
-                                        if this.hover_user_msg.as_deref()
-                                            != Some(msg_hover_id.as_str())
+                        crate::rtl::h_flex_dir()
+                            .w_full()
+                            .max_w(chat_mw)
+                            .justify_flex_end()
+                            .child(
+                                div()
+                                    .id(ElementId::Name(format!("umsg-hover-{msg_id}").into()))
+                                    .w_full()
+                                    // Upstream user row: px-1 keeps the bubble 4px
+                                    // inside the column edge; pb-4 under it plus the
+                                    // reply row's py-0.5 puts the reply text 18px
+                                    // below (the column's gap_2 covers 8 of it).
+                                    .ped(px(4.))
+                                    .pb(px(10.))
+                                    .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
+                                        if *hovered {
+                                            if this.hover_user_msg.as_deref()
+                                                != Some(msg_hover_id.as_str())
+                                            {
+                                                this.hover_user_msg = Some(msg_hover_id.clone());
+                                                cx.notify();
+                                            }
+                                        } else if this.hover_user_msg.as_deref()
+                                            == Some(msg_hover_id2.as_str())
                                         {
-                                            this.hover_user_msg = Some(msg_hover_id.clone());
+                                            this.hover_user_msg = None;
                                             cx.notify();
                                         }
-                                    } else if this.hover_user_msg.as_deref()
-                                        == Some(msg_hover_id2.as_str())
-                                    {
-                                        this.hover_user_msg = None;
-                                        cx.notify();
-                                    }
-                                }))
-                                .child(
-                                    stack
-                                        .child(pill.child({
-                                            // User attachments (upstream UserMessageImageAttachments
-                                            // + file cards): image thumbnails row, then file and
-                                            // assistant-selection chips, then the text.
-                                            let mut content = v_flex().gap(px(8.));
-                                            let msg_atts = arr(m, "attachments");
-                                            let img_atts: Vec<&Value> = msg_atts
-                                                .iter()
-                                                .filter(|a| str_at(a, "type") == "image")
-                                                .collect();
-                                            // Upstream transcript attachments render as
-                                            // compact pills: tiny icon, name, size ("25 B").
-                                            // Upstream stacks attachment pills vertically,
-                                            // one right-aligned row per attachment.
-                                            let mut pill_row = v_flex().gap(px(6.)).items_end();
-                                            let n_sel = msg_atts
-                                                .iter()
-                                                .filter(|a| {
-                                                    str_at(a, "type") == "assistant-selection"
-                                                })
-                                                .count();
-                                            let mut has_pills = false;
-                                            if n_sel > 0 {
-                                                has_pills = true;
-                                                pill_row = pill_row.child(
-                                                    crate::rtl::h_flex_dir()
-                                                        .gap(px(5.))
-                                                        .items_center()
-                                                        .rounded_full()
-                                                        .border_1()
-                                                        .border_color(theme.border)
-                                                        .px(px(8.))
-                                                        .py(px(3.))
-                                                        .child(
-                                                            svg_icon(icons::COPY)
-                                                                .size(px(11.))
-                                                                .text_color(theme.muted_foreground),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_size(px(12.))
-                                                                .text_color(theme.muted_foreground)
-                                                                .child(format!(
-                                                                    "{} selection{}",
-                                                                    n_sel,
-                                                                    if n_sel == 1 {
-                                                                        ""
-                                                                    } else {
-                                                                        "s"
-                                                                    }
-                                                                )),
-                                                        ),
-                                                );
-                                            }
-                                            for a in msg_atts
-                                                .iter()
-                                                .filter(|a| str_at(a, "type") == "file")
-                                            {
-                                                let name = str_at(a, "name").to_string();
-                                                let bytes = a
-                                                    .get("sizeBytes")
-                                                    .and_then(Value::as_u64)
-                                                    .unwrap_or(0);
-                                                let size_label = if bytes < 1024 {
-                                                    format!("{bytes} B")
-                                                } else if bytes < 1024 * 1024 {
-                                                    format!("{} KB", bytes / 1024)
-                                                } else {
-                                                    format!("{:.1} MB", bytes as f64 / 1048576.0)
-                                                };
-                                                has_pills = true;
-                                                pill_row = pill_row.child(
-                                                    crate::rtl::h_flex_dir()
-                                                        .gap(px(5.))
-                                                        .items_center()
-                                                        .rounded_full()
-                                                        .border_1()
-                                                        .border_color(theme.border)
-                                                        .px(px(8.))
-                                                        .py(px(3.))
-                                                        .child(
-                                                            svg_icon(icons::PAPERCLIP)
-                                                                .size(px(11.))
-                                                                .text_color(theme.muted_foreground),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_size(px(12.))
-                                                                .whitespace_nowrap()
-                                                                .overflow_hidden()
-                                                                .child(name),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_size(px(12.))
-                                                                .text_color(theme.muted_foreground)
-                                                                .child(size_label),
-                                                        ),
-                                                );
-                                            }
-                                            if has_pills {
-                                                content = content.child(pill_row);
-                                            }
-                                            if !img_atts.is_empty() {
-                                                let mut row = crate::rtl::h_flex_dir().gap(px(8.)).flex_wrap();
-                                                for a in &img_atts {
-                                                    let aid = str_at(a, "id").to_string();
-                                                    let cached = crate::ws_client::BACKEND_BASE
-                                                        .get()
-                                                        .and_then(|base| {
-                                                            self.md_images
-                                                                .lock()
-                                                                .unwrap()
-                                                                .get(&format!(
-                                                                    "{base}/attachments/{aid}"
-                                                                ))
-                                                                .cloned()
-                                                        });
-                                                    row = row.child(match cached {
-                                                        Some(render) => div()
-                                                            .rounded(px(8.))
-                                                            .overflow_hidden()
+                                    }))
+                                    .child(
+                                        stack
+                                            .child(pill.child({
+                                                // User attachments (upstream UserMessageImageAttachments
+                                                // + file cards): image thumbnails row, then file and
+                                                // assistant-selection chips, then the text.
+                                                let mut content = v_flex().gap(px(8.));
+                                                let msg_atts = arr(m, "attachments");
+                                                let img_atts: Vec<&Value> = msg_atts
+                                                    .iter()
+                                                    .filter(|a| str_at(a, "type") == "image")
+                                                    .collect();
+                                                // Upstream transcript attachments render as
+                                                // compact pills: tiny icon, name, size ("25 B").
+                                                // Upstream stacks attachment pills vertically,
+                                                // one right-aligned row per attachment.
+                                                let mut pill_row = v_flex().gap(px(6.)).items_end();
+                                                let n_sel = msg_atts
+                                                    .iter()
+                                                    .filter(|a| {
+                                                        str_at(a, "type") == "assistant-selection"
+                                                    })
+                                                    .count();
+                                                let mut has_pills = false;
+                                                if n_sel > 0 {
+                                                    has_pills = true;
+                                                    pill_row = pill_row.child(
+                                                        crate::rtl::h_flex_dir()
+                                                            .gap(px(5.))
+                                                            .items_center()
+                                                            .rounded_full()
+                                                            .border_1()
+                                                            .border_color(theme.border)
+                                                            .px(px(8.))
+                                                            .py(px(3.))
                                                             .child(
-                                                                img(ImageSource::Render(render))
+                                                                svg_icon(icons::COPY)
+                                                                    .size(px(11.))
+                                                                    .text_color(
+                                                                        theme.muted_foreground,
+                                                                    ),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_size(px(12.))
+                                                                    .text_color(
+                                                                        theme.muted_foreground,
+                                                                    )
+                                                                    .child(format!(
+                                                                        "{} selection{}",
+                                                                        n_sel,
+                                                                        if n_sel == 1 {
+                                                                            ""
+                                                                        } else {
+                                                                            "s"
+                                                                        }
+                                                                    )),
+                                                            ),
+                                                    );
+                                                }
+                                                for a in msg_atts
+                                                    .iter()
+                                                    .filter(|a| str_at(a, "type") == "file")
+                                                {
+                                                    let name = str_at(a, "name").to_string();
+                                                    let bytes = a
+                                                        .get("sizeBytes")
+                                                        .and_then(Value::as_u64)
+                                                        .unwrap_or(0);
+                                                    let size_label = if bytes < 1024 {
+                                                        format!("{bytes} B")
+                                                    } else if bytes < 1024 * 1024 {
+                                                        format!("{} KB", bytes / 1024)
+                                                    } else {
+                                                        format!(
+                                                            "{:.1} MB",
+                                                            bytes as f64 / 1048576.0
+                                                        )
+                                                    };
+                                                    has_pills = true;
+                                                    pill_row = pill_row.child(
+                                                        crate::rtl::h_flex_dir()
+                                                            .gap(px(5.))
+                                                            .items_center()
+                                                            .rounded_full()
+                                                            .border_1()
+                                                            .border_color(theme.border)
+                                                            .px(px(8.))
+                                                            .py(px(3.))
+                                                            .child(
+                                                                svg_icon(icons::PAPERCLIP)
+                                                                    .size(px(11.))
+                                                                    .text_color(
+                                                                        theme.muted_foreground,
+                                                                    ),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_size(px(12.))
+                                                                    .whitespace_nowrap()
+                                                                    .overflow_hidden()
+                                                                    .child(name),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_size(px(12.))
+                                                                    .text_color(
+                                                                        theme.muted_foreground,
+                                                                    )
+                                                                    .child(size_label),
+                                                            ),
+                                                    );
+                                                }
+                                                if has_pills {
+                                                    content = content.child(pill_row);
+                                                }
+                                                if !img_atts.is_empty() {
+                                                    let mut row = crate::rtl::h_flex_dir()
+                                                        .gap(px(8.))
+                                                        .flex_wrap();
+                                                    for a in &img_atts {
+                                                        let aid = str_at(a, "id").to_string();
+                                                        let cached = crate::ws_client::BACKEND_BASE
+                                                            .get()
+                                                            .and_then(|base| {
+                                                                self.md_images
+                                                                    .lock()
+                                                                    .unwrap()
+                                                                    .get(&format!(
+                                                                        "{base}/attachments/{aid}"
+                                                                    ))
+                                                                    .cloned()
+                                                            });
+                                                        row = row.child(match cached {
+                                                            Some(render) => div()
+                                                                .rounded(px(8.))
+                                                                .overflow_hidden()
+                                                                .child(
+                                                                    img(ImageSource::Render(
+                                                                        render,
+                                                                    ))
                                                                     .h(px(96.))
                                                                     .rounded(px(8.)),
-                                                            )
-                                                            .into_any_element(),
-                                                        None => div()
-                                                            .size(px(96.))
-                                                            .rounded(px(8.))
-                                                            .bg(subtle)
-                                                            .into_any_element(),
-                                                    });
+                                                                )
+                                                                .into_any_element(),
+                                                            None => div()
+                                                                .size(px(96.))
+                                                                .rounded(px(8.))
+                                                                .bg(subtle)
+                                                                .into_any_element(),
+                                                        });
+                                                    }
+                                                    content = content.child(row);
                                                 }
-                                                content = content.child(row);
-                                            }
-                                            content.child(
-                                                div()
-                                                    .text_size(px(13.))
-                                                    .line_height(relative(1.625))
-                                                    .child(text),
-                                            )
-                                        }))
-                                        .child(ufooter.opacity(reveal)),
-                                ),
-                        ),
+                                                content.child(
+                                                    div()
+                                                        .text_size(px(13.))
+                                                        .line_height(relative(1.625))
+                                                        .child(text),
+                                                )
+                                            }))
+                                            .child(ufooter.opacity(reveal)),
+                                    ),
+                            ),
                     ),
                 );
             } else {
@@ -1318,7 +1346,10 @@ impl Native {
                 }
                 // Footer row under a settled assistant message (upstream):
                 // copy / fork / pin icon buttons followed by the wall-clock time.
-                let mut footer = crate::rtl::h_flex_dir().mt(px(4.)).gap(px(2.)).items_center();
+                let mut footer = crate::rtl::h_flex_dir()
+                    .mt(px(4.))
+                    .gap(px(2.))
+                    .items_center();
                 let msg_id = str_at(m, "id").to_string();
                 let pinned_ids: Vec<String> = arr(thread_v, "pinnedMessages")
                     .iter()
@@ -1624,7 +1655,10 @@ impl Native {
                 .map(|verb| format!("{} {}", verb, activity_noun(verb, counts[verb])))
                 .collect();
             if parts.is_empty() {
-                return crate::i18n::t_with("settings:connectorActions", &[("name", activities.len())]);
+                return crate::i18n::t_with(
+                    "settings:connectorActions",
+                    &[("name", activities.len())],
+                );
             }
             let mut out = parts.join(", ");
             if let Some(pos) = out.find(char::is_alphabetic) {
@@ -1753,7 +1787,12 @@ impl Native {
                         .text_color(theme.muted_foreground)
                         .child("\u{25e6}"),
                 )
-                .child(div().text_xs().text_color(color).child(crate::i18n::t_text(label)));
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(color)
+                        .child(crate::i18n::t_text(label)),
+                );
             if !detail.is_empty() {
                 row = row.child(
                     div()
@@ -1854,32 +1893,39 @@ impl Native {
                         ui_answer_text(answers.as_ref(), q).unwrap_or_else(|| "No answer".into());
                     exch = exch
                         .child(
-                            crate::rtl::h_flex_dir().w_full().justify_flex_start().child(
-                                v_flex()
-                                    .max_w(chat_mw * 0.85)
-                                    .px(px(14.))
-                                    .py(px(10.))
-                                    .gap_1()
-                                    .rounded(px(16.))
-                                    .border_1()
-                                    .border_dashed()
-                                    .border_color(theme.border)
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(theme.muted_foreground)
-                                            .child(str_at(q, "header").to_string()),
-                                    )
-                                    .child(div().text_sm().child(str_at(q, "question").to_string()))
-                                    .when(!opts.is_empty(), |d| {
-                                        d.child(
+                            crate::rtl::h_flex_dir()
+                                .w_full()
+                                .justify_flex_start()
+                                .child(
+                                    v_flex()
+                                        .max_w(chat_mw * 0.85)
+                                        .px(px(14.))
+                                        .py(px(10.))
+                                        .gap_1()
+                                        .rounded(px(16.))
+                                        .border_1()
+                                        .border_dashed()
+                                        .border_color(theme.border)
+                                        .child(
                                             div()
                                                 .text_xs()
                                                 .text_color(theme.muted_foreground)
-                                                .child(opts.join(" · ")),
+                                                .child(str_at(q, "header").to_string()),
                                         )
-                                    }),
-                            ),
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .child(str_at(q, "question").to_string()),
+                                        )
+                                        .when(!opts.is_empty(), |d| {
+                                            d.child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(theme.muted_foreground)
+                                                    .child(opts.join(" · ")),
+                                            )
+                                        }),
+                                ),
                         )
                         .child(
                             crate::rtl::h_flex_dir().w_full().justify_flex_end().child(
@@ -1902,7 +1948,12 @@ impl Native {
                             ),
                         );
                 }
-                col = col.child(crate::rtl::h_flex_dir().w_full().justify_center().child(exch));
+                col = col.child(
+                    crate::rtl::h_flex_dir()
+                        .w_full()
+                        .justify_center()
+                        .child(exch),
+                );
             } else if seg.len() == 1 {
                 col = col.child(crate::rtl::h_flex_dir().w_full().justify_center().child(
                     div().w_full().max_w(chat_mw).child({
@@ -2182,7 +2233,12 @@ impl Native {
                     );
                 }
             }
-            col = col.child(crate::rtl::h_flex_dir().w_full().justify_center().child(fcard));
+            col = col.child(
+                crate::rtl::h_flex_dir()
+                    .w_full()
+                    .justify_center()
+                    .child(fcard),
+            );
         }
 
         // SubagentRunCard: the thread's child threads fold into one
@@ -2633,35 +2689,39 @@ impl Native {
                 let pid = plan_id.clone();
                 let was = expanded;
                 card = card.child(
-                    crate::rtl::h_flex_dir().w_full().justify_center().mt(px(12.)).child(
-                        div()
-                            .id(ElementId::Name(format!("plan-toggle-{pid}").into()))
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.muted_foreground)
-                            .border_1()
-                            .border_color(theme.border)
-                            .rounded(px(7.))
-                            .px(px(10.))
-                            .py(px(3.))
-                            .cursor_pointer()
-                            .hover(|s| s.text_color(theme.foreground))
-                            .child(if expanded {
-                                "Collapse plan"
-                            } else {
-                                "Expand plan"
-                            })
-                            .on_mouse_down(MouseButton::Left, {
-                                cx.listener(move |this, _e, _w, cx| {
-                                    if was {
-                                        this.plan_expanded.remove(&pid);
-                                    } else {
-                                        this.plan_expanded.insert(pid.clone());
-                                    }
-                                    cx.notify();
+                    crate::rtl::h_flex_dir()
+                        .w_full()
+                        .justify_center()
+                        .mt(px(12.))
+                        .child(
+                            div()
+                                .id(ElementId::Name(format!("plan-toggle-{pid}").into()))
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.muted_foreground)
+                                .border_1()
+                                .border_color(theme.border)
+                                .rounded(px(7.))
+                                .px(px(10.))
+                                .py(px(3.))
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(theme.foreground))
+                                .child(if expanded {
+                                    "Collapse plan"
+                                } else {
+                                    "Expand plan"
                                 })
-                            }),
-                    ),
+                                .on_mouse_down(MouseButton::Left, {
+                                    cx.listener(move |this, _e, _w, cx| {
+                                        if was {
+                                            this.plan_expanded.remove(&pid);
+                                        } else {
+                                            this.plan_expanded.insert(pid.clone());
+                                        }
+                                        cx.notify();
+                                    })
+                                }),
+                        ),
                 );
             }
             col = col.child(
@@ -2775,14 +2835,18 @@ impl Native {
                 .gap_1();
 
             // Header: question text + ‹ n of N › navigation.
-            let mut head = crate::rtl::h_flex_dir().items_start().justify_between().gap_3().child(
-                div()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .flex_1()
-                    .min_w_0()
-                    .child(str_at(q, "question").to_string()),
-            );
+            let mut head = crate::rtl::h_flex_dir()
+                .items_start()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .flex_1()
+                        .min_w_0()
+                        .child(str_at(q, "question").to_string()),
+                );
             if q_count > 1 {
                 let can_back = qidx > 0 && !responding;
                 let can_fwd = !is_last && !responding;

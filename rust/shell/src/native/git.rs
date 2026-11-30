@@ -9,7 +9,7 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants as _},
-        input::{Editor, EditorState, Input, InputEvent, InputState},
+    input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{Slider, SliderEvent, SliderState},
@@ -730,7 +730,10 @@ impl Native {
             );
         }
 
-        let mut right = crate::rtl::h_flex_dir().items_center().gap_1().flex_shrink_0();
+        let mut right = crate::rtl::h_flex_dir()
+            .items_center()
+            .gap_1()
+            .flex_shrink_0();
         if let Some(item) = self
             .gh_items
             .iter()
@@ -1117,7 +1120,10 @@ impl Native {
         }
 
         // ---------- header right cluster ----------
-        let mut right = crate::rtl::h_flex_dir().items_center().gap_1().flex_shrink_0();
+        let mut right = crate::rtl::h_flex_dir()
+            .items_center()
+            .gap_1()
+            .flex_shrink_0();
         let stack = get(&detail, "stack");
         if !stack.is_null() {
             let size = get(stack, "size").as_i64().unwrap_or(0);
@@ -1155,7 +1161,12 @@ impl Native {
                             .font_weight(FontWeight::MEDIUM)
                             .child(format!("Stack {pos} of {size}")),
                     )
-                    .child(div().text_size(px(11.)).text_color(muted).child(crate::i18n::t_text(label)))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(muted)
+                            .child(crate::i18n::t_text(label)),
+                    )
                     .child(
                         svg_icon(icons::CHEVRON_DOWN)
                             .size(px(11.))
@@ -1679,7 +1690,12 @@ impl Native {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(crate::i18n::t_text(title)),
                             )
-                            .child(div().text_size(px(13.)).text_color(muted).child(crate::i18n::t_text(desc)))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(muted)
+                                    .child(crate::i18n::t_text(desc)),
+                            )
                             .child(
                                 crate::rtl::h_flex_dir()
                                     .w_full()
@@ -1863,7 +1879,10 @@ impl Native {
         // Reviewers
         let reviewers = arr(detail, "reviewers");
         let rev_content = if reviewers.is_empty() {
-            div().text_size(px(13.)).text_color(muted).child(crate::i18n::t("chat:none"))
+            div()
+                .text_size(px(13.))
+                .text_color(muted)
+                .child(crate::i18n::t("chat:none"))
         } else {
             let names: Vec<String> = reviewers.iter().map(|r| gh_actor_name(r)).collect();
             div().text_size(px(13.)).child(names.join(", "))
@@ -2861,8 +2880,12 @@ impl Native {
                                     .text_size(px(12.))
                                     .text_color(muted)
                                     .when(idx == 0, |d| {
-                                        d.child(div().text_color(theme.success).child(crate::i18n::t("common:list_currentSection")))
-                                            .child("·")
+                                        d.child(
+                                            div().text_color(theme.success).child(crate::i18n::t(
+                                                "common:list_currentSection",
+                                            )),
+                                        )
+                                        .child("·")
                                     })
                                     .child(rel_time(str_at(c, "committedDate")))
                                     .when(!author.is_empty(), |d| d.child("·").child(author)),
@@ -3564,8 +3587,9 @@ impl Native {
             let Some(v) = res else {
                 let _ = this.update(cx, |this: &mut Self, cx| {
                     this.pr_busy = false;
-                    this.pr_dialog_error =
-                        Some(crate::i18n::t_text("Failed to prepare pull request thread."));
+                    this.pr_dialog_error = Some(crate::i18n::t_text(
+                        "Failed to prepare pull request thread.",
+                    ));
                     cx.notify();
                 });
                 return;

@@ -794,6 +794,7 @@ async fn intercept_todo(
         && !text.contains("server.prewarmVoice")
         && !text.contains("server.refreshProviders")
         && !text.contains("server.updateProvider")
+        && !text.contains("canvas.")
     {
         return None;
     }
@@ -2339,6 +2340,40 @@ mod admission_tests {
             "orchestration.getSnapshot",
             &serde_json::json!({})
         ));
+    }
+
+    #[tokio::test]
+    async fn canvas_list_rpc_is_admitted() {
+        let _g = crate::subagent_threads::INTEGRATION_ENV_LOCK
+            .lock()
+            .unwrap();
+        unsafe {
+            std::env::set_var("SYNARA_DESIGN_CANVAS", "1");
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "synara-ws-canvas-test-{}",
+            crate::orchestration_engine::uuid_v4()
+        ));
+        unsafe {
+            std::env::set_var("SYNARA_HOME", dir.to_str().unwrap());
+        }
+        let todos = crate::todo::TodoStore::open(dir.to_str().unwrap());
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let streams = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let request = r#"{"_tag":"Request","id":"cv-list","tag":"canvas.list","payload":{}}"#;
+        let reply = super::intercept_todo(request, &todos, &tx, &streams, None, "owner")
+            .await
+            .flatten()
+            .expect("canvas.list should be handled natively");
+        let text = match reply {
+            super::ClientMessage::Text(text) => text.to_string(),
+            _ => panic!("expected text reply"),
+        };
+        assert!(
+            text.contains("cv-list"),
+            "reply should echo request id: {text}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

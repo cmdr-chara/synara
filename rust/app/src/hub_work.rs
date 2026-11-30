@@ -499,7 +499,7 @@ pub(crate) fn admit_next(project_id: &str) -> Result<bool, crate::todo::WsErr> {
         .to_string();
     let thread_id = format!("{}-worker", work_item_id);
     let now = crate::todo::iso_now_ms();
-    let create = json!({
+    let mut create = json!({
         "type": "thread.create",
         "commandId": format!("{work_item_id}-thread-create"),
         "threadId": thread_id,

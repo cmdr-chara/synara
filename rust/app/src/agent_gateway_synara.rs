@@ -1446,7 +1446,7 @@ fn cancel_automation(args: &Value) -> Result<Value, String> {
     crate::automation::handle("automation.update", &Value::Object(payload)).map_err(|e| e.0)
 }
 
-fn create_kanban_card(args: &Value, start_turn: bool) -> Result<Value, String> {
+fn create_kanban_card(args: &Value, start_turn: bool, caller_thread: Option<&str>) -> Result<Value, String> {
     let title = arg_str(args, "title").ok_or("Missing required argument: title")?;
     if title.chars().count() > 200 {
         return Err("title must be at most 200 characters.".into());
@@ -1483,7 +1483,7 @@ fn create_kanban_card(args: &Value, start_turn: bool) -> Result<Value, String> {
         )
     };
     let now = crate::todo::iso_now_ms();
-    let create = json!({
+    let mut create = json!({
         "type": "thread.create",
         "commandId": format!("kanban-mcp-{key}-thread-create"),
         "threadId": thread_id,
@@ -1491,6 +1491,11 @@ fn create_kanban_card(args: &Value, start_turn: bool) -> Result<Value, String> {
         "title": title,
         "createdAt": now,
     });
+    if let Some(caller) = caller_thread {
+        let obj = create.as_object_mut().unwrap();
+        obj.insert("creationSource".into(), json!("synara_mcp"));
+        obj.insert("sourceThreadId".into(), json!(caller));
+    }
     let created =
         match crate::orchestration_engine::handle("orchestration.dispatchCommand", &create) {
             Ok(_) => true,
@@ -2501,6 +2506,11 @@ fn create_thread_tool(args: &Value, caller_thread: Option<&str>) -> Result<Value
         "title": title,
         "createdAt": now,
     });
+    if let Some(caller) = caller_thread {
+        let obj = create.as_object_mut().unwrap();
+        obj.insert("creationSource".into(), json!("synara_mcp"));
+        obj.insert("sourceThreadId".into(), json!(caller));
+    }
     if let Some((path, _branch)) = &worktree {
         let obj = create.as_object_mut().unwrap();
         obj.insert("envMode".into(), json!("worktree"));
@@ -4368,8 +4378,8 @@ pub(crate) fn call_synara_tool(
         "synara_create_automation" => create_automation(args, caller_thread),
         "synara_update_automation" => update_automation(args),
         "synara_cancel_automation" => cancel_automation(args),
-        "synara_create_kanban_task" => create_kanban_card(args, true),
-        "synara_create_kanban_draft" => create_kanban_card(args, false),
+        "synara_create_kanban_task" => create_kanban_card(args, true, caller_thread),
+        "synara_create_kanban_draft" => create_kanban_card(args, false, caller_thread),
         "synara_read_kanban_card" => read_kanban_card(args),
         "synara_move_kanban_card" => move_kanban_card(args),
         "synara_update_kanban_card" => update_kanban_card(args),

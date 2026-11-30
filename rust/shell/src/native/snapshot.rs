@@ -1439,6 +1439,81 @@ impl Native {
         .detach();
     }
 
+    /// Batch canvas.layout: move several frames in one RPC (align/distribute).
+    pub(super) fn layout_canvas_frames(
+        &mut self,
+        work_id: String,
+        page_id: String,
+        patches: Vec<(String, f64, f64)>,
+        cx: &mut Context<Self>,
+    ) {
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let c2 = cell.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&c2) })
+                .await;
+            if let Some(client) = client {
+                let frames: Vec<Value> = patches
+                    .iter()
+                    .map(|(id, x, y)| json!({"id": id, "x": x, "y": y}))
+                    .collect();
+                let payload = json!({
+                    "workId": work_id,
+                    "pageId": page_id,
+                    "frames": frames,
+                });
+                let ok = cx
+                    .background_executor()
+                    .spawn(async move { client.call("canvas.layout", payload) })
+                    .await
+                    .is_some();
+                if ok {
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(work) = this.canvas_open.clone() {
+                            let wid = str_at(&work, "id").to_string();
+                            this.open_canvas_work(wid, cx);
+                        }
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// (x, y, w, h) of one frame in the open work.
+    pub(super) fn canvas_frame_rect(&self, frame_id: &str) -> Option<(f32, f32, f32, f32)> {
+        let work = self.canvas_open.as_ref()?;
+        for page in arr(work, "pages") {
+            for frame in arr(&page, "frames") {
+                if str_at(frame, "id") == frame_id {
+                    return Some((
+                        get(frame, "x").as_f64().unwrap_or(0.0) as f32,
+                        get(frame, "y").as_f64().unwrap_or(0.0) as f32,
+                        get(frame, "width").as_f64().unwrap_or(375.0) as f32,
+                        get(frame, "height").as_f64().unwrap_or(480.0) as f32,
+                    ));
+                }
+            }
+        }
+        None
+    }
+
+    /// All frames the current selection spans (primary plus multi).
+    pub(super) fn canvas_selected_frame_ids(&self) -> Vec<String> {
+        let mut ids = Vec::new();
+        if let Some(primary) = self.canvas_selection.clone() {
+            ids.push(primary);
+        }
+        for extra in &self.canvas_frame_multi {
+            if !ids.contains(extra) {
+                ids.push(extra.clone());
+            }
+        }
+        ids
+    }
+
     pub(super) fn open_canvas_work(&mut self, work_id: String, cx: &mut Context<Self>) {
         self.canvas_loading = true;
         let client = self.client.clone();

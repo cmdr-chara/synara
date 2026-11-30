@@ -446,6 +446,75 @@ impl Native {
         // input focused, F drops a frame, R/T insert rect/text layers into
         // the selected frame, V/Escape clear the selection (upstream Paper
         // creation shortcuts).
+        // Paper: ⌥A/D/W/S/H/V align the multi-selected frames on an edge or
+        // centre; ⌃⌥H/V distribute three or more with equal gaps. Frames move
+        // through one batched canvas.layout, math ported from upstream
+        // alignBoxes/distributeBoxes.
+        if !m.platform
+            && m.alt
+            && !m.function
+            && self.canvas_open.is_some()
+            && matches!(event.keystroke.key.as_str(), "a" | "d" | "w" | "s" | "h" | "v")
+        {
+            let ids = self.canvas_selected_frame_ids();
+            let is_distribute = m.control;
+            if ids.len() >= 2 && (!is_distribute || ids.len() >= 3) {
+                let key = event.keystroke.key.as_str();
+                // Distribute is H/V only; align uses all six.
+                let valid = if is_distribute {
+                    matches!(key, "h" | "v")
+                } else {
+                    true
+                };
+                if valid {
+                    let rects: Vec<(String, f32, f32, f32, f32)> = ids
+                        .iter()
+                        .filter_map(|id| {
+                            self.canvas_frame_rect(id).map(|(x, y, w, h)| {
+                                (id.clone(), x, y, w, h)
+                            })
+                        })
+                        .collect();
+                    if rects.len() == ids.len() {
+                        let left = rects.iter().map(|r| r.1).fold(f32::MAX, f32::min);
+                        let right =
+                            rects.iter().map(|r| r.1 + r.3).fold(f32::MIN, f32::max);
+                        let top = rects.iter().map(|r| r.2).fold(f32::MAX, f32::min);
+                        let bottom =
+                            rects.iter().map(|r| r.2 + r.4).fold(f32::MIN, f32::max);
+                        let boxes: Vec<(f32, f32, f32, f32)> =
+                            rects.iter().map(|r| (r.1, r.2, r.3, r.4)).collect();
+                        let _ = (left, right, top, bottom);
+                        let shifts: Vec<(f32, f32)> = if is_distribute {
+                            super::canvas_render::distribute_boxes(&boxes, key == "h")
+                        } else {
+                            let mode = match key {
+                                "a" => "left",
+                                "d" => "right",
+                                "w" => "top",
+                                "s" => "bottom",
+                                "h" => "center-h",
+                                _ => "middle",
+                            };
+                            super::canvas_render::align_boxes(&boxes, mode)
+                        };
+                        let mut patches: Vec<(String, f64, f64)> = Vec::new();
+                        for (r, (dx, dy)) in rects.iter().zip(shifts.iter()) {
+                            patches.push((
+                                r.0.clone(),
+                                (r.1 + dx) as f64,
+                                (r.2 + dy) as f64,
+                            ));
+                        }
+                        if let Some((wid, pid, _)) = self.canvas_ids() {
+                            self.layout_canvas_frames(wid, pid, patches, cx);
+                            cx.notify();
+                            return;
+                        }
+                    }
+                }
+            }
+        }
         // Paper: ⌘⌥L/T/R/J set text alignment on the selected layer.
         if m.platform
             && !m.control
@@ -1018,6 +1087,25 @@ impl Native {
                                 "left" => (-step, 0.0),
                                 _ => (step, 0.0),
                             };
+                            // Multi-selection: every selected frame nudges together.
+                            let ids = self.canvas_selected_frame_ids();
+                            if ids.len() > 1 {
+                                let mut patches: Vec<(String, f64, f64)> = Vec::new();
+                                for id in &ids {
+                                    if let Some((x, y)) = self.canvas_frame_pos(id) {
+                                        patches.push((
+                                            id.clone(),
+                                            x + dx as f64,
+                                            y + dy as f64,
+                                        ));
+                                    }
+                                }
+                                if patches.len() == ids.len() {
+                                    self.layout_canvas_frames(wid, pid, patches, cx);
+                                    cx.notify();
+                                    return;
+                                }
+                            }
                             self.move_canvas_frame(wid, pid, fid, fx + dx, fy + dy, cx);
                             cx.notify();
                             return;

@@ -1007,7 +1007,9 @@ impl Native {
                         max_y = max_y.max((fy + fh) * zoom + 80.0);
                         let layers = get(frame, "layers").clone();
                         let frame_id = str_at(frame, "id").to_string();
-                        let selected = self.canvas_selection.as_deref() == Some(frame_id.as_str());
+                        let selected = self.canvas_selection.as_deref()
+                            == Some(frame_id.as_str())
+                            || self.canvas_frame_multi.contains(&frame_id);
                         let mut frame_el = div()
                             .id(gpui::ElementId::Name(
                                 format!("design-frame-{frame_id}").into(),
@@ -1055,14 +1057,42 @@ impl Native {
                                     }
                                 }),
                             )
-                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            .on_click(cx.listener(move |this, _ev: &gpui::ClickEvent, _w, cx| {
                                 // Creation/drawing tools consume canvas clicks
                                 // for their own gesture — they must not also
                                 // steal the selection.
                                 if this.canvas_tool != 0 {
                                     return;
                                 }
-                                this.canvas_selection = Some(frame_id.clone());
+                                // ⇧click toggles the frame in the multi-selection
+                                // (upstream align/distribute primitive); a plain
+                                // click collapses back to the single selection.
+                                if _ev.modifiers().shift {
+                                    if this.canvas_selection.as_deref()
+                                        == Some(frame_id.as_str())
+                                    {
+                                        if !this.canvas_frame_multi.contains(&frame_id) {
+                                            this.canvas_frame_multi.push(frame_id.clone());
+                                        }
+                                    } else if let Some(pos) = this
+                                        .canvas_frame_multi
+                                        .iter()
+                                        .position(|f| f == &frame_id)
+                                    {
+                                        this.canvas_frame_multi.remove(pos);
+                                    } else {
+                                        if let Some(primary) = this.canvas_selection.clone() {
+                                            if !this.canvas_frame_multi.contains(&primary) {
+                                                this.canvas_frame_multi.push(primary);
+                                            }
+                                        }
+                                        this.canvas_frame_multi.push(frame_id.clone());
+                                        this.canvas_selection = Some(frame_id.clone());
+                                    }
+                                } else {
+                                    this.canvas_frame_multi.clear();
+                                    this.canvas_selection = Some(frame_id.clone());
+                                }
                                 cx.notify();
                             }));
                         let layer_clicker: super::canvas_render::LayerClickHandler =

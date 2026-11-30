@@ -919,3 +919,123 @@ pub fn substitute_tokens(style: &str, tokens: Option<&Value>) -> String {
     out.push_str(rest);
     out
 }
+
+/// Upstream alignBoxes: shifts that line the boxes up on one edge or centre.
+/// Boxes are (x, y, w, h); shifts are (dx, dy) per input box.
+pub(super) fn align_boxes(boxes: &[(f32, f32, f32, f32)], mode: &str) -> Vec<(f32, f32)> {
+    if boxes.is_empty() {
+        return Vec::new();
+    }
+    let left = boxes.iter().map(|b| b.0).fold(f32::MAX, f32::min);
+    let right = boxes.iter().map(|b| b.0 + b.2).fold(f32::MIN, f32::max);
+    let top = boxes.iter().map(|b| b.1).fold(f32::MAX, f32::min);
+    let bottom = boxes.iter().map(|b| b.1 + b.3).fold(f32::MIN, f32::max);
+    boxes
+        .iter()
+        .map(|b| match mode {
+            "left" => (left - b.0, 0.0),
+            "right" => (right - (b.0 + b.2), 0.0),
+            "top" => (0.0, top - b.1),
+            "bottom" => (0.0, bottom - (b.1 + b.3)),
+            "center-h" => ((left + right) / 2.0 - (b.0 + b.2 / 2.0), 0.0),
+            _ => (0.0, (top + bottom) / 2.0 - (b.1 + b.3 / 2.0)),
+        })
+        .collect()
+}
+
+/// Upstream distributeBoxes: equal gaps along one axis, first and last stay.
+/// Returns per-input-index shifts in input order.
+pub(super) fn distribute_boxes(boxes: &[(f32, f32, f32, f32)], axis_x: bool) -> Vec<(f32, f32)> {
+    let mut shifts = vec![(0.0f32, 0.0f32); boxes.len()];
+    if boxes.len() < 3 {
+        return shifts;
+    }
+    let start = |b: &(f32, f32, f32, f32)| if axis_x { b.0 } else { b.1 };
+    let size = |b: &(f32, f32, f32, f32)| if axis_x { b.2 } else { b.3 };
+    let mut order: Vec<usize> = (0..boxes.len()).collect();
+    order.sort_by(|&a, &b| {
+        start(&boxes[a])
+            .partial_cmp(&start(&boxes[b]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let first = &boxes[order[0]];
+    let last = &boxes[order[order.len() - 1]];
+    let span = start(last) + size(last) - start(first);
+    let total: f32 = boxes.iter().map(size).sum();
+    let gap = (span - total) / (boxes.len() as f32 - 1.0);
+    let mut cursor = start(first);
+    for &index in &order {
+        let b = &boxes[index];
+        let delta = cursor - start(b);
+        shifts[index] = if axis_x { (delta, 0.0) } else { (0.0, delta) };
+        cursor += size(b) + gap;
+    }
+    shifts
+}
+
+#[cfg(test)]
+mod align_tests {
+    use super::*;
+
+    #[test]
+    fn align_left_moves_everything_to_min_x() {
+        let boxes = [(100.0, 0.0, 50.0, 50.0), (300.0, 20.0, 50.0, 50.0)];
+        let shifts = align_boxes(&boxes, "left");
+        assert_eq!(shifts[0], (0.0, 0.0));
+        assert_eq!(shifts[1], (-200.0, 0.0));
+    }
+
+    #[test]
+    fn align_right_moves_to_max_right_edge() {
+        let boxes = [(100.0, 0.0, 50.0, 50.0), (300.0, 20.0, 80.0, 50.0)];
+        let shifts = align_boxes(&boxes, "right");
+        // right edge is 380; first box must move to x=330
+        assert_eq!(shifts[0], (230.0, 0.0));
+        assert_eq!(shifts[1], (0.0, 0.0));
+    }
+
+    #[test]
+    fn align_center_h_centres_on_span_middle() {
+        let boxes = [(0.0, 0.0, 100.0, 10.0), (200.0, 0.0, 100.0, 10.0)];
+        let shifts = align_boxes(&boxes, "center-h");
+        // span middle is 150; centres must land there
+        assert_eq!(shifts[0], (100.0, 0.0));
+        assert_eq!(shifts[1], (-100.0, 0.0));
+    }
+
+    #[test]
+    fn distribute_x_equalizes_gaps() {
+        // three 100-wide boxes spanning x 0..500 → gap (500-300)/2 = 100
+        let boxes = [
+            (0.0, 0.0, 100.0, 10.0),
+            (150.0, 0.0, 100.0, 10.0),
+            (400.0, 0.0, 100.0, 10.0),
+        ];
+        let shifts = distribute_boxes(&boxes, true);
+        assert_eq!(shifts[0], (0.0, 0.0));
+        assert_eq!(shifts[1], (50.0, 0.0)); // moves to x=200
+        assert_eq!(shifts[2], (0.0, 0.0));
+    }
+
+    #[test]
+    fn distribute_y_uses_vertical_axis() {
+        let boxes = [
+            (0.0, 0.0, 10.0, 100.0),
+            (0.0, 400.0, 10.0, 100.0),
+            (0.0, 150.0, 10.0, 100.0),
+        ];
+        let shifts = distribute_boxes(&boxes, false);
+        // sorted by y: 0, 150, 400 — middle already at 200 target? gap 100,
+        // middle should sit at y 200 → shift +50
+        assert_eq!(shifts[0], (0.0, 0.0));
+        assert_eq!(shifts[1], (0.0, 0.0));
+        assert_eq!(shifts[2], (0.0, 50.0));
+    }
+
+    #[test]
+    fn distribute_under_three_is_noop() {
+        let boxes = [(0.0, 0.0, 100.0, 10.0), (300.0, 0.0, 100.0, 10.0)];
+        let shifts = distribute_boxes(&boxes, true);
+        assert_eq!(shifts, vec![(0.0, 0.0), (0.0, 0.0)]);
+    }
+}

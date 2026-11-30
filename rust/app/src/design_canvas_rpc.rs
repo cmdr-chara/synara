@@ -34,6 +34,7 @@ pub fn handles(tag: &str) -> bool {
             | "canvas.changePages"
             | "canvas.layout"
             | "canvas.changeComments"
+            | "canvas.restoreFrames"
             | "canvas.getAsset"
             | "canvas.putAsset"
     ) || (tag.starts_with("canvas.") && is_deferred(tag))
@@ -48,7 +49,6 @@ fn is_deferred(tag: &str) -> bool {
             | "canvas.createFolder"
             | "canvas.fontCatalog"
             | "canvas.importImage"
-            | "canvas.restoreFrames"
             | "canvas.restoreTurn"
             | "canvas.setChatSelection"
             | "canvas.submitRender"
@@ -712,6 +712,89 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
                             }
                             _ => return Err(err(format!("unknown comment operation {op_type}"))),
                         }
+                    }
+                }
+            }
+            save_work(&mut work)?;
+            Ok(json!({"work": work}))
+        }
+        "canvas.restoreFrames" => {
+            let work_id = payload
+                .get("workId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.restoreFrames missing workId"))?;
+            let page_id = payload
+                .get("pageId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.restoreFrames missing pageId"))?;
+            let mut work = load_work(work_id)?;
+            {
+                let page = work
+                    .pages
+                    .iter_mut()
+                    .find(|p| p.id == page_id)
+                    .ok_or_else(|| err(format!("canvas.restoreFrames unknown page {page_id}")))?;
+                let removed: std::collections::HashSet<String> = payload
+                    .get("removeFrameIds")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                page.frames.retain(|f| !removed.contains(&f.id));
+                let restored_list = payload
+                    .get("frames")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                if restored_list.len() > 48 {
+                    return Err(err("canvas.restoreFrames restores at most 48 frames"));
+                }
+                for restored in restored_list {
+                    let mut frame: DesignFrame = serde_json::from_value(restored.clone())
+                        .map_err(|e| err(format!("canvas.restoreFrames invalid frame: {e}")))?;
+                    let current_revision = page
+                        .frames
+                        .iter()
+                        .find(|f| f.id == frame.id)
+                        .map(|f| f.revision)
+                        .unwrap_or(0);
+                    frame.revision = frame.revision.max(current_revision) + 1;
+                    validate_frame(&frame)?;
+                    if let Some(pos) = page.frames.iter().position(|f| f.id == frame.id) {
+                        page.frames[pos] = frame;
+                    } else {
+                        page.frames.push(frame);
+                    }
+                }
+                if page.frames.len() > 48 {
+                    return Err(err("A canvas page holds at most 48 views."));
+                }
+                page.comment_threads
+                    .retain(|thread| !removed.contains(thread.frame_id.as_deref().unwrap_or("")));
+                if let Some(comments) = payload.get("comments").and_then(Value::as_array) {
+                    for thread_value in comments {
+                        let Ok(thread) = serde_json::from_value::<
+                            crate::design_canvas::DesignCommentThread,
+                        >(thread_value.clone()) else {
+                            continue;
+                        };
+                        let frame_alive = thread
+                            .frame_id
+                            .as_deref()
+                            .is_some_and(|fid| page.frames.iter().any(|f| f.id == fid));
+                        if !frame_alive {
+                            continue;
+                        }
+                        if page.comment_threads.iter().any(|t| t.id == thread.id) {
+                            continue;
+                        }
+                        if page.comment_threads.len() >= 200 {
+                            break;
+                        }
+                        page.comment_threads.push(thread);
                     }
                 }
             }

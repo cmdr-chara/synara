@@ -501,6 +501,25 @@ impl Native {
                             this.toggle_pin(tid_pin.clone(), cx);
                         }),
                     ))
+                    .child({
+                        let tid_win = menu_tid.clone();
+                        row(
+                            "ctx-open-window",
+                            crate::i18n::t_text("Open in new window"),
+                            Box::new(move |this, _w, cx| {
+                                if let Ok(mut slot) = crate::PENDING_NEW_WINDOW_THREAD.lock() {
+                                    *slot = Some(tid_win.clone());
+                                }
+                                let options = crate::build_window_options(cx);
+                                if let Err(err) =
+                                    gpui_kit::open_window(options, cx, crate::Shell::new)
+                                {
+                                    eprintln!("open in new window failed: {err}");
+                                }
+                                let _ = this;
+                            }),
+                        )
+                    })
                     .when_some(clear.clone(), |m, (is_key, val)| {
                         let tid_c = menu_tid.clone();
                         m.child(row(

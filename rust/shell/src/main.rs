@@ -150,7 +150,12 @@ fn install_menus(cx: &mut App) {
     ]);
 }
 
-fn build_window_options(cx: &mut App) -> WindowOptions {
+/// Thread a newly opened window should select once its shell is up.
+/// Set by the thread context menu right before opening the window.
+pub(crate) static PENDING_NEW_WINDOW_THREAD: std::sync::Mutex<Option<String>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn build_window_options(cx: &mut App) -> WindowOptions {
     WindowOptions {
         // Electron parity: frameless transparent titlebar — the app's own
         // top strip is the drag region and the traffic lights overlay it
@@ -235,6 +240,7 @@ impl Shell {
                     startup_mark("native.new.entered");
                     let native = native::Native::new(window, cx);
                     startup_mark("native.new.done");
+                    native.update(cx, |n, cx| n.open_pending_window_thread(cx));
                     native
                 },
                 address_input: address_input.clone(),

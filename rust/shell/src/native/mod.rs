@@ -3314,6 +3314,18 @@ fn desktop_update_state_from_result(result: &Value) -> Option<crate::updater::Up
 }
 
 impl Native {
+    /// Select the thread a thread-context-menu "Open in new window" stashed
+    /// for this window, if any. No-op for ordinary windows.
+    pub(crate) fn open_pending_window_thread(&mut self, cx: &mut Context<Self>) {
+        let pending = crate::PENDING_NEW_WINDOW_THREAD
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        if let Some(tid) = pending {
+            self.open_thread(tid, cx);
+        }
+    }
+
     pub fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let composer = cx.new(|cx| InputState::new(window, cx).placeholder(""));

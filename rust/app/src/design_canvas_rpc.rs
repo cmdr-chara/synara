@@ -36,6 +36,7 @@ pub fn handles(tag: &str) -> bool {
             | "canvas.changeComments"
             | "canvas.restoreFrames"
             | "canvas.importImage"
+            | "canvas.createFolder"
             | "canvas.getAsset"
             | "canvas.putAsset"
     ) || (tag.starts_with("canvas.") && is_deferred(tag))
@@ -47,7 +48,6 @@ fn is_deferred(tag: &str) -> bool {
         "canvas.addFont"
             | "canvas.bindChat"
             | "canvas.copyAssets"
-            | "canvas.createFolder"
             | "canvas.fontCatalog"
             | "canvas.restoreTurn"
             | "canvas.setChatSelection"
@@ -231,7 +231,11 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
                 .filter(|w| project_filter.is_none_or(|p| w.project_id.as_deref() == Some(p)))
                 .map(work_summary)
                 .collect();
-            Ok(json!({"works": summaries}))
+            let folders = crate::design_canvas::list_folders()?;
+            let total = summaries.len() + folders.len();
+            Ok(
+                json!({"works": summaries, "folders": folders, "unavailableIds": [], "total": total}),
+            )
         }
         "canvas.get" => {
             let id = payload
@@ -992,6 +996,53 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
             put_assets(&mut work, vec![upload])?;
             save_work(&mut work)?;
             Ok(json!({"work": work}))
+        }
+        "canvas.createFolder" => {
+            let id = payload
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.createFolder missing id"))?;
+            let title = payload
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Untitled folder")
+                .trim()
+                .to_string();
+            if title.is_empty() || title.len() > 120 {
+                return Err(err("canvas folder title out of bounds"));
+            }
+            let folder_id = payload
+                .get("folderId")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let folders = crate::design_canvas::list_folders()?;
+            if let Some(existing) = folders.iter().find(|f| f.id == id) {
+                if existing.title != title || existing.folder_id != folder_id {
+                    return Err(err("Resource ID is already used."));
+                }
+                return Ok(json!({"folder": existing}));
+            }
+            if let Some(parent) = &folder_id {
+                if !folders.iter().any(|f| &f.id == parent) {
+                    return Err(err("canvas.createFolder unknown parent folder"));
+                }
+            }
+            if load_work(id).is_ok() {
+                return Err(err("Resource ID is already used."));
+            }
+            let now = iso_now_ms();
+            let folder = crate::design_canvas::DesignFolder {
+                version: 2,
+                kind: "folder".to_string(),
+                id: id.to_string(),
+                title,
+                folder_id,
+                created_at: now.clone(),
+                updated_at: now,
+                archived_at: None,
+            };
+            crate::design_canvas::save_folder(&folder)?;
+            Ok(json!({"folder": folder}))
         }
         "canvas.getAsset" => {
             let key = payload

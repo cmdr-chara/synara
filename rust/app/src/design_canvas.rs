@@ -157,6 +157,8 @@ pub struct DesignWork {
     pub title: String,
     #[serde(rename = "projectId", skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    #[serde(rename = "folderId", skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
     #[serde(rename = "createdAt")]
     pub created_at: String,
     #[serde(rename = "updatedAt")]
@@ -341,6 +343,62 @@ pub fn save_work(work: &mut DesignWork) -> Result<(), WsErr> {
     Ok(())
 }
 
+/// A library folder, upstream v2 resource: organizes works in the list.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DesignFolder {
+    pub version: i64,
+    pub kind: String,
+    pub id: String,
+    pub title: String,
+    #[serde(rename = "folderId", skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
+    #[serde(rename = "createdAt")]
+    pub created_at: String,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
+    #[serde(rename = "archivedAt", skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<String>,
+}
+
+pub fn list_folders() -> Result<Vec<DesignFolder>, WsErr> {
+    let dir = library_dir();
+    let mut folders = Vec::new();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(_) => return Ok(folders),
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        // Folders are version-2 documents with a kind discriminator; works
+        // fail this parse and are skipped, and vice versa in list_works.
+        if let Ok(folder) = serde_json::from_str::<DesignFolder>(&text) {
+            if folder.kind == "folder" {
+                folders.push(folder);
+            }
+        }
+    }
+    Ok(folders)
+}
+
+pub fn save_folder(folder: &DesignFolder) -> Result<(), WsErr> {
+    let dir = library_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| crate::acp_runner::err(e.to_string()))?;
+    let key = sha256_hex(folder.id.as_bytes());
+    let target = dir.join(format!("{key}.json"));
+    let tmp = dir.join(format!("{key}.json.tmp"));
+    let text =
+        serde_json::to_string_pretty(folder).map_err(|e| crate::acp_runner::err(e.to_string()))?;
+    std::fs::write(&tmp, text).map_err(|e| crate::acp_runner::err(e.to_string()))?;
+    std::fs::rename(&tmp, &target).map_err(|e| crate::acp_runner::err(e.to_string()))?;
+    Ok(())
+}
+
 pub fn list_works() -> Result<Vec<DesignWork>, WsErr> {
     let dir = library_dir();
     let mut works = Vec::new();
@@ -404,6 +462,7 @@ pub fn empty_work(id: &str, title: &str) -> DesignWork {
         id: id.to_string(),
         title: title.to_string(),
         project_id: None,
+        folder_id: None,
         created_at: now.clone(),
         updated_at: now,
         archived: None,

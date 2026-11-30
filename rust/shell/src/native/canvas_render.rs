@@ -469,6 +469,16 @@ fn render_node(
         return None;
     }
     let node = nodes.get(id)?;
+    // Upstream data-hidden: the subtree does not render. Children inherit
+    // because the parent never recurses into them.
+    let hidden = node
+        .get("attributes")
+        .and_then(|a| a.get("data-hidden"))
+        .map(|v| !v.is_null() && v.as_str() != Some("false"))
+        .unwrap_or(false);
+    if hidden {
+        return None;
+    }
     match node.get("type").and_then(Value::as_str)? {
         "text" => {
             let text = node.get("text").and_then(Value::as_str).unwrap_or("");
@@ -918,6 +928,57 @@ pub fn substitute_tokens(style: &str, tokens: Option<&Value>) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// True when the layer or any ancestor carries a boolean attribute flag
+/// (`data-hidden` / `data-locked`), upstream LAYER_*_ATTRIBUTE semantics.
+pub(super) fn layer_has_flag(layers: &Value, layer_id: &str, attr: &str) -> bool {
+    let mut cur = Some(layer_id.to_string());
+    while let Some(id) = cur {
+        let node = layers
+            .get("nodes")
+            .and_then(Value::as_array)
+            .and_then(|ns| {
+                ns.iter()
+                    .find(|n| n.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                    .cloned()
+            });
+        let Some(node) = node else { return false };
+        let flagged = node
+            .get("attributes")
+            .and_then(|a| a.get(attr))
+            .map(|v| !v.is_null() && v.as_str() != Some("false"))
+            .unwrap_or(false);
+        if flagged {
+            return true;
+        }
+        // Nodes carry children arrays, not parent ids — find the parent by
+        // scanning for the child reference.
+        cur = layers
+            .get("nodes")
+            .and_then(Value::as_array)
+            .and_then(|ns| {
+                ns.iter()
+                    .find(|n| {
+                        n.get("children")
+                            .and_then(Value::as_array)
+                            .map(|cs| {
+                                cs.iter()
+                                    .any(|c| c.as_str() == Some(id.as_str()))
+                            })
+                            .unwrap_or(false)
+                    })
+                    .and_then(|n| n.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            });
+    }
+    false
+}
+
+/// True when the layer subtree is hidden (own or inherited data-hidden).
+pub(super) fn layer_hidden(layers: &Value, layer_id: &str) -> bool {
+    layer_has_flag(layers, layer_id, "data-hidden")
 }
 
 /// Upstream alignBoxes: shifts that line the boxes up on one edge or centre.

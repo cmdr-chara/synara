@@ -1110,12 +1110,18 @@ impl Native {
                 .spawn(async move { ensure_client(&c2) })
                 .await;
             if let Some(client) = client {
+                // A array-valued operation carries several ops in one edit
+                // (unlock-all batches every removal in a single mutation).
+                let operations = match &operation {
+                    Value::Array(ops) => ops.clone(),
+                    single => vec![single.clone()],
+                };
                 let payload = json!({
                     "workId": work_id.clone(),
                     "pageId": page_id,
                     "frameId": frame_id,
                     "mutationId": format!("shell-{}", uuid::Uuid::new_v4().simple()),
-                    "operations": [operation],
+                    "operations": operations,
                 });
                 let _ = client.call("canvas.editLayers", payload);
                 cx.update(|cx| {

@@ -446,6 +446,91 @@ impl Native {
         // input focused, F drops a frame, R/T insert rect/text layers into
         // the selected frame, V/Escape clear the selection (upstream Paper
         // creation shortcuts).
+        // Upstream: ⌘⇧H hides the selected layer, ⌘⇧L locks it, ⌘⌥⇧L unlocks
+        // everything in the frame — data-hidden/data-locked attributes.
+        if m.platform
+            && m.shift
+            && !m.function
+            && self.canvas_open.is_some()
+            && matches!(event.keystroke.key.as_str(), "h" | "l")
+        {
+            let key = event.keystroke.key.as_str();
+            let attr = if key == "h" { "data-hidden" } else { "data-locked" };
+            if m.alt && key == "l" {
+                // Unlock-all: strip data-locked from every layer in the frame,
+                // batched into one mutation.
+                if let Some((wid, pid, fid)) = self.canvas_ids() {
+                    if let Some(layers) = self.canvas_frame_layers(&fid) {
+                        let ops: Vec<Value> = layers
+                            .get("nodes")
+                            .and_then(Value::as_array)
+                            .map(|ns| {
+                                ns.iter()
+                                    .filter(|n| {
+                                        n.get("attributes")
+                                            .and_then(|a| a.get("data-locked"))
+                                            .map(|v| !v.is_null())
+                                            .unwrap_or(false)
+                                    })
+                                    .filter_map(|n| {
+                                        n.get("id").and_then(Value::as_str).map(|id| {
+                                            json!({
+                                                "type": "set_attributes",
+                                                "nodeId": id,
+                                                "attributes": {"data-locked": Value::Null},
+                                            })
+                                        })
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        if !ops.is_empty() {
+                            self.edit_canvas_layer(wid, pid, fid, Value::Array(ops), cx);
+                            cx.notify();
+                            return;
+                        }
+                    }
+                }
+            } else if !m.alt {
+                if let (Some(lid), Some((wid, pid, fid))) =
+                    (self.canvas_layer_sel.clone(), self.canvas_ids())
+                {
+                    if let Some(layers) = self.canvas_frame_layers(&fid) {
+                        if let Some(node) = layers
+                            .get("nodes")
+                            .and_then(Value::as_array)
+                            .and_then(|ns| {
+                                ns.iter()
+                                    .find(|n| {
+                                        n.get("id").and_then(Value::as_str)
+                                            == Some(lid.as_str())
+                                    })
+                                    .cloned()
+                            })
+                        {
+                            let flagged = node
+                                .get("attributes")
+                                .and_then(|a| a.get(attr))
+                                .map(|v| !v.is_null() && v.as_str() != Some("false"))
+                                .unwrap_or(false);
+                            let value = if flagged {
+                                Value::Null
+                            } else {
+                                Value::String("true".to_string())
+                            };
+                            let op = json!({
+                                "type": "set_attributes",
+                                "nodeId": lid,
+                                "attributes": {attr: value},
+                            });
+                            self.edit_canvas_layer(wid, pid, fid, op, cx);
+                            cx.notify();
+                            return;
+                        }
+                    }
+                }
+            }
+        }
         // Paper: ⌥A/D/W/S/H/V align the multi-selected frames on an edge or
         // centre; ⌃⌥H/V distribute three or more with equal gaps. Frames move
         // through one batched canvas.layout, math ported from upstream

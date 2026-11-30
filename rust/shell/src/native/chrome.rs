@@ -1112,6 +1112,15 @@ impl Native {
                                             &lid,
                                         )
                                     };
+                                    // Upstream lock: data-locked layers (or
+                                    // anything inside them) are not selectable.
+                                    if super::canvas_render::layer_has_flag(
+                                        &layers_for_click,
+                                        &target,
+                                        "data-locked",
+                                    ) {
+                                        return;
+                                    }
                                     let _ = ent.update(cx_app, |this, cx| {
                                         this.canvas_layer_sel = Some(target.clone());
                                         cx.notify();

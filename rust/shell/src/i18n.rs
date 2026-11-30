@@ -57,13 +57,41 @@ fn embedded(lang: &str) -> Option<&'static str> {
 static CATALOGS: LazyLock<RwLock<HashMap<String, HashMap<String, String>>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
+fn embedded_extra(lang: &str) -> Option<&'static str> {
+    Some(match lang {
+        "en" => include_str!("../assets/locales-extra/en.json"),
+        "it" => include_str!("../assets/locales-extra/it.json"),
+        "de" => include_str!("../assets/locales-extra/de.json"),
+        "fr" => include_str!("../assets/locales-extra/fr.json"),
+        "es" => include_str!("../assets/locales-extra/es.json"),
+        "es-419" => include_str!("../assets/locales-extra/es-419.json"),
+        "pt-BR" => include_str!("../assets/locales-extra/pt-BR.json"),
+        "pl" => include_str!("../assets/locales-extra/pl.json"),
+        "ru" => include_str!("../assets/locales-extra/ru.json"),
+        "uk" => include_str!("../assets/locales-extra/uk.json"),
+        "ja" => include_str!("../assets/locales-extra/ja.json"),
+        "ko" => include_str!("../assets/locales-extra/ko.json"),
+        "zh-CN" => include_str!("../assets/locales-extra/zh-CN.json"),
+        "zh-TW" => include_str!("../assets/locales-extra/zh-TW.json"),
+        "th" => include_str!("../assets/locales-extra/th.json"),
+        "tr" => include_str!("../assets/locales-extra/tr.json"),
+        "ar" => include_str!("../assets/locales-extra/ar.json"),
+        _ => return None,
+    })
+}
+
 fn catalog(lang: &str) -> HashMap<String, String> {
     if let Some(hit) = CATALOGS.read().ok().and_then(|r| r.get(lang).cloned()) {
         return hit;
     }
-    let parsed: HashMap<String, String> = embedded(lang)
+    let mut parsed: HashMap<String, String> = embedded(lang)
         .and_then(|raw| serde_json::from_str(raw).ok())
         .unwrap_or_default();
+    // Shell-specific overlay: strings upstream doesn't carry, authored in
+    // tools/gen_extra_locales.py. Overlay wins on key collisions (shell: ns).
+    if let Some(extra) = embedded_extra(lang).and_then(|raw| serde_json::from_str::<HashMap<String, String>>(raw).ok()) {
+        parsed.extend(extra);
+    }
     if let Ok(mut w) = CATALOGS.write() {
         w.insert(lang.to_string(), parsed.clone());
     }

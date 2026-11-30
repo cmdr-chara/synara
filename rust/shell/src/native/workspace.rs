@@ -1185,9 +1185,11 @@ impl Native {
         if !show_landing {
             self.ascii_fresh = true;
         }
-        if self.selected_thread.is_some() && !show_landing {
-            pane = pane.p_4();
-        }
+        // The 16px inset lives on an inner wrapper, not on the scroll
+        // container: padding on a scroll element is counted into its own
+        // scroll range, so a short thread opened 32px scrolled and clipped
+        // the first message under the tab bar.
+        let thread_inset = self.selected_thread.is_some() && !show_landing;
         if show_landing {
             // AsciiWaveBackground parity: animated glyph field — three
             // cycling noise patterns with crossfade, per-cell scramble,
@@ -1450,7 +1452,12 @@ impl Native {
         let thread_detail = self.detail.clone().unwrap_or(Value::Null);
         let thread_v = get(&thread_detail, "thread");
         let has_thread = self.selected_thread.is_some();
-        pane = pane.child(self.transcript_body(&thread_detail, has_thread, show_landing, cx));
+        let body = self.transcript_body(&thread_detail, has_thread, show_landing, cx);
+        pane = if thread_inset {
+            pane.child(div().w_full().p_4().child(body))
+        } else {
+            pane.child(body)
+        };
         crate::startup_mark_once("workspace.transcript.built");
 
         // ---- files browser / viewer ----

@@ -2049,6 +2049,8 @@ impl Native {
                                 ("devin", icons::P_DEVIN),
                                 ("devinCloud", icons::P_DEVIN),
                                 ("claudeAgent", icons::P_CLAUDE),
+                                ("pi", icons::P_PI),
+                                ("copilot", icons::P_COPILOT),
                             ]
                             .into_iter()
                             .map(|(prov, icon)| {

@@ -3938,7 +3938,7 @@ impl Native {
                                 // provider; rows render when they land.
                                 if let Some(client) = ensure_client(&this.client) {
                                     let mut out: Vec<(String, String, String)> = Vec::new();
-                                    for prov in ["codex", "devin", "devinCloud", "claudeAgent"] {
+                                    for prov in ["codex", "devin", "devinCloud", "claudeAgent", "pi", "copilot"] {
                                         if let Some(v) = client.call(
                                 "provider.listModels",
                                 json!({"provider": prov, "instanceId": prov, "cwd": null}),

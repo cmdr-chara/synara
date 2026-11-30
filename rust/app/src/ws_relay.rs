@@ -1643,6 +1643,49 @@ async fn intercept_todo(
         }
         return Some(None);
     }
+    if tag == "canvas.subscribe" {
+        let mut rx = crate::design_canvas::canvas_events().subscribe();
+        let tx = native_tx.clone();
+        let rid = request_id.clone();
+        let task = tokio::spawn(async move {
+            // A fresh subscription repairs changes missed while disconnected.
+            let chunk = serde_json::json!({"_tag": "Chunk", "requestId": rid, "values": [{"type": "changed"}]});
+            if tx
+                .send(ClientMessage::Text(chunk.to_string().into()))
+                .is_err()
+            {
+                return;
+            }
+            loop {
+                match rx.recv().await {
+                    Ok(event) => {
+                        let chunk = serde_json::json!({"_tag": "Chunk", "requestId": rid, "values": [event]});
+                        if tx
+                            .send(ClientMessage::Text(chunk.to_string().into()))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        // Missed invalidations collapse into one repair signal.
+                        let chunk = serde_json::json!({"_tag": "Chunk", "requestId": rid, "values": [{"type": "changed"}]});
+                        if tx
+                            .send(ClientMessage::Text(chunk.to_string().into()))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        });
+        if let Ok(mut map) = streams.lock() {
+            map.insert(rpc_id_key(&request_id), task);
+        }
+        return Some(None);
+    }
     if tag == "server.subscribeLifecycle" {
         let tx = native_tx.clone();
         let rid = request_id.clone();

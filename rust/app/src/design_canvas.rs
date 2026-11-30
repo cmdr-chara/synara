@@ -334,6 +334,7 @@ pub fn save_work(work: &mut DesignWork) -> Result<(), WsErr> {
             validate_frame(frame)?;
         }
     }
+    let previous_updated_at = work.updated_at.clone();
     work.version = 3;
     work.updated_at = iso_now_ms();
     let dir = library_dir();
@@ -344,6 +345,7 @@ pub fn save_work(work: &mut DesignWork) -> Result<(), WsErr> {
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, body).map_err(|e| err(format!("canvas work write: {e}")))?;
     std::fs::rename(&tmp, &path).map_err(|e| err(format!("canvas work rename: {e}")))?;
+    publish_work_changed(work, Some(&previous_updated_at));
     Ok(())
 }
 
@@ -457,6 +459,41 @@ pub fn get_asset(key: &str) -> Result<Vec<u8>, WsErr> {
         return Err(err("canvas asset hash mismatch"));
     }
     Ok(bytes)
+}
+
+/// Broadcast of canvas stream events (`canvas.subscribe`): every committed
+/// work mutation publishes a `changed` event, mirroring upstream's
+/// `workEvent`. Receivers that lag simply miss intermediate invalidations,
+/// which upstream explicitly allows ("one notification also covers dropped
+/// predecessors").
+pub fn canvas_events() -> tokio::sync::broadcast::Sender<Value> {
+    static TX: std::sync::OnceLock<tokio::sync::broadcast::Sender<Value>> =
+        std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, _) = tokio::sync::broadcast::channel(256);
+        tx
+    })
+    .clone()
+}
+
+pub fn publish_work_changed(work: &DesignWork, previous_updated_at: Option<&str>) {
+    let mut event = serde_json::json!({
+        "type": "changed",
+        "scope": "work",
+        "workId": work.id,
+        "updatedAt": work.updated_at,
+    });
+    if let Some(previous) = previous_updated_at {
+        event["previousUpdatedAt"] = serde_json::json!(previous);
+    }
+    let _ = canvas_events().send(event);
+}
+
+pub fn publish_library_changed() {
+    let _ = canvas_events().send(serde_json::json!({
+        "type": "changed",
+        "scope": "library",
+    }));
 }
 
 pub fn empty_work(id: &str, title: &str) -> DesignWork {

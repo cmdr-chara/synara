@@ -1160,6 +1160,40 @@ impl Native {
         None
     }
 
+    pub(super) fn canvas_frame_size(&self, frame_id: &str) -> Option<(f32, f32)> {
+        let work = self.canvas_open.as_ref()?;
+        for page in arr(work, "pages") {
+            for frame in arr(&page, "frames") {
+                if str_at(frame, "id") == frame_id {
+                    return Some((
+                        get(frame, "width").as_f64().unwrap_or(375.0) as f32,
+                        get(frame, "height").as_f64().unwrap_or(480.0) as f32,
+                    ));
+                }
+            }
+        }
+        None
+    }
+
+    /// (x, y, w, h) of every frame on the work's pages, for fit-all zoom.
+    pub(super) fn canvas_all_frame_rects(&self) -> Vec<(f32, f32, f32, f32)> {
+        let mut out = Vec::new();
+        let Some(work) = self.canvas_open.as_ref() else {
+            return out;
+        };
+        for page in arr(work, "pages") {
+            for frame in arr(&page, "frames") {
+                out.push((
+                    get(frame, "x").as_f64().unwrap_or(0.0) as f32,
+                    get(frame, "y").as_f64().unwrap_or(0.0) as f32,
+                    get(frame, "width").as_f64().unwrap_or(375.0) as f32,
+                    get(frame, "height").as_f64().unwrap_or(480.0) as f32,
+                ));
+            }
+        }
+        out
+    }
+
     pub(super) fn canvas_frame_layers(&self, frame_id: &str) -> Option<Value> {
         let work = self.canvas_open.as_ref()?;
         for page in arr(work, "pages") {

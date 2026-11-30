@@ -742,9 +742,123 @@ impl Native {
                         cx.notify();
                         return;
                     }
-                    "0" if !shift => {
-                        self.canvas_zoom = 1.0;
-                        cx.notify();
+                    "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" if !shift => {
+                        // Paper: digits with a layer selection set opacity —
+                        // one digit is digit×10%, two quick digits compose an
+                        // exact percent (4 then 5 → 45%), 0 alone is 100%.
+                        let digit = key.as_bytes()[0] - b'0';
+                        if let (Some(lid), Some((wid, pid, fid))) =
+                            (self.canvas_layer_sel.clone(), self.canvas_ids())
+                        {
+                            let now = std::time::Instant::now();
+                            let percent = match self.canvas_opacity_digit {
+                                Some((prev, at))
+                                    if now.duration_since(at)
+                                        < std::time::Duration::from_millis(600) =>
+                                {
+                                    (prev as u32 * 10 + digit as u32).min(100)
+                                }
+                                _ if digit == 0 => 100,
+                                _ => digit as u32 * 10,
+                            };
+                            self.canvas_opacity_digit = Some((digit, now));
+                            if let Some(layers) = self.canvas_frame_layers(&fid) {
+                                if let Some(node) = layers
+                                    .get("nodes")
+                                    .and_then(Value::as_array)
+                                    .and_then(|ns| {
+                                        ns.iter().find(|n| {
+                                            n.get("id").and_then(Value::as_str) == Some(lid.as_str())
+                                        }).cloned()
+                                    })
+                                {
+                                    let style = node
+                                        .get("attributes")
+                                        .and_then(|a| a.get("style"))
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_string();
+                                    let mut decls: Vec<String> = style
+                                        .split(';')
+                                        .map(str::trim)
+                                        .filter(|d| !d.is_empty())
+                                        .filter(|d| {
+                                            !d.to_ascii_lowercase().starts_with("opacity")
+                                        })
+                                        .map(str::to_string)
+                                        .collect();
+                                    if percent < 100 {
+                                        decls.push(format!("opacity:{}", percent as f32 / 100.0));
+                                    }
+                                    let merged = decls.join(";");
+                                    let op = json!({
+                                        "type": "set_attributes",
+                                        "nodeId": lid,
+                                        "attributes": {"style": merged},
+                                    });
+                                    self.edit_canvas_layer(wid, pid, fid, op, cx);
+                                    cx.notify();
+                                    return;
+                                }
+                            }
+                            cx.notify();
+                            return;
+                        }
+                        self.canvas_opacity_digit = None;
+                        // No selection: 0 zooms to 100%, 1 fits all frames,
+                        // 2 fits the selected frame — upstream zoom digits.
+                        if digit == 0 {
+                            self.canvas_zoom = 1.0;
+                            cx.notify();
+                            return;
+                        }
+                        if digit == 1 || digit == 2 {
+                            let (vw, vh) = self.canvas_viewport_size.get();
+                            if vw > 1.0 && vh > 1.0 {
+                                // Frame extents come from the layout data the
+                                // renderer already tracks per frame.
+                                let frames: Vec<(f32, f32, f32, f32)> = if digit == 2 {
+                                    self.canvas_selection
+                                        .clone()
+                                        .and_then(|f| {
+                                            match (
+                                                self.canvas_frame_pos(&f),
+                                                self.canvas_frame_size(&f),
+                                            ) {
+                                                (Some((x, y)), Some((w, h))) => {
+                                                    Some(vec![(x as f32, y as f32, w, h)])
+                                                }
+                                                _ => None,
+                                            }
+                                        })
+                                        .unwrap_or_default()
+                                } else {
+                                    self.canvas_all_frame_rects()
+                                };
+                                if !frames.is_empty() {
+                                    let min_x = frames.iter().map(|r| r.0).fold(f32::MAX, f32::min);
+                                    let min_y = frames.iter().map(|r| r.1).fold(f32::MAX, f32::min);
+                                    let max_x = frames.iter().map(|r| r.0 + r.2).fold(f32::MIN, f32::max);
+                                    let max_y = frames.iter().map(|r| r.1 + r.3).fold(f32::MIN, f32::max);
+                                    let bw = (max_x - min_x).max(1.0) + 160.0;
+                                    let bh = (max_y - min_y).max(1.0) + 160.0;
+                                    let zoom = (vw / bw).min(vh / bh).clamp(0.1, 4.0);
+                                    self.canvas_zoom = zoom;
+                                    // Center the bounding box: pan so its
+                                    // middle lands at the viewport middle.
+                                    let cx_box = (min_x + max_x) / 2.0;
+                                    let cy_box = (min_y + max_y) / 2.0;
+                                    self.canvas_pan = (
+                                        vw / 2.0 - cx_box * zoom,
+                                        vh / 2.0 - cy_box * zoom,
+                                    );
+                                    cx.notify();
+                                    return;
+                                }
+                            }
+                            cx.notify();
+                            return;
+                        }
                         return;
                     }
                     "backspace" | "delete" if !shift => {

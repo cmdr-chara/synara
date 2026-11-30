@@ -796,17 +796,22 @@ impl Native {
                 let mut max_y: f32 = 0.0;
                 let zoom2 = zoom;
                 let origin_cell = self.canvas_surface_origin.clone();
+                let size_cell = self.canvas_viewport_size.clone();
                 let tracker = gpui::canvas(
                     move |bounds, _w, _cx| {
                         let x: f32 = bounds.origin.x.into();
                         let y: f32 = bounds.origin.y.into();
                         origin_cell.set((x, y));
+                        let w: f32 = bounds.size.width.into();
+                        let h: f32 = bounds.size.height.into();
+                        if w > 1.0 && h > 1.0 {
+                            size_cell.set((w, h));
+                        }
                     },
                     |_bounds, _pre, _w, _cx| {},
                 )
                 .absolute()
-                .w(px(0.))
-                .h(px(0.));
+                .inset_0();
                 let zoom_for_draw = zoom;
                 let mut surface = div()
                     .relative()

@@ -4,6 +4,8 @@
 
 mod canvas_render;
 use serde_json::{json, Value};
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use gpui::prelude::FluentBuilder as _;
@@ -1557,6 +1559,11 @@ pub struct Native {
     /// Pen tool: anchors collected so far (canvas coords) and the live
     /// cursor endpoint for the preview segment.
     pub(super) canvas_token_input: Option<Entity<InputState>>,
+    /// Two-digit opacity composition: pressing 4 then 5 within the window
+    /// yields 45% like the upstream editor.
+    pub(super) canvas_opacity_digit: Option<(u8, std::time::Instant)>,
+    /// Last measured canvas viewport size in logical px, for fit-zoom math.
+    pub(super) canvas_viewport_size: Rc<Cell<(f32, f32)>>,
     pub(super) canvas_pen: Vec<(f32, f32)>,
     pub(super) canvas_pen_cursor: Option<(f32, f32)>,
     pub(super) canvas_undo: Vec<(String, serde_json::Value)>,
@@ -3646,6 +3653,8 @@ impl Native {
                 canvas_tool: 0,
                 canvas_draw: None,
                 canvas_token_input: None,
+            canvas_opacity_digit: None,
+            canvas_viewport_size: Rc::new(Cell::new((0.0, 0.0))),
                 canvas_pen: Vec::new(),
                 canvas_pen_cursor: None,
                 canvas_undo: Vec::new(),

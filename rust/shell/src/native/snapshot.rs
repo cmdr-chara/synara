@@ -553,35 +553,7 @@ impl Native {
         let Some(base) = crate::ws_client::BACKEND_BASE.get().cloned() else {
             return;
         };
-        let mut urls = Vec::new();
-        let mut scan = |node: &Value| {
-            if node.get("tag").and_then(Value::as_str) != Some("img") {
-                return;
-            }
-            let src_attr = node
-                .get("attributes")
-                .and_then(|a| a.get("src"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            if let Some(asset_id) = src_attr.strip_prefix("synara-asset:") {
-                let sha = arr(work, "assets")
-                    .iter()
-                    .find(|a| str_at(a, "id") == asset_id)
-                    .map(|a| str_at(a, "sha256").to_string())
-                    .unwrap_or_default();
-                if !sha.is_empty() {
-                    urls.push(format!("{base}/api/canvas-asset/{sha}"));
-                }
-            }
-        };
-        for page in arr(work, "pages") {
-            for frame in arr(page, "frames") {
-                for node in arr(get(frame, "layers"), "nodes") {
-                    scan(node);
-                }
-            }
-        }
-        for url in urls {
+        for url in collect_canvas_asset_urls(work, &base) {
             if self.md_images.lock().unwrap().contains_key(&url)
                 || self.md_images_pending.lock().unwrap().contains(&url)
             {
@@ -598,9 +570,9 @@ impl Native {
                     .await;
                 if let Some(img) = img {
                     cache.lock().unwrap().insert(url.clone(), img);
-                    pending.lock().unwrap().remove(&url);
-                    let _ = this.update(cx, |_this, cx| cx.notify());
                 }
+                pending.lock().unwrap().remove(&url);
+                let _ = this.update(cx, |_this, cx| cx.notify());
             })
             .detach();
         }
@@ -1187,4 +1159,38 @@ impl Native {
         })
         .detach();
     }
+}
+
+
+/// Collects `/api/canvas-asset/` URLs for every img layer node whose
+/// `synara-asset:` src resolves to a work asset with a sha256. Pure so the
+/// scan logic is unit-testable against real work documents.
+pub(super) fn collect_canvas_asset_urls(work: &Value, base: &str) -> Vec<String> {
+    let mut urls = Vec::new();
+    for page in arr(work, "pages") {
+        for frame in arr(page, "frames") {
+            for node in arr(get(frame, "layers"), "nodes") {
+                if node.get("tag").and_then(Value::as_str) != Some("img") {
+                    continue;
+                }
+                let src_attr = node
+                    .get("attributes")
+                    .and_then(|a| a.get("src"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let Some(asset_id) = src_attr.strip_prefix("synara-asset:") else {
+                    continue;
+                };
+                let sha = arr(work, "assets")
+                    .iter()
+                    .find(|a| str_at(a, "id") == asset_id)
+                    .map(|a| str_at(a, "sha256").to_string())
+                    .unwrap_or_default();
+                if !sha.is_empty() {
+                    urls.push(format!("{base}/api/canvas-asset/{sha}"));
+                }
+            }
+        }
+    }
+    urls
 }

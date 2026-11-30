@@ -608,6 +608,36 @@ impl Native {
                 .unwrap_or(false);
             if !other_focused {
                 if let Some((wid, pid, fid)) = self.canvas_ids() {
+                    // Image clipboard content pastes as an asset-backed img
+                    // layer, ahead of any text flavour.
+                    if let Some(item) = cx.read_from_clipboard() {
+                        let mut pasted_image = false;
+                        for entry in &item.entries {
+                            if let gpui::ClipboardEntry::Image(image) = entry {
+                                let mime = match image.format {
+                                    gpui::ImageFormat::Png => "image/png",
+                                    gpui::ImageFormat::Jpeg => "image/jpeg",
+                                    gpui::ImageFormat::Webp => "image/webp",
+                                    gpui::ImageFormat::Gif => "image/gif",
+                                    _ => continue,
+                                };
+                                self.paste_canvas_image(
+                                    wid.clone(),
+                                    pid.clone(),
+                                    fid.clone(),
+                                    mime.to_string(),
+                                    image.bytes.clone(),
+                                    cx,
+                                );
+                                pasted_image = true;
+                                break;
+                            }
+                        }
+                        if pasted_image {
+                            cx.notify();
+                            return;
+                        }
+                    }
                     let clip = cx.read_from_clipboard().and_then(|item| item.text());
                     if let Some(text) = clip {
                         let trimmed = text.trim();

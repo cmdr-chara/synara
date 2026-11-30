@@ -853,6 +853,113 @@ impl Native {
         .detach();
     }
 
+    /// Minimal intrinsic-size sniffing for pasted bitmaps (PNG header and
+    /// JPEG SOF markers) so the img layer carries real dimensions.
+    fn sniff_image_dims(mime: &str, bytes: &[u8]) -> Option<(u32, u32)> {
+        if mime == "image/png" && bytes.len() > 24 {
+            let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+            let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+            if w > 0 && h > 0 {
+                return Some((w, h));
+            }
+        }
+        if mime == "image/jpeg" && bytes.len() > 4 {
+            let mut i = 2usize;
+            while i + 9 < bytes.len() {
+                if bytes[i] != 0xff {
+                    i += 1;
+                    continue;
+                }
+                let marker = bytes[i + 1];
+                if (0xc0..=0xcf).contains(&marker) && marker != 0xc4 && marker != 0xc8 && marker != 0xcc {
+                    let h = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
+                    let w = u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]) as u32;
+                    if w > 0 && h > 0 {
+                        return Some((w, h));
+                    }
+                    return None;
+                }
+                if i + 4 > bytes.len() {
+                    break;
+                }
+                let len = u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]) as usize;
+                if len < 2 {
+                    break;
+                }
+                i += 2 + len;
+            }
+        }
+        None
+    }
+
+    /// Paper paste-image: clipboard bitmap bytes become a canvas asset
+    /// (canvas.importImage) plus an <img> layer in the selected frame.
+    pub(super) fn paste_canvas_image(
+        &mut self,
+        work_id: String,
+        page_id: String,
+        frame_id: String,
+        mime: String,
+        bytes: Vec<u8>,
+        cx: &mut Context<Self>,
+    ) {
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let c2 = cell.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&c2) })
+                .await;
+            if let Some(client) = client {
+                use base64::Engine;
+                let dims_style = Self::sniff_image_dims(&mime, &bytes)
+                    .map(|(w, h)| format!("width:{w}px;height:{h}px"))
+                    .unwrap_or_else(|| "width:200px;height:150px".to_string());
+                let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                // The id is client-generated: importImage echoes it into the
+                // asset metadata and the img layer references the same one.
+                let asset_id = format!("asset-{}", uuid::Uuid::new_v4().simple());
+                let payload = json!({
+                    "workId": work_id.clone(),
+                    "mimeType": mime,
+                    "data": data,
+                    "assetId": asset_id.clone(),
+                });
+                let response = client.call("canvas.importImage", payload);
+                if response.is_some() {
+                    let wid2 = work_id.clone();
+                    let pid2 = page_id.clone();
+                    let fid2 = frame_id.clone();
+                    cx.update(|cx| {
+                        this.update(cx, |this, cx| {
+                            // Insert into the frame's first root so it lands
+                            // in the visible flow like every shell creation.
+                            let parent = this
+                                .canvas_frame_layers(&fid2)
+                                .and_then(|l| {
+                                    l.get("roots")
+                                        .and_then(Value::as_array)
+                                        .and_then(|r| r.first().cloned())
+                                })
+                                .and_then(|r| r.as_str().map(str::to_string));
+                            let html = format!(
+                                "<img src=\"synara-asset:{asset_id}\" style=\"{dims_style}\"/>"
+                            );
+                            let op = json!({
+                                "type": "insert_html",
+                                "parentId": parent,
+                                "html": html,
+                            });
+                            this.edit_canvas_layer(wid2, pid2, fid2, op, cx);
+                        })
+                    });
+                }
+            }
+            anyhow::Ok(())
+        })
+        .detach();
+    }
+
     /// Upstream copy-code: export the frame as JSX source and put it on
     /// the clipboard (canvas.read_design_code with the tailwind format).
     pub(super) fn copy_canvas_code(

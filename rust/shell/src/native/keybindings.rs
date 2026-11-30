@@ -446,6 +446,138 @@ impl Native {
         // input focused, F drops a frame, R/T insert rect/text layers into
         // the selected frame, V/Escape clear the selection (upstream Paper
         // creation shortcuts).
+        // Upstream text-step: ⌘⇧± font size, ⌘⌥± weight, ⌥⇧± line-height,
+        // ⌥± letter-spacing — stepped in place on the selected layer style.
+        if self.canvas_open.is_some()
+            && !m.function
+            && matches!(event.keystroke.key.as_str(), "=" | "+" | "-")
+            && (m.platform || m.alt)
+        {
+            let other_focused = window
+                .focused(cx)
+                .map(|f| f != self.focus_handle)
+                .unwrap_or(false);
+            if !other_focused {
+                if let (Some(lid), Some((wid, pid, fid))) =
+                    (self.canvas_layer_sel.clone(), self.canvas_ids())
+                {
+                    let direction = if event.keystroke.key.as_str() == "-" { -1.0 } else { 1.0 };
+                    let (prop, step, unit, lo, hi) = if m.platform && m.shift {
+                        ("font-size", 2.0, "px", 6.0, 400.0)
+                    } else if m.platform && m.alt {
+                        ("font-weight", 100.0, "", 100.0, 900.0)
+                    } else if m.alt && m.shift {
+                        ("line-height", 0.1, "", 0.5, 4.0)
+                    } else if m.alt && !m.platform {
+                        ("letter-spacing", 0.5, "px", -20.0, 100.0)
+                    } else {
+                        ("", 0.0, "", 0.0, 0.0)
+                    };
+                    if !prop.is_empty() {
+                        if let Some(layers) = self.canvas_frame_layers(&fid) {
+                            if let Some(node) = layers
+                                .get("nodes")
+                                .and_then(Value::as_array)
+                                .and_then(|ns| {
+                                    ns.iter()
+                                        .find(|n| {
+                                            n.get("id").and_then(Value::as_str)
+                                                == Some(lid.as_str())
+                                        })
+                                        .cloned()
+                                })
+                            {
+                                let style = node
+                                    .get("attributes")
+                                    .and_then(|a| a.get("style"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string();
+                                let mut decls: Vec<(String, String)> = style
+                                    .split(';')
+                                    .filter_map(|part| {
+                                        let mut it = part.splitn(2, ':');
+                                        match (it.next(), it.next()) {
+                                            (Some(k), Some(v)) if !k.trim().is_empty() => Some((
+                                                k.trim().to_string(),
+                                                v.trim().to_string(),
+                                            )),
+                                            _ => None,
+                                        }
+                                    })
+                                    .collect();
+                                let default = if prop == "font-weight" {
+                                    400.0
+                                } else if prop == "line-height" {
+                                    1.2
+                                } else if prop == "letter-spacing" {
+                                    0.0
+                                } else {
+                                    16.0
+                                };
+                                let cur = decls
+                                    .iter()
+                                    .find(|(k, _)| k == prop)
+                                    .and_then(|(_, v)| {
+                                        v.trim_end_matches("px").parse::<f32>().ok()
+                                    })
+                                    .unwrap_or(default);
+                                let next = (cur + direction * step).clamp(lo, hi);
+                                let formatted = if prop == "line-height" {
+                                    format!("{next:.1}")
+                                } else if next.fract() == 0.0 {
+                                    format!("{}{unit}", next as i32)
+                                } else {
+                                    format!("{next}{unit}")
+                                };
+                                decls.retain(|(k, _)| k != prop);
+                                decls.push((prop.to_string(), formatted));
+                                let merged: Vec<String> = decls
+                                    .iter()
+                                    .map(|(k, v)| format!("{k}:{v}"))
+                                    .collect();
+                                let op = json!({
+                                    "type": "set_attributes",
+                                    "nodeId": lid,
+                                    "attributes": {"style": merged.join(";")},
+                                });
+                                self.edit_canvas_layer(wid, pid, fid, op, cx);
+                                cx.notify();
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Upstream: Tab cycles the selection across siblings, ⇧Tab backwards.
+        if event.keystroke.key.as_str() == "tab" && self.canvas_open.is_some() {
+            let other_focused = window
+                .focused(cx)
+                .map(|f| f != self.focus_handle)
+                .unwrap_or(false);
+            if !other_focused {
+                if let (Some(lid), Some((wid, pid, fid))) =
+                    (self.canvas_layer_sel.clone(), self.canvas_ids())
+                {
+                    let _ = (wid, pid);
+                    if let Some(layers) = self.canvas_frame_layers(&fid) {
+                        if let Some((sibs, pos)) =
+                            super::canvas_render::layer_siblings(&layers, &lid)
+                        {
+                            if sibs.len() > 1 {
+                                let len = sibs.len() as i64;
+                                let step = if m.shift { -1i64 } else { 1i64 };
+                                let next = ((pos as i64 + step).rem_euclid(len)) as usize;
+                                self.canvas_layer_sel = Some(sibs[next].clone());
+                                cx.notify();
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Upstream: ⌘⇧H hides the selected layer, ⌘⇧L locks it, ⌘⌥⇧L unlocks
         // everything in the frame — data-hidden/data-locked attributes.
         if m.platform
@@ -763,7 +895,7 @@ impl Native {
                 return;
             }
         }
-        // Upstream copy-code: ⌘⇧C copies the frame as JSX/Tailwind source.
+        // Upstream copy-png: ⌘⇧C copies the frame rendered as a bitmap.
         if m.platform
             && m.shift
             && !m.control
@@ -778,9 +910,85 @@ impl Native {
                 .unwrap_or(false);
             if !other_focused {
                 if let Some((wid, pid, fid)) = self.canvas_ids() {
+                    self.copy_canvas_png(wid, pid, fid, cx);
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        // Upstream copy-code: ⌥T copies the frame as React/Tailwind source.
+        if !m.platform
+            && !m.shift
+            && !m.control
+            && m.alt
+            && !m.function
+            && self.canvas_open.is_some()
+            && event.keystroke.key.as_str() == "t"
+        {
+            let other_focused = window
+                .focused(cx)
+                .map(|f| f != self.focus_handle)
+                .unwrap_or(false);
+            if !other_focused {
+                if let Some((wid, pid, fid)) = self.canvas_ids() {
                     self.copy_canvas_code(wid, pid, fid, cx);
                     cx.notify();
                     return;
+                }
+            }
+        }
+        // Upstream copy/paste styles: ⌘⌥C copies the layer style, ⌘⌥V
+        // applies it to the current selection.
+        if m.platform
+            && m.alt
+            && !m.control
+            && !m.function
+            && self.canvas_open.is_some()
+            && matches!(event.keystroke.key.as_str(), "c" | "v")
+        {
+            let other_focused = window
+                .focused(cx)
+                .map(|f| f != self.focus_handle)
+                .unwrap_or(false);
+            if !other_focused {
+                if let (Some(lid), Some((wid, pid, fid))) =
+                    (self.canvas_layer_sel.clone(), self.canvas_ids())
+                {
+                    if event.keystroke.key.as_str() == "c" {
+                        if let Some(layers) = self.canvas_frame_layers(&fid) {
+                            if let Some(node) = layers
+                                .get("nodes")
+                                .and_then(Value::as_array)
+                                .and_then(|ns| {
+                                    ns.iter()
+                                        .find(|n| {
+                                            n.get("id").and_then(Value::as_str)
+                                                == Some(lid.as_str())
+                                        })
+                                        .cloned()
+                                })
+                            {
+                                let style = node
+                                    .get("attributes")
+                                    .and_then(|a| a.get("style"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string();
+                                self.canvas_style_clipboard = Some(style);
+                                cx.notify();
+                                return;
+                            }
+                        }
+                    } else if let Some(style) = self.canvas_style_clipboard.clone() {
+                        let op = json!({
+                            "type": "set_attributes",
+                            "nodeId": lid,
+                            "attributes": {"style": style},
+                        });
+                        self.edit_canvas_layer(wid, pid, fid, op, cx);
+                        cx.notify();
+                        return;
+                    }
                 }
             }
         }
@@ -1088,6 +1296,136 @@ impl Native {
                             self.canvas_layer_sel = None;
                             cx.notify();
                             return;
+                        }
+                    }
+                    "a" if shift && !m.platform => {
+                        // Upstream ⇧A: display flex column on the selected
+                        // layer; ⌥⇧A strips every flex property.
+                        if let (Some(lid), Some((wid, pid, fid))) =
+                            (self.canvas_layer_sel.clone(), self.canvas_ids())
+                        {
+                            if let Some(layers) = self.canvas_frame_layers(&fid) {
+                                if let Some(node) = layers
+                                    .get("nodes")
+                                    .and_then(Value::as_array)
+                                    .and_then(|ns| {
+                                        ns.iter()
+                                            .find(|n| {
+                                                n.get("id").and_then(Value::as_str)
+                                                    == Some(lid.as_str())
+                                            })
+                                            .cloned()
+                                    })
+                                {
+                                    let style = node
+                                        .get("attributes")
+                                        .and_then(|a| a.get("style"))
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_string();
+                                    let mut decls: Vec<(String, String)> = style
+                                        .split(';')
+                                        .filter_map(|part| {
+                                            let mut it = part.splitn(2, ':');
+                                            match (it.next(), it.next()) {
+                                                (Some(k), Some(v)) if !k.trim().is_empty() => {
+                                                    Some((k.trim().to_string(), v.trim().to_string()))
+                                                }
+                                                _ => None,
+                                            }
+                                        })
+                                        .collect();
+                                    if m.alt {
+                                        // remove-flex: strip the flex family.
+                                        const FLEX_PROPS: [&str; 7] = [
+                                            "display",
+                                            "flex-wrap",
+                                            "flex-direction",
+                                            "justify-content",
+                                            "align-items",
+                                            "gap",
+                                            "row-gap",
+                                        ];
+                                        decls.retain(|(k, _)| {
+                                            !FLEX_PROPS.contains(&k.as_str())
+                                                && k != "column-gap"
+                                        });
+                                    } else {
+                                        decls.retain(|(k, _)| {
+                                            k != "display" && k != "flex-direction"
+                                        });
+                                        decls.push(("display".to_string(), "flex".to_string()));
+                                        decls.push((
+                                            "flex-direction".to_string(),
+                                            "column".to_string(),
+                                        ));
+                                    }
+                                    let merged: Vec<String> = decls
+                                        .iter()
+                                        .map(|(k, v)| format!("{k}:{v}"))
+                                        .collect();
+                                    let op = json!({
+                                        "type": "set_attributes",
+                                        "nodeId": lid,
+                                        "attributes": {"style": merged.join(";")},
+                                    });
+                                    self.edit_canvas_layer(wid, pid, fid, op, cx);
+                                    cx.notify();
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    "c" if m.alt && !m.platform && !shift => {
+                        // Upstream ⌥C: clip content — toggles overflow hidden.
+                        if let (Some(lid), Some((wid, pid, fid))) =
+                            (self.canvas_layer_sel.clone(), self.canvas_ids())
+                        {
+                            if let Some(layers) = self.canvas_frame_layers(&fid) {
+                                if let Some(node) = layers
+                                    .get("nodes")
+                                    .and_then(Value::as_array)
+                                    .and_then(|ns| {
+                                        ns.iter()
+                                            .find(|n| {
+                                                n.get("id").and_then(Value::as_str)
+                                                    == Some(lid.as_str())
+                                            })
+                                            .cloned()
+                                    })
+                                {
+                                    let style = node
+                                        .get("attributes")
+                                        .and_then(|a| a.get("style"))
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_string();
+                                    let clipped = style
+                                        .split(';')
+                                        .any(|d| d.trim().starts_with("overflow:hidden")
+                                            || d.trim().starts_with("overflow: hidden"));
+                                    let mut decls: Vec<String> = style
+                                        .split(';')
+                                        .map(str::trim)
+                                        .filter(|d| !d.is_empty())
+                                        .filter(|d| {
+                                            !d.to_ascii_lowercase().starts_with("overflow")
+                                        })
+                                        .map(str::to_string)
+                                        .collect();
+                                    if !clipped {
+                                        decls.push("overflow:hidden".to_string());
+                                    }
+                                    let op = json!({
+                                        "type": "set_attributes",
+                                        "nodeId": lid,
+                                        "attributes": {"style": decls.join(";")},
+                                    });
+                                    self.edit_canvas_layer(wid, pid, fid, op, cx);
+                                    cx.notify();
+                                    return;
+                                }
+                            }
                         }
                     }
                     "n" if !m.platform && !m.alt => {

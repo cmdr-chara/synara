@@ -1566,6 +1566,8 @@ pub struct Native {
     pub(super) canvas_viewport_size: Rc<Cell<(f32, f32)>>,
     /// Additional frames in a multi-selection (the primary is canvas_selection).
     pub(super) canvas_frame_multi: Vec<String>,
+    /// Internal clipboard for copy/paste-styles (⌘⌥C / ⌘⌥V).
+    pub(super) canvas_style_clipboard: Option<String>,
     pub(super) canvas_pen: Vec<(f32, f32)>,
     pub(super) canvas_pen_cursor: Option<(f32, f32)>,
     pub(super) canvas_undo: Vec<(String, serde_json::Value)>,
@@ -3658,6 +3660,7 @@ impl Native {
             canvas_opacity_digit: None,
             canvas_viewport_size: Rc::new(Cell::new((0.0, 0.0))),
             canvas_frame_multi: Vec::new(),
+            canvas_style_clipboard: None,
                 canvas_pen: Vec::new(),
                 canvas_pen_cursor: None,
                 canvas_undo: Vec::new(),

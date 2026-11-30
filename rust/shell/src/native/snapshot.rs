@@ -853,6 +853,57 @@ impl Native {
         .detach();
     }
 
+    /// Upstream copy-png: render the frame server-side and put the bitmap
+    /// on the clipboard as an image.
+    pub(super) fn copy_canvas_png(
+        &mut self,
+        work_id: String,
+        page_id: String,
+        frame_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let cell = self.client.clone();
+        cx.spawn(async move |_this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let c2 = cell.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&c2) })
+                .await;
+            if let Some(client) = client {
+                let payload = json!({
+                    "workId": work_id,
+                    "pageId": page_id,
+                    "frameId": frame_id,
+                    "scale": 2.0,
+                });
+                if let Some(response) = client.call("canvas.renderFrame", payload) {
+                    let data = response
+                        .get("png")
+                        .or_else(|| response.get("data"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    if let Some(data) = data {
+                        use base64::Engine;
+                        if let Ok(bytes) =
+                            base64::engine::general_purpose::STANDARD.decode(&data)
+                        {
+                            let image = gpui::Image {
+                                format: gpui::ImageFormat::Png,
+                                bytes,
+                                id: 0,
+                            };
+                            cx.update(|cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image))
+                            });
+                        }
+                    }
+                }
+            }
+            anyhow::Ok(())
+        })
+        .detach();
+    }
+
     /// Minimal intrinsic-size sniffing for pasted bitmaps (PNG header and
     /// JPEG SOF markers) so the img layer carries real dimensions.
     fn sniff_image_dims(mime: &str, bytes: &[u8]) -> Option<(u32, u32)> {

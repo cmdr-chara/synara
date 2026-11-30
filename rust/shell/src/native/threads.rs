@@ -233,6 +233,14 @@ impl Native {
         cx.notify();
     }
 
+    pub(super) fn toggle_mute(&mut self, thread_id: String, cx: &mut Context<Self>) {
+        if !self.muted_threads.remove(&thread_id) {
+            self.muted_threads.insert(thread_id);
+        }
+        self.persist_sidebar_ui(cx);
+        cx.notify();
+    }
+
     pub(super) fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title = str_at(
             get(self.detail.as_ref().unwrap_or(&Value::Null), "thread"),
@@ -685,7 +693,6 @@ impl Native {
     }
 }
 
-
 /// Port of upstream `nestAgentCreatedThreadEntries` (Sidebar.logic.ts): reorder
 /// a project's threads depth-first so agent-created children (creationSource
 /// "synara_mcp" with a sourceThreadId in the same project) sit directly under
@@ -706,7 +713,12 @@ pub(super) fn nest_agent_created(
     }
     let project_of: std::collections::HashMap<String, String> = threads
         .iter()
-        .map(|t| (str_at(t, "id").to_string(), str_at(t, "projectId").to_string()))
+        .map(|t| {
+            (
+                str_at(t, "id").to_string(),
+                str_at(t, "projectId").to_string(),
+            )
+        })
         .collect();
     let mut children_of: std::collections::HashMap<String, Vec<usize>> =
         std::collections::HashMap::new();
@@ -769,11 +781,27 @@ pub(super) fn nest_agent_created(
         }
     }
     for &r in &roots {
-        visit(r, 0, &children_of, threads, collapsed, &mut visited, &mut out);
+        visit(
+            r,
+            0,
+            &children_of,
+            threads,
+            collapsed,
+            &mut visited,
+            &mut out,
+        );
     }
     // Cycles (A<->B) have no root; surface unvisited threads at top level.
     for idx in 0..threads.len() {
-        visit(idx, 0, &children_of, threads, collapsed, &mut visited, &mut out);
+        visit(
+            idx,
+            0,
+            &children_of,
+            threads,
+            collapsed,
+            &mut visited,
+            &mut out,
+        );
     }
     out
 }
@@ -822,10 +850,7 @@ mod nesting_tests {
 
     #[test]
     fn pinned_child_stays_top_level() {
-        let threads = vec![
-            thread("a", None, ""),
-            thread("c1", Some("a"), "synara_mcp"),
-        ];
+        let threads = vec![thread("a", None, ""), thread("c1", Some("a"), "synara_mcp")];
         let detached: std::collections::HashSet<String> = ["c1".to_string()].into_iter().collect();
         let rows = nest_agent_created(&threads, &Default::default(), &detached);
         assert_eq!(rows.len(), 2);
@@ -834,10 +859,7 @@ mod nesting_tests {
 
     #[test]
     fn non_agent_children_do_not_nest() {
-        let threads = vec![
-            thread("a", None, ""),
-            thread("c1", Some("a"), "user"),
-        ];
+        let threads = vec![thread("a", None, ""), thread("c1", Some("a"), "user")];
         let rows = nest_agent_created(&threads, &Default::default(), &Default::default());
         assert!(rows.iter().all(|r| r.1 == 0));
     }

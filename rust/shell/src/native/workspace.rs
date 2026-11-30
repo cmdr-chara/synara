@@ -10,7 +10,7 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants as _},
-        input::{Editor, EditorState, Input, InputEvent, InputState},
+    input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{Slider, SliderEvent, SliderState},
@@ -157,12 +157,16 @@ impl Native {
                                             PopupMenuItem::element(|_, _| {
                                                 v_flex()
                                                     .gap_0p5()
-                                                    .child(div().text_size(px(13.)).child(crate::i18n::t("settings:navGroup_synara")))
+                                                    .child(div().text_size(px(13.)).child(
+                                                        crate::i18n::t("settings:navGroup_synara"),
+                                                    ))
                                                     .child(
                                                         div()
                                                             .text_size(px(11.))
                                                             .text_color(rgba(0x777777aa))
-                                                            .child(crate::i18n::t("workspace:buildDebugAndShip")),
+                                                            .child(crate::i18n::t(
+                                                                "workspace:buildDebugAndShip",
+                                                            )),
                                                     )
                                             })
                                             .checked(true)
@@ -171,14 +175,20 @@ impl Native {
                                         .item(
                                             PopupMenuItem::element(|_, _| {
                                                 v_flex()
-                                                    .gap_0p5()
-                                                    .child(div().text_size(px(13.)).child(crate::i18n::t("common:hubs")))
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(11.))
-                                                            .text_color(rgba(0x777777aa))
-                                                            .child(crate::i18n::t("workspace:coordinatedWorkAcrossRepos")),
-                                                    )
+                                                .gap_0p5()
+                                                .child(
+                                                    div()
+                                                        .text_size(px(13.))
+                                                        .child(crate::i18n::t("common:hubs")),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.))
+                                                        .text_color(rgba(0x777777aa))
+                                                        .child(crate::i18n::t(
+                                                            "workspace:coordinatedWorkAcrossRepos",
+                                                        )),
+                                                )
                                             })
                                             .on_click(move |_, _w, cx| {
                                                 let _ = w2.update(cx, |this, cx| {
@@ -241,7 +251,11 @@ impl Native {
                         .size(px(16.))
                         .text_color(theme.foreground),
                 )
-                .child(div().text_size(px(13.)).child(crate::i18n::t("chat:sections_newThread")))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .child(crate::i18n::t("chat:sections_newThread")),
+                )
                 .on_click(cx.listener(|this, _ev, _w, cx| this.new_thread(cx))),
         );
         let all_threads: Vec<Value> =
@@ -435,7 +449,17 @@ impl Native {
                 // Upstream trailing slot: status glyph (SidebarStatusTrailingGlyph)
                 // then the pin affordance. Completed -> accent dot, Reminder ->
                 // clock, approval/input/plan -> colored status dot.
-                if let Some(k) =
+                let is_muted_row = self.muted_threads.contains(str_at(thread, "id"));
+                if is_muted_row {
+                    // Muted threads keep their row but never light up: a dimmed
+                    // bell marks the silence instead of the status glyph.
+                    el = el.child(
+                        svg_icon(icons::S_BELL)
+                            .size(px(11.))
+                            .text_color(theme.muted_foreground)
+                            .opacity(0.45),
+                    );
+                } else if let Some(k) =
                     inbox_needs_you_kind(thread, &self.dismissed_status, &self.visited_threads)
                 {
                     let label = needs_you_label(thread, k);
@@ -613,7 +637,11 @@ impl Native {
                     .px(px(8.))
                     .text_size(px(13.))
                     .text_color(theme.muted_foreground)
-                    .child(div().text_center().child(crate::i18n::t("common:emptyStates_noProjects"))),
+                    .child(
+                        div()
+                            .text_center()
+                            .child(crate::i18n::t("common:emptyStates_noProjects")),
+                    ),
             );
         }
         // Projects: only real (non-chat) projects appear here — chat-kind
@@ -815,7 +843,8 @@ impl Native {
             // Upstream nestAgentCreatedThreadEntries: agent-created children
             // sit indented under the thread that created them.
             let detached: std::collections::HashSet<String> = pinned_ids.iter().cloned().collect();
-            let nested = super::threads::nest_agent_created(&kids, &self.collapsed_threads, &detached);
+            let nested =
+                super::threads::nest_agent_created(&kids, &self.collapsed_threads, &detached);
             for (idx, depth, child_count, collapsed) in nested.iter().take(visible) {
                 sidebar = sidebar.child(thread_row(
                     &kids[*idx],
@@ -925,7 +954,11 @@ impl Native {
             let pages = *self.preview_pages.get("chats").unwrap_or(&0) as usize;
             let visible = 5 + pages * 5;
             let detached: std::collections::HashSet<String> = pinned_ids.iter().cloned().collect();
-            let nested = super::threads::nest_agent_created(&chat_threads, &self.collapsed_threads, &detached);
+            let nested = super::threads::nest_agent_created(
+                &chat_threads,
+                &self.collapsed_threads,
+                &detached,
+            );
             for (idx, depth, child_count, collapsed) in nested.iter().take(visible) {
                 sidebar = sidebar.child(thread_row(
                     &chat_threads[*idx],
@@ -1220,7 +1253,10 @@ impl Native {
                 .map(|p| str_at(p, "title").to_string())
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| "this folder".to_string());
-            Some(crate::i18n::t_with("chat:whatShouldWeDoIn", &[("value0", &name)]))
+            Some(crate::i18n::t_with(
+                "chat:whatShouldWeDoIn",
+                &[("value0", &name)],
+            ))
         } else {
             None
         };
@@ -1513,33 +1549,39 @@ impl Native {
                 if self.open_files[fi].editor.is_none() {
                     let ed = cx.new(|cx| EditorState::new(window, cx));
                     let path_for_dirty = self.open_files[fi].path.clone();
-                    cx.subscribe_in(&ed, window, move |this: &mut Self, _state, event, _w, cx| {
-                        if let InputEvent::Change = event {
-                            let mut sync = None;
-                            if let Some(f) =
-                                this.open_files.iter_mut().find(|f| f.path == path_for_dirty)
-                            {
-                                f.dirty = true;
-                                if let Some((client, uri, version)) = f.lsp.as_mut() {
-                                    *version += 1;
-                                    sync = Some((client.clone(), uri.clone(), *version));
-                                }
-                            }
-                            // Full-sync the buffer to the language server on
-                            // every change (TextDocumentSyncKind::Full).
-                            if let Some((client, uri, version)) = sync {
-                                if let Some(f) =
-                                    this.open_files.iter().find(|f| f.path == path_for_dirty)
+                    cx.subscribe_in(
+                        &ed,
+                        window,
+                        move |this: &mut Self, _state, event, _w, cx| {
+                            if let InputEvent::Change = event {
+                                let mut sync = None;
+                                if let Some(f) = this
+                                    .open_files
+                                    .iter_mut()
+                                    .find(|f| f.path == path_for_dirty)
                                 {
-                                    if let Some(ed) = f.editor.clone() {
-                                        let text = ed.read(cx).value().to_string();
-                                        crate::lsp::did_change(&client, &uri, version, &text);
+                                    f.dirty = true;
+                                    if let Some((client, uri, version)) = f.lsp.as_mut() {
+                                        *version += 1;
+                                        sync = Some((client.clone(), uri.clone(), *version));
                                     }
                                 }
+                                // Full-sync the buffer to the language server on
+                                // every change (TextDocumentSyncKind::Full).
+                                if let Some((client, uri, version)) = sync {
+                                    if let Some(f) =
+                                        this.open_files.iter().find(|f| f.path == path_for_dirty)
+                                    {
+                                        if let Some(ed) = f.editor.clone() {
+                                            let text = ed.read(cx).value().to_string();
+                                            crate::lsp::did_change(&client, &uri, version, &text);
+                                        }
+                                    }
+                                }
+                                cx.notify();
                             }
-                            cx.notify();
-                        }
-                    })
+                        },
+                    )
                     .detach();
                     self.open_files[fi].editor = Some(ed);
                     self.ensure_lsp(fi, cx);
@@ -1573,7 +1615,11 @@ impl Native {
                             .unwrap_or(tf.path.as_str())
                             .to_string();
                         let is_active = ti == fi;
-                        let label = if tf.dirty { format!("{name} ●") } else { name };
+                        let label = if tf.dirty {
+                            format!("{name} ●")
+                        } else {
+                            name
+                        };
                         let mut tab = div()
                             .id(ElementId::Name(format!("filetab-{ti}").into()))
                             .cursor_pointer()
@@ -1608,30 +1654,28 @@ impl Native {
                     }
                     files_pane = files_pane.child(tabs);
                 }
-                let mut header = crate::rtl::h_flex_dir()
-                    .gap_2()
-                    .child(
-                        Button::new("back-to-files")
-                            .ghost()
-                            .label("‹")
-                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                let mut header =
+                    crate::rtl::h_flex_dir()
+                        .gap_2()
+                        .child(Button::new("back-to-files").ghost().label("‹").on_click(
+                            cx.listener(|this, _ev, _w, cx| {
                                 this.file_browser_open = true;
                                 cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("close-file")
-                            .ghost()
-                            .label("x")
-                            .on_click(cx.listener(|this, _ev, _w, cx| this.close_file(cx))),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(p),
-                    );
+                            }),
+                        ))
+                        .child(
+                            Button::new("close-file")
+                                .ghost()
+                                .label("x")
+                                .on_click(cx.listener(|this, _ev, _w, cx| this.close_file(cx))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(p),
+                        );
                 header = header.child(
                     Button::new("find-in-file")
                         .ghost()
@@ -1654,16 +1698,19 @@ impl Native {
                                 .label(crate::i18n::t("computer:form_save"))
                                 .on_click(cx.listener(|this, _ev, _w, cx| this.save_file(cx))),
                         )
-                        .child(Button::new("cancel-edit").ghost().label(crate::i18n::t("common:form_cancel")).on_click(
-                            cx.listener(|this, _ev, _w, cx| {
-                                let i = this.active_file;
-                                if let Some(f) = this.open_files.get_mut(i) {
-                                    f.editing = false;
-                                    f.synced = None;
-                                }
-                                cx.notify();
-                            }),
-                        ));
+                        .child(
+                            Button::new("cancel-edit")
+                                .ghost()
+                                .label(crate::i18n::t("common:form_cancel"))
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    let i = this.active_file;
+                                    if let Some(f) = this.open_files.get_mut(i) {
+                                        f.editing = false;
+                                        f.synced = None;
+                                    }
+                                    cx.notify();
+                                })),
+                        );
                 } else {
                     header = header.child(
                         Button::new("open-in-editor")
@@ -1674,15 +1721,18 @@ impl Native {
                                 cx.notify();
                             })),
                     );
-                    header = header.child(Button::new("edit-file").ghost().label(crate::i18n::t("desktop:profile_edit")).on_click(
-                        cx.listener(|this, _ev, _w, cx| {
-                            let i = this.active_file;
-                            if let Some(f) = this.open_files.get_mut(i) {
-                                f.editing = true;
-                            }
-                            cx.notify();
-                        }),
-                    ));
+                    header = header.child(
+                        Button::new("edit-file")
+                            .ghost()
+                            .label(crate::i18n::t("desktop:profile_edit"))
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                let i = this.active_file;
+                                if let Some(f) = this.open_files.get_mut(i) {
+                                    f.editing = true;
+                                }
+                                cx.notify();
+                            })),
+                    );
                 }
                 files_pane = files_pane.child(header);
                 files_pane = files_pane.child(
@@ -2008,6 +2058,7 @@ impl Native {
                 &activity_threads,
                 &self.dismissed_status,
                 &self.visited_threads,
+                &self.muted_threads,
             );
             let needs_count = needs_you.len();
             let sub = if needs_count == 0 {
@@ -2434,7 +2485,10 @@ impl Native {
                 if failed_turns > 0.0 {
                     parts.push(txt(", and ".into()));
                     parts.push(stg_t(
-                        crate::i18n::t_with("chat:failed", &[("value0", plural(failed_turns, "turn", "turns"))]),
+                        crate::i18n::t_with(
+                            "chat:failed",
+                            &[("value0", plural(failed_turns, "turn", "turns"))],
+                        ),
                         "bad",
                     ));
                 }
@@ -2452,7 +2506,10 @@ impl Native {
                         "Nothing ran yet today. Yesterday your agents used ".into()
                     ));
                 }
-                parts.push(stg(crate::i18n::t_with("chat:tokens3", &[("count", fmt_compact(prev_tokens))])));
+                parts.push(stg(crate::i18n::t_with(
+                    "chat:tokens3",
+                    &[("count", fmt_compact(prev_tokens))],
+                )));
                 if let Some(bm) = prev_models.first() {
                     parts.push(txt(", mostly with ".into()));
                     parts.push(stg(str_at(bm, "model").to_string()));
@@ -2809,7 +2866,10 @@ impl Native {
                                 div()
                                     .text_size(px(19.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(crate::i18n::t_with("chat:tokens3", &[("count", fmt_compact(tokens))])),
+                                    .child(crate::i18n::t_with(
+                                        "chat:tokens3",
+                                        &[("count", fmt_compact(tokens))],
+                                    )),
                             )
                             .child(
                                 div()
@@ -2828,7 +2888,10 @@ impl Native {
             }
             if work_ms >= 1_000.0 {
                 let (detail, tone) = if failed_turns > 0.0 {
-                    (crate::i18n::t_with("chat:failed", &[("value0", failed_turns as i64)]), "bad")
+                    (
+                        crate::i18n::t_with("chat:failed", &[("value0", failed_turns as i64)]),
+                        "bad",
+                    )
                 } else if let Some(b) = busiest {
                     (format!("Mostly {}", b.to_lowercase()), "")
                 } else {
@@ -2926,7 +2989,10 @@ impl Native {
                                         div()
                                             .text_size(px(19.))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .child(crate::i18n::t_with("chat:tokens3", &[("count", fmt_compact(prev_tokens))])),
+                                            .child(crate::i18n::t_with(
+                                                "chat:tokens3",
+                                                &[("count", fmt_compact(prev_tokens))],
+                                            )),
                                     ),
                             )
                             .child(
@@ -3201,7 +3267,11 @@ impl Native {
                                 "Sign in to automatically save private recaps across your devices.",
                             ),
                         )
-                        .child(Button::new("inbox-signin").outline().label(crate::i18n::t("chat:providerModelPicker_signIn"))),
+                        .child(
+                            Button::new("inbox-signin")
+                                .outline()
+                                .label(crate::i18n::t("chat:providerModelPicker_signIn")),
+                        ),
                 );
             }
             inbox_pane = inbox_pane.child(page);
@@ -3286,8 +3356,16 @@ impl Native {
                                 crate::rtl::h_flex_dir()
                                     .mt(px(6.))
                                     .gap(px(16.))
-                                    .child(div().text_size(px(13.)).child(crate::i18n::t("common:providerReviewUpdates")))
-                                    .child(div().text_size(px(13.)).child(crate::i18n::t("common:providerUpdateAll"))),
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .child(crate::i18n::t("common:providerReviewUpdates")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .child(crate::i18n::t("common:providerUpdateAll")),
+                                    ),
                             ),
                     )
                     .child(
@@ -3702,7 +3780,9 @@ impl Native {
                             PopupMenuItem::element(move |_, _| {
                                 v_flex()
                                     .gap_0p5()
-                                    .child(div().text_size(px(13.)).child(crate::i18n::t_text(label)))
+                                    .child(
+                                        div().text_size(px(13.)).child(crate::i18n::t_text(label)),
+                                    )
                                     .child(
                                         div()
                                             .text_size(px(11.))
@@ -4638,8 +4718,10 @@ impl Native {
         if !in_thread {
             if self.project_picker_open {
                 if self.project_picker_input.is_none() {
-                    let input =
-                        cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("workspace:projectPicker_searchProjects")));
+                    let input = cx.new(|cx| {
+                        InputState::new(window, cx)
+                            .placeholder(crate::i18n::t("workspace:projectPicker_searchProjects"))
+                    });
                     self.project_picker_input = Some(input);
                 }
                 let query = self
@@ -4684,12 +4766,9 @@ impl Native {
                                     cx.notify();
                                 }),
                             )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(theme.foreground)
-                                    .child(crate::i18n::t("workspace:projectPicker_dontWorkInProject")),
-                            ),
+                            .child(div().text_size(px(12.)).text_color(theme.foreground).child(
+                                crate::i18n::t("workspace:projectPicker_dontWorkInProject"),
+                            )),
                     );
                 }
                 for p in arr(self.snapshot.as_ref().unwrap_or(&Value::Null), "projects") {
@@ -4818,38 +4897,42 @@ impl Native {
                 .unwrap_or_else(|| "Work in a project".to_string());
             // Upstream empty-landing controls tray: the workspace folder
             // chip hugs the left edge and the "Temporary" toggle the right.
-            let mut controls = crate::rtl::h_flex_dir().w_full().items_center().pb(px(4.)).child(
-                div()
-                    .id("landing-project-picker")
-                    .px_2()
-                    .py(px(4.))
-                    .rounded(px(999.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.muted))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _e, _w, cx| {
-                            this.project_picker_open = !this.project_picker_open;
-                            cx.notify();
-                        }),
-                    )
-                    .child(
-                        crate::rtl::h_flex_dir()
-                            .gap_1()
-                            .items_center()
-                            .child(
-                                svg_icon(icons::FOLDER)
-                                    .size(px(12.))
-                                    .text_color(theme.muted_foreground),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(theme.muted_foreground)
-                                    .child(chip_label),
-                            ),
-                    ),
-            );
+            let mut controls = crate::rtl::h_flex_dir()
+                .w_full()
+                .items_center()
+                .pb(px(4.))
+                .child(
+                    div()
+                        .id("landing-project-picker")
+                        .px_2()
+                        .py(px(4.))
+                        .rounded(px(999.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme.muted))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _e, _w, cx| {
+                                this.project_picker_open = !this.project_picker_open;
+                                cx.notify();
+                            }),
+                        )
+                        .child(
+                            crate::rtl::h_flex_dir()
+                                .gap_1()
+                                .items_center()
+                                .child(
+                                    svg_icon(icons::FOLDER)
+                                        .size(px(12.))
+                                        .text_color(theme.muted_foreground),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(theme.muted_foreground)
+                                        .child(chip_label),
+                                ),
+                        ),
+                );
             if effective_project_id.is_some() {
                 let temp_active = self.landing_temporary;
                 controls = controls.child(div().flex_1()).child(
@@ -5218,9 +5301,15 @@ impl Native {
                             let m = str_at(&st, "message").to_string();
                             if m.is_empty() {
                                 if is_err {
-                                    crate::i18n::t_with("chat:providerIsUnavailable", &[("value0", &label)])
+                                    crate::i18n::t_with(
+                                        "chat:providerIsUnavailable",
+                                        &[("value0", &label)],
+                                    )
                                 } else {
-                                    crate::i18n::t_with("chat:providerHasLimitedAvailability", &[("value0", &label)])
+                                    crate::i18n::t_with(
+                                        "chat:providerHasLimitedAvailability",
+                                        &[("value0", &label)],
+                                    )
                                 }
                             } else {
                                 m
@@ -5799,10 +5888,12 @@ impl Native {
                     list = list.child(row);
                 }
                 split_pane = split_pane.child(
-                    div()
-                        .flex_1()
-                        .overflow_y_scrollbar()
-                        .child(crate::rtl::h_flex_dir().w_full().justify_center().child(list)),
+                    div().flex_1().overflow_y_scrollbar().child(
+                        crate::rtl::h_flex_dir()
+                            .w_full()
+                            .justify_center()
+                            .child(list),
+                    ),
                 );
             }
             // Dropping a dragged sidebar thread assigns it to this pane

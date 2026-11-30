@@ -3,8 +3,8 @@
 //! getThreadDetailSnapshot / dispatchCommand relayed upstream).
 
 mod canvas_render;
-use serde_json::{json, Value};
 use crate::rtl::RtlStyledExt as _;
+use serde_json::{json, Value};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -15,7 +15,7 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
-        input::{EditorState, Input, InputEvent, InputState},
+    input::{EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{SliderEvent, SliderState},
@@ -883,6 +883,7 @@ fn inbox_groups(
     threads: &[Value],
     dismissed: &std::collections::HashMap<String, String>,
     visited: &std::collections::HashMap<String, String>,
+    muted: &std::collections::HashSet<String>,
 ) -> (
     Vec<(&'static str, Value)>,
     Vec<Value>,
@@ -893,6 +894,11 @@ fn inbox_groups(
     let mut listed = std::collections::HashSet::new();
     for t in threads {
         if !get(t, "snoozedUntil").is_null() || !is_activity_thread(t) {
+            continue;
+        }
+        // Muted threads never surface in the attention inbox: the community
+        // use case is silencing noisy agent threads without archiving them.
+        if muted.contains(str_at(t, "id")) {
             continue;
         }
         if let Some(kind) = inbox_needs_you_kind(t, dismissed, visited) {
@@ -932,6 +938,7 @@ fn inbox_groups(
         .iter()
         .filter(|t| {
             get(t, "snoozedUntil").is_null()
+                && !muted.contains(str_at(t, "id"))
                 && is_activity_thread(t)
                 && !listed.contains(str_at(t, "id"))
                 && thread_running_for_activity(t)
@@ -1093,8 +1100,8 @@ fn provider_icon_16(pid: &str, mono: &'static [u8], ink: Hsla) -> gpui::AnyEleme
     };
     match file {
         Some(file) => gpui::img(asset_dir().join(format!("icons/{file}.svg")))
-        .size(px(16.))
-        .into_any_element(),
+            .size(px(16.))
+            .into_any_element(),
         None => svg_icon(mono)
             .size(px(16.))
             .text_color(ink)
@@ -1391,6 +1398,7 @@ pub struct Native {
     chats_collapsed: bool,
     /// Thread ids whose agent-created children are folded away in the sidebar.
     collapsed_threads: std::collections::HashSet<String>,
+    muted_threads: std::collections::HashSet<String>,
     /// "Show more" paging per sidebar list (upstream THREAD_PREVIEW_PAGE_SIZE=5):
     /// number of extra revealed pages, keyed by project id ("chats" for the
     /// Chats group, "pinned" for the Pinned section).
@@ -3381,8 +3389,10 @@ impl Native {
                 },
             )
             .detach();
-            let settings_search =
-                cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("settings:settings_searchPlaceholder")));
+            let settings_search = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(crate::i18n::t("settings:settings_searchPlaceholder"))
+            });
             cx.subscribe_in(
                 &settings_search,
                 window,
@@ -3412,7 +3422,10 @@ impl Native {
                 },
             )
             .detach();
-            let file_search = cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("workspace:editor_searchFiles")));
+            let file_search = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(crate::i18n::t("workspace:editor_searchFiles"))
+            });
             cx.subscribe_in(
                 &file_search,
                 window,
@@ -3442,8 +3455,9 @@ impl Native {
                 },
             )
             .detach();
-            let gh_search =
-                cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("git:searchOrPasteAPRLink")));
+            let gh_search = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::i18n::t("git:searchOrPasteAPRLink"))
+            });
             cx.subscribe_in(
                 &gh_search,
                 window,
@@ -3488,14 +3502,18 @@ impl Native {
                 .detach();
                 tp_sliders.insert(id, st);
             }
-            let vault_master_input =
-                cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("computer:masterPassword")));
+            let vault_master_input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::i18n::t("computer:masterPassword"))
+            });
             vault_master_input.update(cx, |state, cx| state.set_masked(true, window, cx));
-            let vault_confirm_input =
-                cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("computer:confirmMasterPassword")));
+            let vault_confirm_input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(crate::i18n::t("computer:confirmMasterPassword"))
+            });
             vault_confirm_input.update(cx, |state, cx| state.set_masked(true, window, cx));
-            let vault_reveal_input =
-                cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("computer:masterPassword")));
+            let vault_reveal_input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::i18n::t("computer:masterPassword"))
+            });
             vault_reveal_input.update(cx, |state, cx| state.set_masked(true, window, cx));
             cx.subscribe_in(
                 &vault_master_input,
@@ -3566,6 +3584,7 @@ impl Native {
                 runtime_mode: "full-access",
                 chats_collapsed: true,
                 collapsed_threads: std::collections::HashSet::new(),
+                muted_threads: std::collections::HashSet::new(),
                 preview_pages: std::collections::HashMap::new(),
                 collapsed_projects: std::collections::HashSet::new(),
                 view_settings: false,
@@ -3701,10 +3720,10 @@ impl Native {
                 canvas_tool: 0,
                 canvas_draw: None,
                 canvas_token_input: None,
-            canvas_opacity_digit: None,
-            canvas_viewport_size: Rc::new(Cell::new((0.0, 0.0))),
-            canvas_frame_multi: Vec::new(),
-            canvas_style_clipboard: None,
+                canvas_opacity_digit: None,
+                canvas_viewport_size: Rc::new(Cell::new((0.0, 0.0))),
+                canvas_frame_multi: Vec::new(),
+                canvas_style_clipboard: None,
                 canvas_pen: Vec::new(),
                 canvas_pen_cursor: None,
                 canvas_undo: Vec::new(),
@@ -4601,50 +4620,52 @@ impl Render for Native {
                 // Control strip: enable / emergency stop, status text.
                 let enable_thread = thread_for_control.clone();
                 let stop_thread = thread_for_control.clone();
-                let strip =
-                    crate::rtl::h_flex_dir()
-                        .w_full()
-                        .h(px(36.))
-                        .px_3()
-                        .items_center()
-                        .gap_2()
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(theme.muted_foreground)
-                                .child("Computer"),
-                        )
-                        .child(div().flex_1())
-                        .child(
-                            Button::new("cua-enable")
-                                .compact()
-                                .label("Enable control")
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    let client_cell = this.client.clone();
-                                    let thread = enable_thread.clone();
-                                    cx.spawn(async move |_this, cx: &mut AsyncApp| {
-                                        let cell = client_cell.clone();
-                                        if let Some(client) = cx
+                let strip = crate::rtl::h_flex_dir()
+                    .w_full()
+                    .h(px(36.))
+                    .px_3()
+                    .items_center()
+                    .gap_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(theme.muted_foreground)
+                            .child("Computer"),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("cua-enable")
+                            .compact()
+                            .label("Enable control")
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                let client_cell = this.client.clone();
+                                let thread = enable_thread.clone();
+                                cx.spawn(async move |_this, cx: &mut AsyncApp| {
+                                    let cell = client_cell.clone();
+                                    if let Some(client) = cx
+                                        .background_executor()
+                                        .spawn(async move { ensure_client(&cell) })
+                                        .await
+                                    {
+                                        let thread2 = thread.clone();
+                                        let _ = cx
                                             .background_executor()
-                                            .spawn(async move { ensure_client(&cell) })
-                                            .await
-                                        {
-                                            let thread2 = thread.clone();
-                                            let _ = cx
-                                                .background_executor()
-                                                .spawn(async move {
-                                                    crate::cua::enable_control(&client, &thread2)
-                                                })
-                                                .await;
-                                        }
-                                    })
-                                    .detach();
-                                })),
-                        )
-                        .child(Button::new("cua-stop").compact().label(crate::i18n::t("chat:stop")).on_click(
-                            cx.listener(move |this, _ev, _w, cx| {
+                                            .spawn(async move {
+                                                crate::cua::enable_control(&client, &thread2)
+                                            })
+                                            .await;
+                                    }
+                                })
+                                .detach();
+                            })),
+                    )
+                    .child(
+                        Button::new("cua-stop")
+                            .compact()
+                            .label(crate::i18n::t("chat:stop"))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 let client_cell = this.client.clone();
                                 let thread = stop_thread.clone();
                                 cx.spawn(async move |_this, cx: &mut AsyncApp| {
@@ -4664,20 +4685,20 @@ impl Render for Native {
                                     }
                                 })
                                 .detach();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.muted_foreground)
+                            .child(if connected {
+                                format!("live · frame {seq}")
+                            } else if let Some(e) = &error {
+                                format!("offline · {e}")
+                            } else {
+                                "connecting…".to_string()
                             }),
-                        ))
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(theme.muted_foreground)
-                                .child(if connected {
-                                    format!("live · frame {seq}")
-                                } else if let Some(e) = &error {
-                                    format!("offline · {e}")
-                                } else {
-                                    "connecting…".to_string()
-                                }),
-                        );
+                    );
                 cua_surface = cua_surface.child(strip);
                 if let Some(input) = &self.cua_input {
                     cua_surface = cua_surface.child(
@@ -4851,7 +4872,13 @@ impl Render for Native {
                     .child(right);
                 main = main.child(cols);
                 if self.find_open {
-                    main = main.child(div().absolute().top(px(8.)).inset_ed(px(8.)).child(find_bar));
+                    main = main.child(
+                        div()
+                            .absolute()
+                            .top(px(8.))
+                            .inset_ed(px(8.))
+                            .child(find_bar),
+                    );
                 }
             } else {
                 // Status banners anchor the top of the chat column, ahead of
@@ -4905,7 +4932,13 @@ impl Render for Native {
                     }
                 }
                 if self.find_open {
-                    main = main.child(div().absolute().top(px(8.)).inset_ed(px(8.)).child(find_bar));
+                    main = main.child(
+                        div()
+                            .absolute()
+                            .top(px(8.))
+                            .inset_ed(px(8.))
+                            .child(find_bar),
+                    );
                 }
                 // Inline revert confirmation (upstream native confirm dialog):
                 // "Revert this thread to checkpoint N?"
@@ -6275,6 +6308,13 @@ pub fn native_hydrate_settings(this: &mut Native, cx: &mut Context<Native>) {
             .iter()
             .filter_map(|v| v.as_str().map(|s| s.to_string()))
             .collect();
+    }
+    if let Some(ids) = get(&su, "mutedThreadIds").as_array() {
+        for v in ids {
+            if let Some(s) = v.as_str() {
+                this.muted_threads.insert(s.to_string());
+            }
+        }
     }
     if let Some(m) = get(&su, "featureFlags").as_object() {
         const FF_KEYS: [&str; 3] = [

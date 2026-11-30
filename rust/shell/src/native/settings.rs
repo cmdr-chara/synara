@@ -9,7 +9,7 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants as _},
-        input::{Editor, EditorState, Input, InputEvent, InputState},
+    input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     slider::{Slider, SliderEvent, SliderState},
@@ -1054,6 +1054,11 @@ impl Native {
             "whatsNewLastSeenVersion": self.wn_seen.clone(),
             "collapsedThreadIds": self
                 .collapsed_threads
+                .iter()
+                .cloned()
+                .collect::<Vec<String>>(),
+            "mutedThreadIds": self
+                .muted_threads
                 .iter()
                 .cloned()
                 .collect::<Vec<String>>(),

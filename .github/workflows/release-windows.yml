@@ -21,11 +21,17 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      # Static CRT: the prebuilt onnxruntime static libs are /MT, so the whole
+      # link must agree (LNK2038 otherwise). Also makes the exe more portable.
       - name: Build shell (release)
         run: cargo build --release --manifest-path rust/shell/Cargo.toml
+        env:
+          RUSTFLAGS: -Ctarget-feature=+crt-static
 
       - name: Build backend (release)
         run: cargo build --release --manifest-path rust/app/Cargo.toml
+        env:
+          RUSTFLAGS: -Ctarget-feature=+crt-static
 
       - name: Package
         shell: pwsh

@@ -227,6 +227,7 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
                 .and_then(Value::as_str)
                 .map(str::to_string);
             save_work(&mut work)?;
+            crate::design_canvas::publish_library_changed();
             Ok(json!({"work": work, "summary": work_summary(&work)}))
         }
         "canvas.list" => {
@@ -276,6 +277,7 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
                 work.cover_frame_id = Some(cover.to_string());
             }
             save_work(&mut work)?;
+            crate::design_canvas::publish_library_changed();
             Ok(json!({"work": work, "summary": work_summary(&work)}))
         }
         "canvas.duplicate" => {
@@ -294,6 +296,7 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
             copy.created_at = iso_now_ms();
             copy.archived = None;
             save_work(&mut copy)?;
+            crate::design_canvas::publish_library_changed();
             Ok(json!({"work": copy, "summary": work_summary(&copy)}))
         }
         "canvas.delete" => {
@@ -302,6 +305,7 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
                 .and_then(Value::as_str)
                 .ok_or_else(|| err("canvas.delete missing id"))?;
             delete_work(id)?;
+            crate::design_canvas::publish_library_changed();
             Ok(json!({"ok": true}))
         }
         "canvas.putFrame" => {
@@ -1053,6 +1057,7 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
                 archived_at: None,
             };
             crate::design_canvas::save_folder(&folder)?;
+            crate::design_canvas::publish_library_changed();
             Ok(json!({"folder": folder}))
         }
         "canvas.fontCatalog" => Ok(crate::canvas_fonts::catalog()),

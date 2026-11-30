@@ -4329,15 +4329,22 @@ impl Render for Native {
         }
         // Upstream content card: inset 3px (--app-rail-inset-gap) from the
         // right and bottom window edges, bottom corners rounded 13px.
+        // With the panel card open, the card's left corners are the square
+        // seam with the panel (upstream --app-rail-card-radii).
+        let panel_card_open =
+            !self.sidebar_collapsed && !self.view_inbox && !self.view_tasks && !self.view_kanban;
+        // No h_full: the body row stretches the card, so the 3px bottom
+        // inset comes out of its height instead of overflowing the row and
+        // centering it 1.5px up under the top strip.
         let mut main = v_flex()
             .flex_1()
             .min_w_0()
-            .h_full()
             .relative()
             .med(px(3.))
             .mb(px(3.))
+            .rounded_tr(px(13.))
             .rounded_br(px(13.))
-            .rounded_bl(px(13.))
+            .when(!panel_card_open, |d| d.rounded_bl(px(13.)))
             .overflow_hidden();
         if !show_landing || other_surface_active {
             // The content surface is opaque over active threads and utility
@@ -5890,10 +5897,11 @@ impl Render for Native {
         };
 
         // ---- left column: #f7f7f7 well holding the rail and the floating
-        // white sidebar card (bordered right+bottom, rounded corners, ~4px
-        // bottom inset) exactly like upstream's app-rail-panel.
+        // sidebar card (bordered top+bottom, rounded left corners, 3px
+        // bottom inset) like upstream's app-rail-panel.
         let mut left_well = crate::rtl::h_flex_dir()
             .h_full()
+            .items_stretch()
             .bg(well_bg)
             .child(rail.border_r_1().border_color(hairline));
         if !self.sidebar_collapsed && !self.view_inbox && !self.view_tasks && !self.view_kanban {
@@ -5909,15 +5917,19 @@ impl Render for Native {
                 sidebar
             };
             left_well = left_well.child(
+                // Upstream .app-rail-panel: 3px bottom inset gap and a
+                // hairline on its outer sides, including the top edge
+                // under the shell band. Its right edge is the content
+                // block's left border (the seam), drawn by the block.
                 v_flex()
                     .w(px(self.side_panel_w()))
-                    .h_full()
-                    .mb(px(4.))
+                    .mb(px(3.))
                     .bg(sidebar_bg)
-                    .border_r_1()
+                    .border_t_1()
                     .border_b_1()
                     .border_color(hairline)
-                    .rounded(px(10.))
+                    .rounded_tl(px(10.))
+                    .rounded_bl(px(10.))
                     .overflow_hidden()
                     .child(side),
             );
@@ -5966,7 +5978,36 @@ impl Render for Native {
             );
         }
 
-        let mut body = crate::rtl::h_flex_dir().flex_1().min_h_0().relative();
+        // Upstream .chat-content-card::after: the inset block's hairline
+        // (white 9% dark / black 10% light) on its top, right and bottom
+        // edges, painted over the content. With the panel card open its left
+        // edge is the seam with the panel; otherwise the rail's own border
+        // already draws that line.
+        let block_edge: gpui::Hsla = if dark_ui {
+            hsla(0., 0., 1., 0.09)
+        } else {
+            hsla(0., 0., 0., 0.10)
+        };
+        let main = main.child(
+            div()
+                .absolute()
+                .inset_0()
+                .when(panel_card_open, |d| d.border_l_1())
+                .border_t_1()
+                .border_r_1()
+                .border_b_1()
+                .border_color(block_edge)
+                .rounded_tr(px(13.))
+                .rounded_br(px(13.))
+                .when(!panel_card_open, |d| d.rounded_bl(px(13.))),
+        );
+        // Stretch, not center: centered cards taller than the row (h_full +
+        // bottom inset) rose 2px into the top strip.
+        let mut body = crate::rtl::h_flex_dir()
+            .flex_1()
+            .min_h_0()
+            .items_stretch()
+            .relative();
         body = body.child(left_well).child(main);
         if self.view_changes {
             body = body.child(changes_pane);

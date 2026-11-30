@@ -193,7 +193,7 @@ impl Native {
                             .min_w_0()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(label),
+                            .child(crate::i18n::t_text(label)),
                     )
                     .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
                         if closes_sub && *hovered && this.ctx_sub.is_some() {
@@ -244,7 +244,7 @@ impl Native {
                                         .text_color(theme.foreground.opacity(0.60)),
                                 )
                             })
-                            .child(label),
+                            .child(crate::i18n::t_text(label)),
                     )
                     .child(div().text_color(theme.muted_foreground).child("›"))
                     .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
@@ -908,7 +908,7 @@ impl Native {
                     .h(px(30.))
                     .justify_start()
                     .px_2()
-                    .label(label)
+                    .label(crate::i18n::t_text(label))
                     .on_click(cx.listener(move |this, _ev, w, cx| {
                         this.file_ctx_menu = None;
                         cb(this, w, cx);
@@ -1008,7 +1008,7 @@ impl Native {
                     .h(px(30.))
                     .justify_start()
                     .px_2()
-                    .label(label)
+                    .label(crate::i18n::t_text(label))
                     .on_click(cx.listener(move |this, _ev, w, cx| {
                         this.proj_ctx_menu = None;
                         this.proj_ctx_confirm = false;
@@ -1319,7 +1319,7 @@ impl Native {
                                 .text_color(if sel { theme.accent } else { theme.foreground })
                                 .cursor_pointer()
                                 .hover(|d| d.bg(theme.secondary))
-                                .child(label)
+                                .child(crate::i18n::t_text(label))
                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                                     this.proj_ctx_menu = None;
                                     this.proj_ctx_confirm = false;
@@ -1504,7 +1504,7 @@ impl Native {
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_size(px(13.))
-                                    .child(title),
+                                    .child(crate::i18n::t_text(title)),
                             )
                             .child(
                                 div()
@@ -2911,7 +2911,7 @@ impl Native {
                                                         div()
                                                             .text_size(px(12.))
                                                             .text_color(theme.muted_foreground)
-                                                            .child(desc),
+                                                            .child(crate::i18n::t_text(desc)),
                                                     ),
                                             ),
                                     )
@@ -3483,13 +3483,13 @@ impl Native {
                     div()
                         .text_size(px(15.))
                         .font_weight(FontWeight::MEDIUM)
-                        .child(title),
+                        .child(crate::i18n::t_text(title)),
                 )
                 .child(
                     div()
                         .text_size(px(13.))
                         .text_color(theme.muted_foreground)
-                        .child(desc),
+                        .child(crate::i18n::t_text(desc)),
                 )
                 .child(
                     h_flex()
@@ -3730,12 +3730,12 @@ impl Native {
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(div().text_size(px(13.)).child(label))
+                                    .child(div().text_size(px(13.)).child(crate::i18n::t_text(label)))
                                     .child(
                                         div()
                                             .text_size(px(11.))
                                             .text_color(theme.muted_foreground)
-                                            .child(desc),
+                                            .child(crate::i18n::t_text(desc)),
                                     ),
                             ),
                     );
@@ -4025,7 +4025,7 @@ impl Native {
                             div()
                                 .text_size(px(11.))
                                 .text_color(if sel { theme.primary } else { theme.foreground })
-                                .child(*label),
+                                .child(crate::i18n::t_text(label)),
                         ),
                 );
             }
@@ -4254,7 +4254,7 @@ impl Native {
                                     div()
                                         .text_base()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .child(title),
+                                        .child(crate::i18n::t_text(title)),
                                 )
                                 .when_some(desc, |d, s| {
                                     d.child(
@@ -5801,7 +5801,7 @@ impl Native {
                             .border_color(theme.border)
                             .text_color(theme.foreground);
                     }
-                    b.child(label)
+                    b.child(crate::i18n::t_text(label))
                 };
             card = card.child(
                 h_flex()

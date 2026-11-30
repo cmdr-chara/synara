@@ -283,7 +283,7 @@ impl Native {
                                 .text_size(px(13.))
                                 .line_height(px(19.5))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(title),
+                                .child(crate::i18n::t_text(title)),
                         )
                         .child(
                             div()
@@ -291,7 +291,7 @@ impl Native {
                                 .text_size(px(13.))
                                 .line_height(px(19.5))
                                 .text_color(theme.muted_foreground)
-                                .child(desc),
+                                .child(crate::i18n::t_text(desc)),
                         ),
                 )
                 .child(ctrl)
@@ -319,7 +319,7 @@ impl Native {
                                 .text_size(px(13.))
                                 .line_height(px(19.5))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(title),
+                                .child(crate::i18n::t_text(title)),
                         )
                         .child(
                             div()
@@ -327,7 +327,7 @@ impl Native {
                                 .text_size(px(13.))
                                 .line_height(px(19.5))
                                 .text_color(theme.muted_foreground)
-                                .child(desc),
+                                .child(crate::i18n::t_text(desc)),
                         )
                         .child(
                             div()
@@ -357,7 +357,7 @@ impl Native {
                         .text_color(theme.muted_foreground),
                 );
             }
-            b.child(div().text_size(px(13.)).whitespace_nowrap().child(label))
+            b.child(div().text_size(px(13.)).whitespace_nowrap().child(crate::i18n::t_text(label)))
                 .child(
                     svg_icon(icons::CHEVRON_DOWN)
                         .size(px(12.))
@@ -382,7 +382,7 @@ impl Native {
                         .text_size(px(11.))
                         .font_weight(FontWeight::MEDIUM)
                         .whitespace_nowrap()
-                        .child(label),
+                        .child(crate::i18n::t_text(label)),
                 )
                 .into_any_element()
         };
@@ -703,7 +703,7 @@ impl Native {
                     div()
                         .text_size(px(13.))
                         .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
-                        .child(label),
+                        .child(crate::i18n::t_text(label)),
                 )
                 .into_any_element()
         };
@@ -1243,7 +1243,7 @@ impl Native {
                         .min_h(px(32.))
                         .items_center()
                         .justify_between()
-                        .child(div().text_size(px(13.)).child(label))
+                        .child(div().text_size(px(13.)).child(crate::i18n::t_text(label)))
                         .child(toggle(on))
                         .into_any_element()
                 };
@@ -1256,7 +1256,7 @@ impl Native {
                             div()
                                 .text_size(px(12.))
                                 .text_color(theme.muted_foreground)
-                                .child(label),
+                                .child(crate::i18n::t_text(label)),
                         )
                         .child(
                             h_flex()
@@ -1579,7 +1579,7 @@ impl Native {
                                             .text_size(px(13.))
                                             .line_height(px(18.))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .child(title),
+                                            .child(crate::i18n::t_text(title)),
                                     )
                                     .child(
                                         div()
@@ -1587,7 +1587,7 @@ impl Native {
                                             .text_size(px(13.))
                                             .line_height(px(16.))
                                             .text_color(theme.muted_foreground)
-                                            .child(desc),
+                                            .child(crate::i18n::t_text(desc)),
                                     ),
                             )
                             .child(right),
@@ -1704,7 +1704,7 @@ impl Native {
                             div()
                                 .text_xs()
                                 .text_color(theme.muted_foreground)
-                                .child(label),
+                                .child(crate::i18n::t_text(label)),
                         )
                         .into_any_element()
                 };
@@ -1718,7 +1718,7 @@ impl Native {
                             div()
                                 .text_size(px(13.))
                                 .text_color(theme.muted_foreground)
-                                .child(label),
+                                .child(crate::i18n::t_text(label)),
                         )
                         .child(div().text_size(px(13.)).child(val))
                         .into_any_element()
@@ -2525,7 +2525,7 @@ impl Native {
                                 div()
                                     .text_xs()
                                     .text_color(theme.muted_foreground)
-                                    .child(desc),
+                                    .child(crate::i18n::t_text(desc)),
                             )
                             .into_any_element(),
                     ));
@@ -2712,7 +2712,7 @@ impl Native {
                         .line_height(px(12.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(fg)
-                        .child(label)
+                        .child(crate::i18n::t_text(label))
                         .into_any_element()
                 };
                 let usage_card = |s: &Value| {
@@ -2999,7 +2999,7 @@ impl Native {
                             div()
                                 .text_size(px(13.))
                                 .text_color(theme.background)
-                                .child(label),
+                                .child(crate::i18n::t_text(label)),
                         )
                         .into_any_element()
                 };
@@ -3188,7 +3188,7 @@ impl Native {
                                                     .w_full()
                                                     .text_size(px(13.))
                                                     .text_color(theme.muted_foreground)
-                                                    .child(*desc),
+                                                    .child(crate::i18n::t_text(desc)),
                                             ),
                                     )
                                     .child(
@@ -3220,7 +3220,7 @@ impl Native {
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(gpui::white())
-                        .child(label)
+                        .child(crate::i18n::t_text(label))
                         .into_any_element()
                 };
                 let exts = arr(get(sdata, "external"), "integrations").to_vec();
@@ -3870,7 +3870,7 @@ impl Native {
                                                 div()
                                                     .text_size(px(13.))
                                                     .font_weight(FontWeight::MEDIUM)
-                                                    .child(title),
+                                                    .child(crate::i18n::t_text(title)),
                                             )
                                             .child(
                                                 div()
@@ -4426,7 +4426,7 @@ impl Native {
                             div()
                                 .text_size(px(13.))
                                 .text_color(theme.foreground.opacity(0.9))
-                                .child(label),
+                                .child(crate::i18n::t_text(label)),
                         )
                         .child(ctrl)
                         .into_any_element()
@@ -4637,7 +4637,7 @@ impl Native {
                                         .text_color(theme.muted_foreground)
                                         .w(px(40.))
                                         .text_right()
-                                        .child(label),
+                                        .child(crate::i18n::t_text(label)),
                                 )
                                 .into_any_element()
                         };
@@ -4738,7 +4738,7 @@ impl Native {
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.tp_set_pack(dark, "opaqueWindows", json!(opaque_value), cx);
                             }))
-                            .child(label)
+                            .child(crate::i18n::t_text(label))
                     };
                     let window_seg = h_flex()
                         .items_center()
@@ -5300,7 +5300,7 @@ impl Native {
                         } else {
                             theme.muted_foreground
                         })
-                        .child(label),
+                        .child(crate::i18n::t_text(label)),
                 );
             if active {
                 d.bg(theme.foreground.opacity(0.027))
@@ -5437,7 +5437,7 @@ impl Native {
                                             } else {
                                                 theme.foreground
                                             })
-                                            .child(title),
+                                            .child(crate::i18n::t_text(title)),
                                     );
                                 if !due_label.is_empty() {
                                     row = row.child(
@@ -5666,7 +5666,7 @@ impl Native {
                                     .font_weight(FontWeight::MEDIUM)
                                     .whitespace_nowrap()
                                     .overflow_hidden()
-                                    .child(title),
+                                    .child(crate::i18n::t_text(title)),
                             )
                             .child(meta),
                     );
@@ -5904,7 +5904,7 @@ impl Native {
                             .pb_1()
                             .text_size(px(12.))
                             .text_color(theme.muted_foreground)
-                            .child(label),
+                            .child(crate::i18n::t_text(label)),
                     );
                 }
                 let page_key = format!("gh-{label}");
@@ -5998,7 +5998,7 @@ impl Native {
                                             .text_size(px(13.))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(theme.foreground)
-                                            .child(title),
+                                            .child(crate::i18n::t_text(title)),
                                     )
                                     .child(
                                         h_flex()
@@ -6199,7 +6199,7 @@ impl Native {
                         div()
                             .text_size(px(13.))
                             .when(!active, |d| d.text_color(theme.muted_foreground))
-                            .child(label),
+                            .child(crate::i18n::t_text(label)),
                     )
                     .child(
                         div()

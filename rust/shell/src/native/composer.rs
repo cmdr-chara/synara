@@ -802,7 +802,7 @@ impl Native {
                             div()
                                 .text_size(px(13.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(title),
+                                .child(crate::i18n::t_text(title)),
                         );
                         if options.is_empty() {
                             all_answerable = false;
@@ -1703,7 +1703,7 @@ impl Native {
                         .text_color(theme.muted_foreground)
                         .child("\u{25e6}"),
                 )
-                .child(div().text_xs().text_color(color).child(label));
+                .child(div().text_xs().text_color(color).child(crate::i18n::t_text(label)));
             if !detail.is_empty() {
                 row = row.child(
                     div()
@@ -2680,7 +2680,7 @@ impl Native {
                     row_el = row_el.child(
                         Button::new(ElementId::Name(format!("approve-{decision}-{rid}").into()))
                             .ghost()
-                            .label(label)
+                            .label(crate::i18n::t_text(label))
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.respond_approval(r.clone(), decision, cx)
                             })),
@@ -2869,7 +2869,7 @@ impl Native {
                         h_flex()
                             .gap_2()
                             .items_center()
-                            .child(div().text_size(px(13.)).child(label)),
+                            .child(div().text_size(px(13.)).child(crate::i18n::t_text(label))),
                     );
                     if recommended {
                         label_col = label_col.child(
@@ -2884,7 +2884,7 @@ impl Native {
                             div()
                                 .text_size(px(12.))
                                 .text_color(theme.muted_foreground)
-                                .child(desc),
+                                .child(crate::i18n::t_text(desc)),
                         );
                     }
                     row = row.child(label_col);
@@ -3010,7 +3010,7 @@ impl Native {
                                 div()
                                     .text_size(px(13.))
                                     .text_color(theme.muted_foreground)
-                                    .child(label),
+                                    .child(crate::i18n::t_text(label)),
                             ),
                     ),
                 ),

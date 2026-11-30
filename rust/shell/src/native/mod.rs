@@ -2788,7 +2788,7 @@ fn pr_state_chip(state: &str, is_draft: bool, theme: &Theme) -> AnyElement {
         .text_size(px(11.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg)
-        .child(label)
+        .child(crate::i18n::t_text(label))
         .into_any_element()
 }
 
@@ -4079,7 +4079,7 @@ fn row(
             div()
                 .text_size(px(13.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
+                .child(crate::i18n::t_text(title)),
         )
         .child(
             div()
@@ -5223,7 +5223,7 @@ impl Render for Native {
                                     h_flex()
                                         .w(px(230.))
                                         .justify_between()
-                                        .child(div().text_size(px(13.)).child(title))
+                                        .child(div().text_size(px(13.)).child(crate::i18n::t_text(title)))
                                         .child(
                                             div()
                                                 .text_size(px(11.))
@@ -5794,7 +5794,7 @@ impl Render for Native {
                         theme.muted_foreground
                     })
                     .when(active, |d| d.bg(theme.foreground.opacity(0.06)))
-                    .child(label)
+                    .child(crate::i18n::t_text(label))
             };
             // Upstream strip rows (KanbanView.tsx / TasksView.tsx headers):
             // kanban — [Kanban title ui-lg medium] [N tasks muted] [List|Kanban]
@@ -5953,14 +5953,14 @@ impl Render for Native {
                             .text_size(px(13.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(0xffffff))
-                            .child(title),
+                            .child(crate::i18n::t_text(title)),
                     )
                     .child(
                         div()
                             .mt(px(2.))
                             .text_size(px(12.))
                             .text_color(hsla(0., 0., 1., 0.85))
-                            .child(desc),
+                            .child(crate::i18n::t_text(desc)),
                     ),
             );
         }

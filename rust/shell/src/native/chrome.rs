@@ -168,7 +168,7 @@ impl Native {
                                                 .size(px(14.))
                                                 .text_color(theme.muted_foreground),
                                         )
-                                        .child(label)
+                                        .child(crate::i18n::t_text(label))
                                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                                             this.dock_tab = tab;
                                             if tab == 4 && this.canvas_works.is_empty() {
@@ -605,7 +605,7 @@ impl Native {
                                             .min_w_0()
                                             .overflow_hidden()
                                             .whitespace_nowrap()
-                                            .child(title),
+                                            .child(crate::i18n::t_text(title)),
                                     )
                                     .child(
                                         div()
@@ -675,7 +675,7 @@ impl Native {
                             this.canvas_zoom = (this.canvas_zoom + delta).clamp(0.1, 4.0);
                             cx.notify();
                         }))
-                        .child(label)
+                        .child(crate::i18n::t_text(label))
                 };
                 design_area = design_area.child(
                     h_flex()
@@ -729,7 +729,7 @@ impl Native {
                                 this.canvas_page_sel = Some(pid.clone());
                                 cx.notify();
                             }))
-                            .child(title);
+                            .child(crate::i18n::t_text(title));
                         tab = if active {
                             tab.bg(theme.accent).text_color(theme.accent_foreground)
                         } else {
@@ -1535,7 +1535,7 @@ impl Native {
                                     } else {
                                         row_el
                                     };
-                                    tree = tree.child(row_el.child(label));
+                                    tree = tree.child(row_el.child(crate::i18n::t_text(label)));
                                 }
                                 insp = insp.child(tree);
                                 // Selected layer style declarations, read-only for now.
@@ -1905,7 +1905,7 @@ impl Native {
                                             .size(px(14.))
                                             .text_color(theme.muted_foreground),
                                     )
-                                    .child(div().text_size(px(13.)).child(title))
+                                    .child(div().text_size(px(13.)).child(crate::i18n::t_text(title)))
                                     .child(
                                         div()
                                             .text_size(px(11.))

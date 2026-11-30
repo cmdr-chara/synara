@@ -1155,7 +1155,7 @@ impl Native {
                             .font_weight(FontWeight::MEDIUM)
                             .child(format!("Stack {pos} of {size}")),
                     )
-                    .child(div().text_size(px(11.)).text_color(muted).child(label))
+                    .child(div().text_size(px(11.)).text_color(muted).child(crate::i18n::t_text(label)))
                     .child(
                         svg_icon(icons::CHEVRON_DOWN)
                             .size(px(11.))
@@ -1251,14 +1251,14 @@ impl Native {
                                     .bg(theme.secondary)
                                     .text_size(px(13.))
                                     .text_color(muted)
-                                    .child(label),
+                                    .child(crate::i18n::t_text(label)),
                             );
                         } else {
                             right = right.child(
                                 Button::new("pr-primary-merge")
                                     .primary()
                                     .compact()
-                                    .label(label)
+                                    .label(crate::i18n::t_text(label))
                                     .on_click(cx.listener(|this, _e, _w, cx| {
                                         this.pr_confirm = Some("merge");
                                         cx.notify();
@@ -1390,7 +1390,7 @@ impl Native {
                                 .whitespace_nowrap()
                                 .text_size(px(13.))
                                 .when(epos == pos, |d| d.font_weight(FontWeight::MEDIUM))
-                                .child(title),
+                                .child(crate::i18n::t_text(title)),
                         ),
                 );
             }
@@ -1440,7 +1440,7 @@ impl Native {
                     .h(px(30.))
                     .justify_start()
                     .px_2()
-                    .label(label)
+                    .label(crate::i18n::t_text(label))
             };
             if state == "open" {
                 // draft radio group
@@ -1677,9 +1677,9 @@ impl Native {
                                 div()
                                     .text_base()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(title),
+                                    .child(crate::i18n::t_text(title)),
                             )
-                            .child(div().text_size(px(13.)).text_color(muted).child(desc))
+                            .child(div().text_size(px(13.)).text_color(muted).child(crate::i18n::t_text(desc)))
                             .child(
                                 h_flex()
                                     .w_full()
@@ -1783,7 +1783,7 @@ impl Native {
                         .gap_2()
                         .text_color(muted)
                         .child(svg_icon(icon).size(px(13.)).text_color(muted))
-                        .child(div().text_size(px(13.)).child(label)),
+                        .child(div().text_size(px(13.)).child(crate::i18n::t_text(label))),
                 )
                 .child(
                     h_flex()
@@ -2238,7 +2238,7 @@ impl Native {
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .text_size(px(13.))
-            .child(label)
+            .child(crate::i18n::t_text(label))
             .child(
                 svg_icon(if open {
                     icons::CHEVRON_DOWN

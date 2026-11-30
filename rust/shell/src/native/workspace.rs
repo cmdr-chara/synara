@@ -1072,14 +1072,14 @@ impl Native {
                                                 div()
                                                     .text_size(px(13.))
                                                     .text_color(theme.foreground)
-                                                    .child(*label),
+                                                    .child(crate::i18n::t_text(label)),
                                             )
                                             .child(
                                                 div()
                                                     .mt(px(1.))
                                                     .text_size(px(11.))
                                                     .text_color(theme.muted_foreground)
-                                                    .child(*desc),
+                                                    .child(crate::i18n::t_text(desc)),
                                             ),
                                     )
                                     .child(track),
@@ -2037,7 +2037,7 @@ impl Native {
                             } else {
                                 theme.foreground
                             })
-                            .child(title),
+                            .child(crate::i18n::t_text(title)),
                     );
                 if !due_label.is_empty() {
                     row = row.child(
@@ -3004,7 +3004,7 @@ impl Native {
                                         .overflow_hidden()
                                         .whitespace_nowrap()
                                         .text_size(px(13.))
-                                        .child(title),
+                                        .child(crate::i18n::t_text(title)),
                                 )
                                 .child(
                                     div()
@@ -3132,13 +3132,13 @@ impl Native {
                                 div()
                                     .text_size(px(13.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(title),
+                                    .child(crate::i18n::t_text(title)),
                             )
                             .child(
                                 div()
                                     .text_size(px(13.))
                                     .text_color(theme.muted_foreground)
-                                    .child(desc),
+                                    .child(crate::i18n::t_text(desc)),
                             )
                             .child(
                                 h_flex()
@@ -3560,12 +3560,12 @@ impl Native {
                             PopupMenuItem::element(move |_, _| {
                                 v_flex()
                                     .gap_0p5()
-                                    .child(div().text_size(px(13.)).child(label))
+                                    .child(div().text_size(px(13.)).child(crate::i18n::t_text(label)))
                                     .child(
                                         div()
                                             .text_size(px(11.))
                                             .text_color(rgba(0x777777aa))
-                                            .child(desc),
+                                            .child(crate::i18n::t_text(desc)),
                                     )
                             })
                             .checked(checked)
@@ -5561,7 +5561,7 @@ impl Native {
                             } else {
                                 theme.muted_foreground
                             })
-                            .child(title),
+                            .child(crate::i18n::t_text(title)),
                     )
                     .child(
                         div()
@@ -5625,7 +5625,7 @@ impl Native {
                                 .size(px(13.))
                                 .text_color(theme.muted_foreground),
                         )
-                        .child(div().flex_1().text_xs().child(title));
+                        .child(div().flex_1().text_xs().child(crate::i18n::t_text(title)));
                     if in_use {
                         row = row.opacity(0.35);
                     } else {

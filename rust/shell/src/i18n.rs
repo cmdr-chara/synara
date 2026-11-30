@@ -199,7 +199,8 @@ fn reverse_en() -> HashMap<String, String> {
 /// value verbatim; pass it through unchanged otherwise. Used at render time
 /// for text that lives in static tables (shortcut rows, slash commands, nav
 /// entries) which cannot call into the runtime catalog directly.
-pub fn t_text(english: &str) -> String {
+pub fn t_text<S: AsRef<str>>(input: S) -> String {
+    let english = input.as_ref();
     if english.len() < 4 || current_locale() == "en" {
         return english.to_string();
     }

@@ -908,7 +908,7 @@ impl Native {
                         .text_size(px(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(tc)
-                        .child(label),
+                        .child(crate::i18n::t_text(label)),
                 )
                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                     this.set_setting_key(key, json!(value), cx);

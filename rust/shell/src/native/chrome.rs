@@ -699,17 +699,67 @@ impl Native {
                 );
                 let mut max_x: f32 = 0.0;
                 let mut max_y: f32 = 0.0;
-                let mut surface = div().relative().flex();
+                let zoom2 = zoom;
+                let mut surface = div()
+                    .relative()
+                    .flex()
+                    .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, _w, cx| {
+                        if let Some((fid, pid, sx, sy, ox, oy, dx, dy)) = this.canvas_drag.clone() {
+                            let mx: f32 = ev.position.x.into();
+                            let my: f32 = ev.position.y.into();
+                            let ndx = (mx - sx) / zoom2;
+                            let ndy = (my - sy) / zoom2;
+                            if (ndx - dx).abs() > 0.5 || (ndy - dy).abs() > 0.5 {
+                                this.canvas_drag = Some((fid, pid, sx, sy, ox, oy, ndx, ndy));
+                                cx.notify();
+                            }
+                        }
+                    }))
+                    .on_mouse_up(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _ev: &gpui::MouseUpEvent, _w, cx| {
+                            if let Some((fid, pid, _, _, ox, oy, dx, dy)) = this.canvas_drag.take()
+                            {
+                                cx.notify();
+                                if dx.abs() > 1.0 || dy.abs() > 1.0 {
+                                    if let Some(work) = this.canvas_open.clone() {
+                                        let wid = str_at(&work, "id").to_string();
+                                        this.move_canvas_frame(
+                                            wid,
+                                            pid,
+                                            fid,
+                                            (ox + dx) as f64,
+                                            (oy + dy) as f64,
+                                            cx,
+                                        );
+                                    }
+                                }
+                            }
+                        }),
+                    );
                 for page in arr(&work, "pages") {
                     for frame in arr(page, "frames") {
                         let frame_title = str_at(frame, "title").to_string();
                         let fw = get(frame, "width").as_f64().unwrap_or(375.0) as f32;
                         let fh = get(frame, "height").as_f64().unwrap_or(500.0) as f32;
-                        let fx = get(frame, "x").as_f64().unwrap_or(0.0) as f32;
-                        let fy = get(frame, "y").as_f64().unwrap_or(0.0) as f32;
+                        let fx0 = get(frame, "x").as_f64().unwrap_or(0.0) as f32;
+                        let fy0 = get(frame, "y").as_f64().unwrap_or(0.0) as f32;
+                        let fx = fx0;
+                        let fy = fy0;
                         if get(frame, "hidden").as_bool() == Some(true) {
                             continue;
                         }
+                        // Live drag displacement: the frame follows the
+                        // mouse until the button releases and the position
+                        // commits through canvas.layout.
+                        let drag_delta = match &self.canvas_drag {
+                            Some((fid, _, _, _, _, _, dx, dy)) if fid == &str_at(frame, "id") => {
+                                (*dx, *dy)
+                            }
+                            _ => (0.0, 0.0),
+                        };
+                        let fx = fx + drag_delta.0;
+                        let fy = fy + drag_delta.1;
                         max_x = max_x.max((fx + fw) * zoom + 80.0);
                         max_y = max_y.max((fy + fh) * zoom + 80.0);
                         let layers = get(frame, "layers").clone();
@@ -737,6 +787,28 @@ impl Native {
                             // text without an explicit size shrinks and grows
                             // with the rest of the frame contents.
                             .text_size(px(14.0 * zoom))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener({
+                                    let frame_id = frame_id.clone();
+                                    let page_id = str_at(page, "id").to_string();
+                                    move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                                        let mx: f32 = ev.position.x.into();
+                                        let my: f32 = ev.position.y.into();
+                                        this.canvas_drag = Some((
+                                            frame_id.clone(),
+                                            page_id.clone(),
+                                            mx,
+                                            my,
+                                            fx0,
+                                            fy0,
+                                            0.0,
+                                            0.0,
+                                        ));
+                                        cx.notify();
+                                    }
+                                }),
+                            )
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.canvas_selection = Some(frame_id.clone());
                                 cx.notify();

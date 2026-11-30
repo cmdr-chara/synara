@@ -1532,6 +1532,9 @@ pub struct Native {
     pub(super) canvas_selection: Option<String>,
     pub(super) canvas_comment_sel: Option<String>,
     pub(super) canvas_comment_input: Option<Entity<InputState>>,
+    /// Live frame drag: origin mouse position (window px), the frame's
+    /// original canvas position and the current unzoomed delta.
+    pub(super) canvas_drag: Option<(String, String, f32, f32, f32, f32, f32, f32)>,
     pub(super) canvas_loading: bool,
     view_terminal: bool,
     /// Browser panel: embedded webview for dev-server preview.
@@ -3612,6 +3615,7 @@ impl Native {
                 canvas_selection: None,
                 canvas_comment_sel: None,
                 canvas_comment_input: None,
+                canvas_drag: None,
                 canvas_loading: false,
                 view_terminal: false,
                 view_browser: false,

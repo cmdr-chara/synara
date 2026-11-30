@@ -446,6 +446,50 @@ impl Native {
         // input focused, F drops a frame, R/T insert rect/text layers into
         // the selected frame, V/Escape clear the selection (upstream Paper
         // creation shortcuts).
+        // Paper: ⌘V pastes clipboard HTML (or plain text) into the selection.
+        if m.platform
+            && !m.control
+            && !m.alt
+            && !m.function
+            && self.canvas_open.is_some()
+            && event.keystroke.key.as_str() == "v"
+        {
+            let other_focused = window
+                .focused(cx)
+                .map(|f| f != self.focus_handle)
+                .unwrap_or(false);
+            if !other_focused {
+                if let Some((wid, pid, fid)) = self.canvas_ids() {
+                    let clip = cx.read_from_clipboard().and_then(|item| item.text());
+                    if let Some(text) = clip {
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            let looks_html = trimmed.starts_with('<') && trimmed.contains('>');
+                            let html = if looks_html {
+                                trimmed.to_string()
+                            } else {
+                                // Plain text pastes as a span, matching upstream
+                                // textToHtml at a basic level.
+                                let escaped = trimmed
+                                    .replace('&', "&amp;")
+                                    .replace('<', "&lt;")
+                                    .replace('>', "&gt;")
+                                    .replace('\n', "<br/>");
+                                format!("<span>{escaped}</span>")
+                            };
+                            let op = json!({
+                                "type": "insert_html",
+                                "parentId": self.canvas_layer_sel.clone(),
+                                "html": html,
+                            });
+                            self.edit_canvas_layer(wid, pid, fid, op, cx);
+                            cx.notify();
+                            return;
+                        }
+                    }
+                }
+            }
+        }
         // Paper: ⌘D duplicates the selected layer (canvas only).
         if m.platform
             && !m.control

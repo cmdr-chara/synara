@@ -446,6 +446,84 @@ impl Native {
         // input focused, F drops a frame, R/T insert rect/text layers into
         // the selected frame, V/Escape clear the selection (upstream Paper
         // creation shortcuts).
+        // Paper: ⌘B/⌘I/⌘U toggle bold/italic/underline on the selected layer.
+        if m.platform
+            && !m.control
+            && !m.alt
+            && !m.function
+            && self.canvas_open.is_some()
+            && matches!(event.keystroke.key.as_str(), "b" | "i" | "u")
+        {
+            let other_focused = window
+                .focused(cx)
+                .map(|f| f != self.focus_handle)
+                .unwrap_or(false);
+            if !other_focused {
+                if let (Some(lid), Some((wid, pid, fid))) =
+                    (self.canvas_layer_sel.clone(), self.canvas_ids())
+                {
+                    if let Some(layers) = self.canvas_frame_layers(&fid) {
+                        let nodes = layers.get("nodes").and_then(Value::as_array);
+                        let node = nodes.and_then(|ns| {
+                            ns.iter().find(|n| {
+                                n.get("id").and_then(Value::as_str) == Some(lid.as_str())
+                            })
+                        });
+                        if let Some(node) = node {
+                            let style = node
+                                .get("attributes")
+                                .and_then(|a| a.get("style"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            let (prop, on_value, off_value) = match event.keystroke.key.as_str() {
+                                "b" => ("font-weight", "700", "400"),
+                                "i" => ("font-style", "italic", "normal"),
+                                _ => ("text-decoration", "underline", "none"),
+                            };
+                            // Parse declarations, toggle the property, rejoin.
+                            let mut decls: Vec<(String, String)> = style
+                                .split(';')
+                                .filter_map(|part| {
+                                    let mut it = part.splitn(2, ':');
+                                    match (it.next(), it.next()) {
+                                        (Some(k), Some(v)) if !k.trim().is_empty() => Some((
+                                            k.trim().to_string(),
+                                            v.trim().to_string(),
+                                        )),
+                                        _ => None,
+                                    }
+                                })
+                                .collect();
+                            let cur = decls.iter().find(|(k, _)| k == prop).map(|(_, v)| v.clone());
+                            let next = if cur.as_deref() == Some(on_value) {
+                                off_value
+                            } else {
+                                on_value
+                            };
+                            if let Some(entry) = decls.iter_mut().find(|(k, _)| k == prop) {
+                                entry.1 = next.to_string();
+                            } else {
+                                decls.push((prop.to_string(), next.to_string()));
+                            }
+                            let merged = decls
+                                .iter()
+                                .map(|(k, v)| format!("{k}:{v}"))
+                                .collect::<Vec<_>>()
+                                .join(";");
+                            let op = json!({
+                                "type": "set_attributes",
+                                "nodeId": lid,
+                                "attributes": {"style": merged},
+                            });
+                            self.edit_canvas_layer(wid, pid, fid, op, cx);
+                            cx.notify();
+                            return;
+                        }
+                    }
+                }
+            }
+        }
         // Paper: ⌘Z undo / ⌘⇧Z redo of layer edits.
         if m.platform
             && !m.control

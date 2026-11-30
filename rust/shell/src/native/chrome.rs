@@ -2149,6 +2149,49 @@ impl Native {
             if let Some((dpath, _patch)) = self.changes_diff.clone() {
                 if let Some(dstate) = self.changes_diff_state.clone() {
                     let _ = dpath;
+                    use gpui_kit::component::diff::DiffMode;
+                    let mode = dstate.read(cx).mode();
+                    // Split/unified layout toggle (pierre-style; upstream Monaco
+                    // diff exposes the same side-by-side/inline switch).
+                    let mut toggle = div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .w_full()
+                        .flex_none()
+                        .px_2()
+                        .py_1()
+                        .gap_1()
+                        .border_b_1()
+                        .border_color(theme.border.opacity(0.5))
+                        .justify_end();
+                    for (label, m) in [("Inline", DiffMode::Unified), ("Split", DiffMode::Split)] {
+                        let active = mode == m;
+                        let ent = dstate.clone();
+                        toggle = toggle.child(
+                            Button::new(ElementId::Name(format!("diffmode-{label}").into()))
+                                .ghost()
+                                .compact()
+                                .xsmall()
+                                .text_color(if active {
+                                    theme.foreground
+                                } else {
+                                    theme.muted_foreground
+                                })
+                                .when(active, |b| {
+                                    b.bg(theme.accent.opacity(0.35))
+                                })
+                                .label(label)
+                                .on_click(cx.listener(move |_this, _ev, _w, cx| {
+                                    ent.update(cx, |state, cx| {
+                                        if state.mode() != m {
+                                            state.set_mode(m, cx);
+                                        }
+                                    });
+                                })),
+                        );
+                    }
+                    viewport = viewport.child(toggle);
                     viewport = viewport.child(
                         gpui_kit::component::diff::Diff::new(&dstate)
                             .line_number(true)

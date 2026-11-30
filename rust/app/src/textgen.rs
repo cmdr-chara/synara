@@ -115,11 +115,26 @@ pub(crate) fn claude_json_generate(
     Err(err("Claude CLI generation produced no structured output"))
 }
 
+#[cfg(unix)]
 unsafe fn libc_kill(pid: u32) -> i32 {
     unsafe extern "C" {
         fn kill(pid: i32, sig: i32) -> i32;
     }
     unsafe { kill(pid as i32, 9) }
+}
+
+#[cfg(not(unix))]
+unsafe fn libc_kill(pid: u32) -> i32 {
+    // No POSIX kill on Windows; taskkill /F matches the SIGKILL semantics.
+    match std::process::Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/F", "/T"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+    {
+        Ok(status) if status.success() => 0,
+        _ => -1,
+    }
 }
 
 fn limit_section(text: &str, max: usize) -> String {

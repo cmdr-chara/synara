@@ -304,11 +304,20 @@ pub(crate) fn spawn_credential_keepalive() {
                     let _ = tx.send(());
                 });
                 if rx.recv_timeout(std::time::Duration::from_secs(20)).is_err() {
-                    unsafe extern "C" {
-                        fn kill(pid: i32, sig: i32) -> i32;
-                    }
+                    #[cfg(unix)]
                     unsafe {
+                        unsafe extern "C" {
+                            fn kill(pid: i32, sig: i32) -> i32;
+                        }
                         kill(pid as i32, 9);
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        let _ = std::process::Command::new("taskkill")
+                            .args(["/PID", &pid.to_string(), "/F", "/T"])
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .status();
                     }
                     eprintln!("claude keepalive: auth status timed out, killed");
                 }

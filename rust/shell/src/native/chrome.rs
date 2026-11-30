@@ -733,6 +733,10 @@ impl Native {
                             .overflow_hidden()
                             .flex()
                             .flex_col()
+                            // Baseline font size scales with zoom too, so
+                            // text without an explicit size shrinks and grows
+                            // with the rest of the frame contents.
+                            .text_size(px(14.0 * zoom))
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.canvas_selection = Some(frame_id.clone());
                                 cx.notify();
@@ -762,6 +766,60 @@ impl Native {
                                         .child(frame_el),
                                 ),
                         );
+                    }
+                }
+                // Inspector: upstream shows the selected frame's layout in a
+                // side panel; here a compact read-only section under the
+                // canvas while editing interactions land slice by slice.
+                if let Some(sel) = self.canvas_selection.clone() {
+                    for page in arr(&work, "pages") {
+                        for frame in arr(page, "frames") {
+                            if str_at(frame, "id") != sel {
+                                continue;
+                            }
+                            let fx = get(frame, "x").as_f64().unwrap_or(0.0);
+                            let fy = get(frame, "y").as_f64().unwrap_or(0.0);
+                            let fw = get(frame, "width").as_f64().unwrap_or(0.0);
+                            let fh = get(frame, "height").as_f64().unwrap_or(0.0);
+                            let layers = get(frame, "layers");
+                            let node_count = layers
+                                .get("nodes")
+                                .and_then(Value::as_array)
+                                .map(|n| n.len())
+                                .unwrap_or(0);
+                            let row = |label: &str, value: String| {
+                                h_flex()
+                                    .w_full()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(theme.muted_foreground)
+                                            .child(label.to_string()),
+                                    )
+                                    .child(div().text_size(px(11.)).child(value))
+                            };
+                            design_area = design_area.child(
+                                v_flex()
+                                    .w_full()
+                                    .gap_1()
+                                    .mt_2()
+                                    .pt_2()
+                                    .border_t_1()
+                                    .border_color(theme.border)
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(theme.muted_foreground)
+                                            .child("Inspector"),
+                                    )
+                                    .child(row("Frame", str_at(frame, "title").to_string()))
+                                    .child(row("Position", format!("{fx:.0}, {fy:.0}")))
+                                    .child(row("Size", format!("{fw:.0} × {fh:.0}")))
+                                    .child(row("Layers", format!("{node_count}"))),
+                            );
+                        }
                     }
                 }
                 surface = surface.w(px(max_x.max(600.))).h(px(max_y.max(400.)));

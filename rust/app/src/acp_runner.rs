@@ -595,6 +595,18 @@ fn resolve_provider_binary(
     default_binary.to_string()
 }
 
+pub(crate) fn antigravity_binary() -> String {
+    resolve_provider_binary(
+        "agy",
+        &[
+            "SYNARA_ANTIGRAVITY_CLI",
+            "ANTIGRAVITY_BINARY_PATH",
+            "AGY_BINARY_PATH",
+        ],
+        &[".local/bin/agy"],
+    )
+}
+
 fn devin_traits_requested(model_selection: &Value) -> bool {
     model_selection
         .pointer("/options/reasoningEffort")
@@ -842,6 +854,13 @@ fn acp_launch_profile_ex(
         }
     }
     if provider == "antigravity" {
+        if runtime_mode == "auto" {
+            // Native Auto is built around agy's terminal sandbox. The flag is
+            // a no-op on installations where that sandbox is unavailable.
+            args.push("--sandbox".into());
+        } else if runtime_mode == "full-access" {
+            args.push("--dangerously-skip-permissions".into());
+        }
         for dir in additional_dirs {
             args.push("--add-dir".into());
             args.push(dir.clone());
@@ -3557,11 +3576,11 @@ fn resolve_acp_mode(
     } else if provider == "antigravity"
         && matches!(runtime_mode, "approval-required" | "full-access")
     {
-        // Antigravity Default is the only mode that reliably forwards permission
-        // requests to the client. approval-required needs those prompts; full-access
-        // needs them too because Synara — not agy — is the layer that auto-approves
-        // them. Newer agy versions may otherwise start in native Auto and decide
-        // before Synara sees the request.
+        // Keep both supervised modes out of agy's startup Auto default. For
+        // approval-required, Default forwards permission requests to Synara.
+        // For full-access the process also launches with agy's documented
+        // --dangerously-skip-permissions flag, so Default is only the stable
+        // baseline underneath that explicit unrestricted policy.
         acp_mode_matches(&modes, &["default", "request-review"], false)
     } else if supervised {
         // Devin's Smart mode is its native reviewer. Falling back to Accept
@@ -4944,6 +4963,24 @@ mod tests {
 
         let antigravity = acp_launch_profile("antigravity", "approval-required", None).unwrap();
         assert_eq!(antigravity.args, vec!["acp"]);
+
+        let antigravity_auto = acp_launch_profile("antigravity", "auto", None).unwrap();
+        assert!(antigravity_auto.args.iter().any(|arg| arg == "--sandbox"));
+        assert!(
+            !antigravity_auto
+                .args
+                .iter()
+                .any(|arg| arg == "--dangerously-skip-permissions")
+        );
+
+        let antigravity_full = acp_launch_profile("antigravity", "full-access", None).unwrap();
+        assert!(
+            antigravity_full
+                .args
+                .iter()
+                .any(|arg| arg == "--dangerously-skip-permissions")
+        );
+        assert!(!antigravity_full.args.iter().any(|arg| arg == "--sandbox"));
     }
 
     #[test]

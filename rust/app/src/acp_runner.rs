@@ -2379,182 +2379,6 @@ fn acp_prompt_model_usage(usage: &Value, model: &str) -> Option<Value> {
     Some(json!({model: Value::Object(row)}))
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct AntigravityUsageFailure {
-    message: String,
-    code: String,
-    reset_at: Option<String>,
-}
-
-fn antigravity_conversation_db(session_id: &str) -> Option<PathBuf> {
-    if session_id.is_empty()
-        || !session_id
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
-    {
-        return None;
-    }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))?;
-    let gemini = home.join(".gemini");
-    let file = format!("{session_id}.db");
-    let cli_root = gemini.join("antigravity-cli");
-    let candidates = [
-        // agy 1.5.15+ keeps CLI conversations directly below its profile.
-        cli_root.join("conversations").join(&file),
-        // Older ACP runtimes used a nested antigravity-acp store; the standalone
-        // registry server used the same layout directly below ~/.gemini.
-        cli_root
-            .join("antigravity-acp")
-            .join("conversations")
-            .join(&file),
-        gemini
-            .join("antigravity-acp")
-            .join("conversations")
-            .join(&file),
-    ];
-    // Never follow a session-file link: another conversation's error step is
-    // not evidence for this turn. Parent links are the user's own profile
-    // layout; the session database itself must be a regular file.
-    let valid = |path: &PathBuf| match std::fs::symlink_metadata(path) {
-        Ok(meta) => meta.file_type().is_file() && !meta.file_type().is_symlink(),
-        Err(_) => true,
-    };
-    candidates
-        .iter()
-        .find(|path| path.exists() && valid(path))
-        .cloned()
-        .or_else(|| candidates.first().filter(|path| valid(path)).cloned())
-}
-
-fn antigravity_step_index(path: &PathBuf) -> Option<i64> {
-    if !path.exists() {
-        return Some(-1);
-    }
-    let conn =
-        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    conn.execute_batch("PRAGMA busy_timeout = 100;").ok()?;
-    let has_steps: bool = conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='steps')",
-            [],
-            |row| row.get(0),
-        )
-        .ok()?;
-    if !has_steps {
-        return Some(-1);
-    }
-    conn.query_row("SELECT COALESCE(max(idx), -1) FROM steps", [], |row| {
-        row.get(0)
-    })
-    .ok()
-}
-
-fn antigravity_error_text_after(path: &PathBuf, start_index: i64) -> Option<String> {
-    if !path.is_file() {
-        return None;
-    }
-    let conn =
-        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    conn.execute_batch("PRAGMA busy_timeout = 100;").ok()?;
-    let row = conn
-        .query_row(
-            "SELECT step_type, substr(step_payload, 1, 16384) FROM steps \
-             WHERE idx > ?1 ORDER BY idx DESC LIMIT 1",
-            params![start_index],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)),
-        )
-        .ok()?;
-    // CORTEX_STEP_TYPE_ERROR_MESSAGE. Antigravity reports upstream provider
-    // failures as assistant warning text plus end_turn over ACP, so the final
-    // native step is the only trustworthy machine evidence.
-    (row.0 == 17).then(|| String::from_utf8_lossy(&row.1).into_owned())
-}
-
-fn go_duration_ms(text: &str) -> f64 {
-    let part = regex::Regex::new(r"(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|h|m|s)").unwrap();
-    part.captures_iter(text)
-        .filter_map(|capture| {
-            let amount = capture.get(1)?.as_str().parse::<f64>().ok()?;
-            let factor = match capture.get(2)?.as_str() {
-                "ns" => 1e-6,
-                "us" | "µs" | "μs" => 1e-3,
-                "ms" => 1.0,
-                "s" => 1_000.0,
-                "m" => 60_000.0,
-                "h" => 3_600_000.0,
-                _ => 0.0,
-            };
-            Some(amount * factor)
-        })
-        .sum()
-}
-
-fn antigravity_reset_at(text: &str, now_ms: i64) -> Option<String> {
-    let timestamp_re = regex::Regex::new(r"\bquotaResetTimeStamp:([^\s\]]+)").unwrap();
-    if let Some(timestamp) = timestamp_re
-        .captures(text)
-        .and_then(|capture| capture.get(1))
-        .map(|capture| capture.as_str())
-    {
-        if crate::orchestration_engine::iso_ms(timestamp).is_some() {
-            return Some(timestamp.to_string());
-        }
-    }
-    let delay_re = regex::Regex::new(
-        r"(?:\bquotaResetDelay:|\bretryDelay:|\bResets in )((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)",
-    )
-    .unwrap();
-    let delay = delay_re
-        .captures(text)
-        .and_then(|capture| capture.get(1))
-        .map(|capture| capture.as_str())?;
-    let delay_ms = go_duration_ms(delay);
-    (delay_ms > 0.0).then(|| crate::claude_monitor::iso_from_ms(now_ms + delay_ms.round() as i64))
-}
-
-fn antigravity_usage_failure(
-    stop_reason: &str,
-    error_text: Option<&str>,
-    now_ms: i64,
-) -> Option<AntigravityUsageFailure> {
-    if stop_reason == "refusal" {
-        return Some(AntigravityUsageFailure {
-            message: "You have reached your Antigravity quota for this period.".to_string(),
-            code: "QUOTA_EXHAUSTED".to_string(),
-            reset_at: error_text.and_then(|text| antigravity_reset_at(text, now_ms)),
-        });
-    }
-    let text = error_text?;
-    let quota =
-        text.contains("reason:QUOTA_EXHAUSTED") || text.contains("Individual quota reached");
-    let rate_limited = quota
-        || text.contains("RESOURCE_EXHAUSTED")
-        || text.contains("RATE_LIMIT_EXCEEDED")
-        || text.contains("Error 429")
-        || text.contains("(code 429)");
-    if !rate_limited {
-        return None;
-    }
-    let message_re = regex::Regex::new(r"Message: ([\s\S]*?), Status:").unwrap();
-    let message = if quota {
-        "You have reached your Antigravity quota for this period.".to_string()
-    } else {
-        message_re
-            .captures(text)
-            .and_then(|capture| capture.get(1))
-            .map(|capture| capture.as_str().trim().to_string())
-            .filter(|message| !message.is_empty())
-            .unwrap_or_else(|| "Antigravity rate limit reached.".to_string())
-    };
-    Some(AntigravityUsageFailure {
-        message,
-        code: "RESOURCE_EXHAUSTED".to_string(),
-        reset_at: antigravity_reset_at(text, now_ms),
-    })
-}
-
 /// Called after a `thread.turn-start-requested` event is committed for an
 /// ACP-capable provider thread. Spawns the runner thread that drives the session.
 pub fn start_turn(
@@ -3852,7 +3676,6 @@ fn run_turn(
     };
 
     let mut session_id_out = String::new();
-    let mut antigravity_log_baseline: Option<(PathBuf, i64)> = None;
     let mut prompt_response_usage = Value::Null;
     let result = (|| -> Result<String, WsErr> {
         let session_id = if let Some(sid) = reused_session_id.clone() {
@@ -4079,10 +3902,6 @@ fn run_turn(
         prompt_parts.extend(crate::provider_attachments::image_blocks(&attachments)?);
         if prompt_parts.is_empty() {
             return Err(err("turn requires non-empty text or attachments"));
-        }
-        if provider == "antigravity" {
-            antigravity_log_baseline = antigravity_conversation_db(&session_id)
-                .and_then(|path| antigravity_step_index(&path).map(|index| (path, index)));
         }
         let result = rpc.call_streaming(
             "session/prompt",
@@ -4312,22 +4131,6 @@ fn run_turn(
         map.remove(thread_id);
     }
     let cancelled_flag = cancelled.load(Ordering::SeqCst);
-    let antigravity_failure = if provider == "antigravity" {
-        result.as_ref().ok().and_then(|reason| {
-            let error_text = antigravity_log_baseline.as_ref().and_then(|(_, index)| {
-                antigravity_conversation_db(&session_id_out)
-                    .and_then(|path| antigravity_error_text_after(&path, *index))
-            });
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_millis() as i64)
-                .unwrap_or(0);
-            antigravity_usage_failure(reason, error_text.as_deref(), now_ms)
-        })
-    } else {
-        None
-    };
-
     // Park the live process for the next turn when the prompt completed
     // normally: upstream keeps one authenticated agent process per session
     // alive, so the next turn prompts the same session instead of paying
@@ -4391,33 +4194,12 @@ fn run_turn(
     match result {
         Ok(reason) => {
             let interrupted = cancelled_flag || reason == "cancelled";
-            let usage_failure = if interrupted {
-                None
-            } else {
-                antigravity_failure.as_ref()
-            };
             let state = if interrupted {
                 "interrupted"
-            } else if usage_failure.is_some() {
-                "error"
             } else {
                 "completed"
             };
-            let status = if interrupted {
-                "interrupted"
-            } else if usage_failure.is_some() {
-                "error"
-            } else {
-                "ready"
-            };
-            let error_message = usage_failure.map(|failure| {
-                let reset = failure
-                    .reset_at
-                    .as_deref()
-                    .map(|reset_at| format!(" Reset expected at {reset_at}."))
-                    .unwrap_or_default();
-                format!("{} ({}){reset}", failure.message, failure.code)
-            });
+            let status = if interrupted { "interrupted" } else { "ready" };
             crate::claude_runner::write_turn_completed_activity(
                 &conn,
                 thread_id,
@@ -4425,17 +4207,10 @@ fn run_turn(
                 state,
                 provider,
                 activity_usage.as_ref(),
-                error_message.as_deref(),
+                None,
             );
             set_turn_state(&conn, thread_id, &turn_id, state, true)?;
-            set_session(
-                &conn,
-                thread_id,
-                status,
-                Some(""),
-                error_message.as_deref(),
-                None,
-            )?;
+            set_session(&conn, thread_id, status, Some(""), None, None)?;
             session_set_event(
                 &conn,
                 thread_id,
@@ -4445,13 +4220,11 @@ fn run_turn(
                     "providerName": provider,
                     "activeTurnId": null,
                     "runtimeMode": turn_runtime_mode,
-                    "lastError": error_message,
+                    "lastError": null,
                     "updatedAt": iso_now_ms(),
                 }),
             )?;
-            if usage_failure.is_none() {
-                crate::orchestration_engine::continue_queued_turn(thread_id);
-            }
+            crate::orchestration_engine::continue_queued_turn(thread_id);
             Ok(())
         }
         Err(e) => {
@@ -4495,78 +4268,6 @@ fn run_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn antigravity_reset_time_reads_absolute_and_go_durations() {
-        let now = 0;
-        assert_eq!(
-            antigravity_reset_at("quotaResetTimeStamp:2026-11-09T01:05:00.000Z", now).as_deref(),
-            Some("2026-11-09T01:05:00.000Z")
-        );
-        assert_eq!(
-            antigravity_reset_at("retryDelay:42s", now).as_deref(),
-            Some("1970-01-01T00:00:42.000Z")
-        );
-        assert_eq!(
-            antigravity_reset_at(
-                "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 4m42s.",
-                now,
-            )
-            .as_deref(),
-            Some("1970-01-01T00:04:42.000Z")
-        );
-    }
-
-    #[test]
-    fn antigravity_resource_exhaustion_is_usage_limit() {
-        let text = "Error 429, Message: Resource has been exhausted (e.g. check quota)., Status: RESOURCE_EXHAUSTED, Details: [retryDelay:42s]";
-        let failure = antigravity_usage_failure("end_turn", Some(text), 0).unwrap();
-        assert_eq!(
-            failure.message,
-            "Resource has been exhausted (e.g. check quota)."
-        );
-        assert_eq!(
-            failure.reset_at.as_deref(),
-            Some("1970-01-01T00:00:42.000Z")
-        );
-        assert!(
-            antigravity_usage_failure(
-                "end_turn",
-                Some("Error 500, Message: backend failed, Status: INTERNAL"),
-                0,
-            )
-            .is_none()
-        );
-    }
-
-    #[test]
-    fn antigravity_error_step_reads_only_rows_after_baseline() {
-        let path =
-            std::env::temp_dir().join(format!("synara-antigravity-outcome-{}.db", uuid_v4()));
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute(
-                "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
-                [],
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO steps VALUES (0, 15, ?1), (1, 17, ?2)",
-                params![b"planner".as_slice(), b"old quota".as_slice()],
-            )
-            .unwrap();
-            assert_eq!(antigravity_step_index(&path), Some(1));
-            conn.execute(
-                "INSERT INTO steps VALUES (2, 17, ?1)",
-                params![b"Error 429, Message: Resource exhausted, Status: RESOURCE_EXHAUSTED, Details: [retryDelay:42s]".as_slice()],
-            )
-            .unwrap();
-        }
-        let text = antigravity_error_text_after(&path, 1).unwrap();
-        assert!(text.contains("RESOURCE_EXHAUSTED"));
-        assert!(antigravity_error_text_after(&path, 2).is_none());
-        let _ = std::fs::remove_file(path);
-    }
 
     #[test]
     fn acp_prompt_usage_normalizes_antigravity_token_fields() {

@@ -195,12 +195,24 @@ fn put_assets(work: &mut design_canvas::DesignWork, uploads: Vec<Value>) -> Resu
     Ok(())
 }
 
+const CHAT_SELECTION_TTL_MS: u64 = 30 * 60 * 1000;
+
 pub(crate) fn read_chat_selection(thread_id: &str) -> Option<Value> {
-    chat_selections()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(thread_id)
-        .cloned()
+    let mut store = chat_selections().lock().unwrap_or_else(|e| e.into_inner());
+    let selection = store.get(thread_id)?;
+    let updated_at = selection
+        .get("updatedAt")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    if now.saturating_sub(updated_at) > CHAT_SELECTION_TTL_MS {
+        store.remove(thread_id);
+        return None;
+    }
+    Some(selection.clone())
 }
 
 fn chat_selections() -> &'static std::sync::Mutex<std::collections::HashMap<String, Value>> {
@@ -1086,10 +1098,18 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
             if items.len() > 50 {
                 return Err(err("canvas chat selection holds at most 50 items"));
             }
-            chat_selections()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(thread_id.to_string(), payload.clone());
+            let mut store = chat_selections().lock().unwrap_or_else(|e| e.into_inner());
+            if items.is_empty() {
+                store.remove(thread_id);
+            } else {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                let mut entry = payload.clone();
+                entry["updatedAt"] = json!(now);
+                store.insert(thread_id.to_string(), entry);
+            }
             Ok(json!({}))
         }
         "canvas.submitRender" => {

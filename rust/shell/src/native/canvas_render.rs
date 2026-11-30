@@ -1,0 +1,418 @@
+//! Native GPUI rendering of design canvas layer forests. Upstream renders
+//! the frames as real DOM; this port keeps the shell 100% Rust, so the
+//! renderer maps the canvas style subset onto gpui's own flexbox layout —
+//! the same layout primitives CSS flexbox compiles to. Styles outside the
+//! subset (positioning, transforms, shadows beyond a flat color, fonts the
+//! system does not have) are ignored rather than approximated wrongly.
+
+use gpui_kit::gpui::{
+    AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Styled, div, px, rgb, rgba,
+};
+use serde_json::Value;
+use std::collections::HashMap;
+
+/// Parse inline declarations, last one wins — same quote/paren aware rule
+/// as the backend's `declared_styles` (kept as a copy: the shell and the
+/// backend do not share a crate).
+pub fn declared_styles(style: &str) -> Vec<(String, String)> {
+    let mut result: Vec<(String, String)> = Vec::new();
+    let mut index_of: HashMap<String, usize> = HashMap::new();
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut start = 0usize;
+    let chars: Vec<char> = style.chars().collect();
+    macro_rules! take {
+        ($end:expr) => {{
+            let part: String = chars[start..$end].iter().collect();
+            if let Some(colon) = part.find(':') {
+                let property = part[..colon].trim().to_string();
+                let value = part[colon + 1..].trim().to_string();
+                if !property.is_empty() && !value.is_empty() {
+                    let key = if property.starts_with("--") {
+                        property
+                    } else {
+                        property.to_lowercase()
+                    };
+                    if let Some(&i) = index_of.get(&key) {
+                        result[i] = (key, value);
+                    } else {
+                        index_of.insert(key.clone(), result.len());
+                        result.push((key, value));
+                    }
+                }
+            }
+            start = $end + 1;
+        }};
+    }
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if let Some(q) = quote {
+            if c == '\\' {
+                i += 1;
+            } else if c == q {
+                quote = None;
+            }
+        } else if c == '"' || c == '\'' {
+            quote = Some(c);
+        } else if c == '(' {
+            depth += 1;
+        } else if c == ')' {
+            depth = depth.max(1) - 1;
+        } else if c == ';' && depth == 0 {
+            take!(i);
+        }
+        i += 1;
+    }
+    take!(chars.len());
+    result
+}
+
+pub fn parse_color(value: &str) -> Option<Hsla> {
+    let v = value.trim();
+    if let Some(hex) = v.strip_prefix('#') {
+        let hex = hex.trim();
+        let expand = |s: &str| -> String { s.chars().flat_map(|c| [c, c]).collect() };
+        let full = match hex.len() {
+            3 => expand(hex),
+            4 => expand(hex),
+            6 | 8 => hex.to_string(),
+            _ => return None,
+        };
+        let r = u32::from_str_radix(full.get(0..2)?, 16).ok()?;
+        let g = u32::from_str_radix(full.get(2..4)?, 16).ok()?;
+        let b = u32::from_str_radix(full.get(4..6)?, 16).ok()?;
+        let a = if full.len() == 8 {
+            u32::from_str_radix(full.get(6..8)?, 16).ok()?
+        } else {
+            255
+        };
+        return Some(rgba((r << 24) | (g << 16) | (b << 8) | a).into());
+    }
+    if v.starts_with("rgb") {
+        let inner = v[v.find('(')? + 1..v.rfind(')')?].to_string();
+        let parts: Vec<f32> = inner
+            .split(|c| c == ',' || c == ' ' || c == '/')
+            .filter(|s| !s.trim().is_empty())
+            .filter_map(|s| s.trim_end_matches('%').parse::<f32>().ok())
+            .collect();
+        if parts.len() >= 3 {
+            let scale = |x: f32| -> u32 { (x.clamp(0.0, 255.0)) as u32 };
+            let a = if parts.len() > 3 {
+                (parts[3].clamp(0.0, 1.0) * 255.0) as u32
+            } else {
+                255
+            };
+            return Some(
+                rgba((scale(parts[0]) << 24) | (scale(parts[1]) << 16) | (scale(parts[2]) << 8) | a)
+                    .into(),
+            );
+        }
+    }
+    match v {
+        "white" => Some(rgb(0xffffff).into()),
+        "black" => Some(rgb(0x000000).into()),
+        "red" => Some(rgb(0xff0000).into()),
+        "green" => Some(rgb(0x008000).into()),
+        "blue" => Some(rgb(0x0000ff).into()),
+        "transparent" => Some(rgba(0).into()),
+        _ => None,
+    }
+}
+
+pub fn parse_length(value: &str) -> Option<f32> {
+    let v = value.trim();
+    if let Some(pxv) = v.strip_suffix("px") {
+        return pxv.trim().parse().ok();
+    }
+    v.parse().ok()
+}
+
+/// A parsed style subset ready for gpui mapping.
+#[derive(Clone, Debug, Default)]
+pub struct FrameStyle {
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub padding: [Option<f32>; 4],
+    pub margin: [Option<f32>; 4],
+    pub background: Option<Hsla>,
+    pub color: Option<Hsla>,
+    pub font_size: Option<f32>,
+    pub font_weight: Option<FontWeight>,
+    pub border_radius: Option<f32>,
+    pub border_color: Option<Hsla>,
+    pub border_width: Option<f32>,
+    pub flex_direction_row: bool,
+    pub gap: Option<f32>,
+    pub justify_center: bool,
+    pub align_center: bool,
+    pub text_center: bool,
+    pub display_none: bool,
+    pub flex_grow: bool,
+    pub opacity: Option<f32>,
+}
+
+fn edges4(value: &str) -> [Option<f32>; 4] {
+    let parts: Vec<Option<f32>> = value.split_whitespace().map(parse_length).collect();
+    match parts.len() {
+        1 => [parts[0], parts[0], parts[0], parts[0]],
+        2 => [parts[0], parts[1], parts[0], parts[1]],
+        3 => [parts[0], parts[1], parts[2], parts[1]],
+        4 => [parts[0], parts[1], parts[2], parts[3]],
+        _ => [None, None, None, None],
+    }
+}
+
+pub fn parse_frame_style(style: &str) -> FrameStyle {
+    let mut out = FrameStyle::default();
+    for (prop, value) in declared_styles(style) {
+        match prop.as_str() {
+            "width" => out.width = parse_length(&value),
+            "height" => out.height = parse_length(&value),
+            "padding" => out.padding = edges4(&value),
+            "margin" => out.margin = edges4(&value),
+            "padding-top" => out.padding[0] = parse_length(&value),
+            "padding-right" => out.padding[1] = parse_length(&value),
+            "padding-bottom" => out.padding[2] = parse_length(&value),
+            "padding-left" => out.padding[3] = parse_length(&value),
+            "margin-top" => out.margin[0] = parse_length(&value),
+            "margin-right" => out.margin[1] = parse_length(&value),
+            "margin-bottom" => out.margin[2] = parse_length(&value),
+            "margin-left" => out.margin[3] = parse_length(&value),
+            "background" | "background-color" => {
+                out.background = out.background.or(parse_color(&value))
+            }
+            "color" => out.color = parse_color(&value),
+            "font-size" => out.font_size = parse_length(&value),
+            "font-weight" => {
+                out.font_weight = match value.as_str() {
+                    "bold" | "600" | "700" | "800" | "900" => Some(FontWeight::BOLD),
+                    "500" => Some(FontWeight::MEDIUM),
+                    "300" => Some(FontWeight::LIGHT),
+                    _ => Some(FontWeight::NORMAL),
+                }
+            }
+            "border-radius" => out.border_radius = parse_length(&value),
+            "border-color" => out.border_color = parse_color(&value),
+            "border-width" => out.border_width = parse_length(&value),
+            "border" => {
+                for part in value.split_whitespace() {
+                    if let Some(l) = parse_length(part) {
+                        out.border_width = Some(l);
+                    } else if let Some(c) = parse_color(part) {
+                        out.border_color = Some(c);
+                    }
+                }
+            }
+            "flex-direction" => out.flex_direction_row = value.starts_with("row"),
+            "gap" => out.gap = parse_length(&value),
+            "justify-content" => out.justify_center = value == "center",
+            "align-items" => out.align_center = value == "center",
+            "text-align" => out.text_center = value == "center",
+            "display" => out.display_none = value == "none",
+            "flex" | "flex-grow" => out.flex_grow = value != "0",
+            "opacity" => out.opacity = value.parse().ok(),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Render one frame's layer forest (upstream JSON shape) into gpui
+/// elements. Unknown/unsupported pieces degrade to their children.
+pub fn render_layers(layers: &Value) -> Vec<AnyElement> {
+    let roots = layers
+        .get("roots")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let nodes: HashMap<String, Value> = layers
+        .get("nodes")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|n| {
+            let key = n
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            key.map(|k| (k, n))
+        })
+        .collect();
+    roots
+        .iter()
+        .filter_map(|r| r.as_str())
+        .filter_map(|id| render_node(&nodes, id, 0))
+        .collect()
+}
+
+fn render_node(nodes: &HashMap<String, Value>, id: &str, depth: usize) -> Option<AnyElement> {
+    if depth > 32 {
+        return None;
+    }
+    let node = nodes.get(id)?;
+    match node.get("type").and_then(Value::as_str)? {
+        "text" => {
+            let text = node.get("text").and_then(Value::as_str).unwrap_or("");
+            Some(div().child(text.to_string()).into_any_element())
+        }
+        "element" => {
+            let attrs = node.get("attributes").cloned().unwrap_or(Value::Null);
+            let style = attrs
+                .get("style")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let parsed = parse_frame_style(style);
+            if parsed.display_none {
+                return None;
+            }
+            let children = node
+                .get("children")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let mut el = div().flex();
+            if !parsed.flex_direction_row {
+                el = el.flex_col();
+            }
+            if let Some(w) = parsed.width {
+                el = el.w(px(w));
+            }
+            if let Some(h) = parsed.height {
+                el = el.h(px(h));
+            }
+            if parsed.flex_grow {
+                el = el.flex_grow(1.0);
+            }
+            if let Some(bg) = parsed.background {
+                el = el.bg(bg);
+            }
+            if let Some(c) = parsed.color {
+                el = el.text_color(c);
+            }
+            if let Some(fs) = parsed.font_size {
+                el = el.text_size(px(fs));
+            }
+            if let Some(fw) = parsed.font_weight {
+                el = el.font_weight(fw);
+            }
+            if let Some(br) = parsed.border_radius {
+                el = el.rounded(px(br));
+            }
+            if let Some(bw) = parsed.border_width {
+                el = el.border(px(bw));
+            }
+            if let Some(bc) = parsed.border_color {
+                el = el.border_color(bc);
+            }
+            if let Some(g) = parsed.gap {
+                el = el.gap(px(g));
+            }
+            if let Some(o) = parsed.opacity {
+                el = el.opacity(o);
+            }
+            if parsed.justify_center {
+                el = el.justify_center();
+            }
+            if parsed.align_center {
+                el = el.items_center();
+            }
+            if parsed.text_center {
+                el = el.text_center();
+            }
+            let [t, r, b, l] = parsed.padding;
+            if let Some(v) = t {
+                el = el.pt(px(v));
+            }
+            if let Some(v) = r {
+                el = el.pr(px(v));
+            }
+            if let Some(v) = b {
+                el = el.pb(px(v));
+            }
+            if let Some(v) = l {
+                el = el.pl(px(v));
+            }
+            let [t, r, b, l] = parsed.margin;
+            if let Some(v) = t {
+                el = el.mt(px(v));
+            }
+            if let Some(v) = r {
+                el = el.mr(px(v));
+            }
+            if let Some(v) = b {
+                el = el.mb(px(v));
+            }
+            if let Some(v) = l {
+                el = el.ml(px(v));
+            }
+            for child in children {
+                if let Some(cid) = child.as_str() {
+                    if let Some(rendered) = render_node(nodes, cid, depth + 1) {
+                        el = el.child(rendered);
+                    }
+                }
+            }
+            Some(el.into_any_element())
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn declared_styles_respects_quotes() {
+        let decls = declared_styles("color: red; content: \"a;b\"");
+        assert_eq!(decls.len(), 2);
+        assert_eq!(decls[1].1, "\"a;b\"");
+    }
+
+    #[test]
+    fn parse_hex_colors() {
+        assert!(parse_color("#fff").is_some());
+        assert!(parse_color("#11223344").is_some());
+        assert!(parse_color("#xyz").is_none());
+    }
+
+    #[test]
+    fn edges4_one_value_fills_all() {
+        let e = edges4("8px");
+        assert_eq!(e, [Some(8.0), Some(8.0), Some(8.0), Some(8.0)]);
+    }
+
+    #[test]
+    fn edges4_two_values_split_axes() {
+        let e = edges4("8px 4px");
+        assert_eq!(e, [Some(8.0), Some(4.0), Some(8.0), Some(4.0)]);
+    }
+
+    #[test]
+    fn frame_style_maps_flex_subset() {
+        let parsed = parse_frame_style(
+            "display: flex; flex-direction: row; gap: 8px; padding: 12px; background-color: #fff; border-radius: 6px; font-weight: 700",
+        );
+        assert!(parsed.flex_direction_row);
+        assert_eq!(parsed.gap, Some(8.0));
+        assert_eq!(parsed.padding[0], Some(12.0));
+        assert!(parsed.background.is_some());
+        assert_eq!(parsed.border_radius, Some(6.0));
+        assert_eq!(parsed.font_weight, Some(FontWeight::BOLD));
+    }
+
+    #[test]
+    fn render_minimal_forest_does_not_panic() {
+        let layers = serde_json::json!({
+            "roots": ["a"],
+            "nodes": [
+                {"type": "element", "id": "a", "tag": "div", "attributes": {"style": "width: 100px; padding: 4px"}, "children": ["b"]},
+                {"type": "text", "id": "b", "text": "hello"},
+            ],
+        });
+        let rendered = render_layers(&layers);
+        assert_eq!(rendered.len(), 1);
+    }
+}

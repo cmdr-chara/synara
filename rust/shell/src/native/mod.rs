@@ -2,6 +2,7 @@
 //! composer, fed by rust/app's native WS-RPC (getShellSnapshot /
 //! getThreadDetailSnapshot / dispatchCommand relayed upstream).
 
+mod canvas_render;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 

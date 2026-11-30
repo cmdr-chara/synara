@@ -713,20 +713,35 @@ impl Native {
                         max_x = max_x.max((fx + fw) * zoom + 80.0);
                         max_y = max_y.max((fy + fh) * zoom + 80.0);
                         let layers = get(frame, "layers").clone();
+                        let frame_id = str_at(frame, "id").to_string();
+                        let selected = self.canvas_selection.as_deref() == Some(frame_id.as_str());
                         let mut frame_el = div()
+                            .id(gpui::ElementId::Name(
+                                format!("design-frame-{frame_id}").into(),
+                            ))
+                            .cursor_pointer()
                             .w(px(fw * zoom))
                             .h(px(fh * zoom))
                             .bg(gpui::white())
                             .rounded(px(8.))
                             .border_1()
-                            .border_color(theme.border)
+                            .border_color(if selected {
+                                gpui::blue().into()
+                            } else {
+                                theme.border
+                            })
                             .overflow_hidden()
                             .flex()
-                            .flex_col();
-                        for element in super::canvas_render::render_layers_with_assets(
+                            .flex_col()
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.canvas_selection = Some(frame_id.clone());
+                                cx.notify();
+                            }));
+                        for element in super::canvas_render::render_layers_scaled(
                             &layers,
                             &arr(&work, "assets"),
                             Some(&self.md_images),
+                            zoom,
                         ) {
                             frame_el = frame_el.child(element);
                         }

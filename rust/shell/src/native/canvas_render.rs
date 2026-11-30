@@ -167,6 +167,26 @@ fn edges4(value: &str) -> [Option<f32>; 4] {
     }
 }
 
+impl FrameStyle {
+    /// Multiply every length measurement — canvas zoom scales the whole
+    /// rendered tree uniformly, text included through inherited font sizes.
+    pub fn scaled(mut self, scale: f32) -> FrameStyle {
+        if (scale - 1.0).abs() < f32::EPSILON {
+            return self;
+        }
+        let m = |v: Option<f32>| v.map(|x| x * scale);
+        self.width = m(self.width);
+        self.height = m(self.height);
+        self.padding = self.padding.map(m);
+        self.margin = self.margin.map(m);
+        self.font_size = m(self.font_size);
+        self.border_radius = m(self.border_radius);
+        self.border_width = m(self.border_width);
+        self.gap = m(self.gap);
+        self
+    }
+}
+
 pub fn parse_frame_style(style: &str) -> FrameStyle {
     let mut out = FrameStyle::default();
     for (prop, value) in declared_styles(style) {
@@ -249,9 +269,23 @@ pub fn render_layers_with_assets(
         >,
     >,
 ) -> Vec<AnyElement> {
-    let _ = assets;
-    let _ = images;
-    render_layers_inner(layers, assets, images)
+    render_layers_scaled(layers, assets, images, 1.0)
+}
+
+/// Zoom-aware rendering: every measurement in the layer styles is
+/// multiplied by `scale` so the canvas viewport zoom actually scales the
+/// frame contents instead of only the frame box.
+pub fn render_layers_scaled(
+    layers: &Value,
+    assets: &[Value],
+    images: Option<
+        &std::sync::Arc<
+            std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<RenderImage>>>,
+        >,
+    >,
+    scale: f32,
+) -> Vec<AnyElement> {
+    render_layers_inner(layers, assets, images, scale)
 }
 
 fn render_layers_inner(
@@ -262,6 +296,7 @@ fn render_layers_inner(
             std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<RenderImage>>>,
         >,
     >,
+    scale: f32,
 ) -> Vec<AnyElement> {
     let roots = layers
         .get("roots")
@@ -282,7 +317,18 @@ fn render_layers_inner(
     roots
         .iter()
         .filter_map(|r| r.as_str())
-        .filter_map(|id| render_node(&nodes, id, 0, &RenderCtx { assets, images }))
+        .filter_map(|id| {
+            render_node(
+                &nodes,
+                id,
+                0,
+                &RenderCtx {
+                    assets,
+                    images,
+                    scale,
+                },
+            )
+        })
         .collect()
 }
 
@@ -293,6 +339,7 @@ struct RenderCtx<'a> {
             std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<RenderImage>>>,
         >,
     >,
+    scale: f32,
 }
 
 fn render_node(
@@ -313,7 +360,7 @@ fn render_node(
         "element" => {
             let attrs = node.get("attributes").cloned().unwrap_or(Value::Null);
             let style = attrs.get("style").and_then(Value::as_str).unwrap_or("");
-            let parsed = parse_frame_style(style);
+            let parsed = parse_frame_style(style).scaled(rcx.scale);
             if parsed.display_none {
                 return None;
             }

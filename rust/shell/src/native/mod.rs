@@ -1529,6 +1529,7 @@ pub struct Native {
     pub(super) canvas_works: Vec<Value>,
     pub(super) canvas_open: Option<Value>,
     pub(super) canvas_zoom: f32,
+    pub(super) canvas_selection: Option<String>,
     pub(super) canvas_loading: bool,
     view_terminal: bool,
     /// Browser panel: embedded webview for dev-server preview.
@@ -3606,6 +3607,7 @@ impl Native {
                 canvas_works: Vec::new(),
                 canvas_open: None,
                 canvas_zoom: 1.0,
+                canvas_selection: None,
                 canvas_loading: false,
                 view_terminal: false,
                 view_browser: false,

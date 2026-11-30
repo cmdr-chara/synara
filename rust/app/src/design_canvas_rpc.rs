@@ -64,6 +64,10 @@ fn gate() -> Result<(), WsErr> {
     }
 }
 
+pub(crate) fn png_dimensions_pub(bytes: &[u8]) -> Option<(u32, u32)> {
+    png_dimensions(bytes)
+}
+
 fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.len() < 24 || &bytes[0..8] != b"\x89PNG\r\n\x1a\n" {
         return None;
@@ -189,6 +193,14 @@ fn put_assets(work: &mut design_canvas::DesignWork, uploads: Vec<Value>) -> Resu
         }
     }
     Ok(())
+}
+
+pub(crate) fn read_chat_selection(thread_id: &str) -> Option<Value> {
+    chat_selections()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(thread_id)
+        .cloned()
 }
 
 fn chat_selections() -> &'static std::sync::Mutex<std::collections::HashMap<String, Value>> {

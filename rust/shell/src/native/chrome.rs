@@ -348,7 +348,7 @@ impl Native {
                         "running" => "running".to_string(),
                         "finished" => "finished".to_string(),
                         "failed" => match t.exit_code {
-                            Some(c) => format!("failed · exit {c}"),
+                            Some(c) => crate::i18n::t_with("chat:failedExit", &[("value0", c)]),
                             None => "failed".to_string(),
                         },
                         "stopped" => "stopped".to_string(),
@@ -1797,7 +1797,7 @@ impl Native {
                             parts.push(format!("{created} created"));
                         }
                         if updated > 0 {
-                            parts.push(format!("{updated} updated"));
+                            parts.push(crate::i18n::t_with("common:updated2", &[("value0", updated)]));
                         }
                         let summary = if parts.is_empty() {
                             "Canvas changes".to_string()

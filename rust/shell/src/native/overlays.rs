@@ -4209,7 +4209,7 @@ impl Native {
                 let f0 = arr(entry, "features").first();
                 let title = f0
                     .map(|f| str_at(f, "title").to_string())
-                    .unwrap_or_else(|| format!("What's new in v{APP_VERSION}"));
+                    .unwrap_or_else(|| crate::i18n::t_with("common:whatSNewInV", &[("value0", APP_VERSION)]));
                 let desc = f0.map(|f| str_at(f, "description").to_string());
                 wn_pop_overlay = wn_pop_overlay.child(
                     v_flex()
@@ -4524,7 +4524,7 @@ impl Native {
                                                 div()
                                                     .text_base()
                                                     .font_weight(FontWeight::SEMIBOLD)
-                                                    .child(format!("Version {ver}")),
+                                                    .child(crate::i18n::t_with("workspace:version", &[("value0", ver)])),
                                             )
                                             .child(
                                                 div()

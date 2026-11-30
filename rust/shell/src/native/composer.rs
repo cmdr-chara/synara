@@ -1574,7 +1574,7 @@ impl Native {
                 .map(|verb| format!("{} {}", verb, activity_noun(verb, counts[verb])))
                 .collect();
             if parts.is_empty() {
-                return format!("{} actions", activities.len());
+                return crate::i18n::t_with("settings:connectorActions", &[("name", activities.len())]);
             }
             let mut out = parts.join(", ");
             if let Some(pos) = out.find(char::is_alphabetic) {
@@ -1601,7 +1601,7 @@ impl Native {
                 "running" => "running".to_string(),
                 "finished" => "finished".to_string(),
                 "failed" => match t.exit_code {
-                    Some(c) => format!("failed · exit {c}"),
+                    Some(c) => crate::i18n::t_with("chat:failedExit", &[("value0", c)]),
                     None => "failed".to_string(),
                 },
                 "stopped" => "stopped".to_string(),

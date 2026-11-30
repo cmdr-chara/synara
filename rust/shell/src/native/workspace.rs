@@ -2292,7 +2292,7 @@ impl Native {
                 if failed_turns > 0.0 {
                     parts.push(txt(", and ".into()));
                     parts.push(stg_t(
-                        format!("{} failed", plural(failed_turns, "turn", "turns")),
+                        crate::i18n::t_with("chat:failed", &[("value0", plural(failed_turns, "turn", "turns"))]),
                         "bad",
                     ));
                 }
@@ -2310,7 +2310,7 @@ impl Native {
                         "Nothing ran yet today. Yesterday your agents used ".into()
                     ));
                 }
-                parts.push(stg(format!("{} tokens", fmt_compact(prev_tokens))));
+                parts.push(stg(crate::i18n::t_with("chat:tokens3", &[("count", fmt_compact(prev_tokens))])));
                 if let Some(bm) = prev_models.first() {
                     parts.push(txt(", mostly with ".into()));
                     parts.push(stg(str_at(bm, "model").to_string()));
@@ -2667,7 +2667,7 @@ impl Native {
                                 div()
                                     .text_size(px(19.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(format!("{} tokens", fmt_compact(tokens))),
+                                    .child(crate::i18n::t_with("chat:tokens3", &[("count", fmt_compact(tokens))])),
                             )
                             .child(
                                 div()
@@ -2686,7 +2686,7 @@ impl Native {
             }
             if work_ms >= 1_000.0 {
                 let (detail, tone) = if failed_turns > 0.0 {
-                    (format!("{} failed", failed_turns as i64), "bad")
+                    (crate::i18n::t_with("chat:failed", &[("value0", failed_turns as i64)]), "bad")
                 } else if let Some(b) = busiest {
                     (format!("Mostly {}", b.to_lowercase()), "")
                 } else {
@@ -2784,7 +2784,7 @@ impl Native {
                                         div()
                                             .text_size(px(19.))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .child(format!("{} tokens", fmt_compact(prev_tokens))),
+                                            .child(crate::i18n::t_with("chat:tokens3", &[("count", fmt_compact(prev_tokens))])),
                                     ),
                             )
                             .child(
@@ -3096,12 +3096,12 @@ impl Native {
             };
             let (title, desc) = if n == 1 {
                 (
-                    format!("{pname} update available"),
-                    format!("{pname} has a newer version available."),
+                    crate::i18n::t_with("common:updateAvailable", &[("value0", pname)]),
+                    crate::i18n::t_with("common:hasANewerVersionAvailable", &[("value0", pname)]),
                 )
             } else {
                 (
-                    format!("{n} provider updates available"),
+                    crate::i18n::t_with("common:providerUpdatesAvailable", &[("value0", n)]),
                     format!(
                         "{pname} and {} more provider{} have newer versions available.",
                         n - 1,
@@ -5058,9 +5058,9 @@ impl Native {
                             let m = str_at(&st, "message").to_string();
                             if m.is_empty() {
                                 if is_err {
-                                    format!("{label} provider is unavailable.")
+                                    crate::i18n::t_with("chat:providerIsUnavailable", &[("value0", &label)])
                                 } else {
-                                    format!("{label} provider has limited availability.")
+                                    crate::i18n::t_with("chat:providerHasLimitedAvailability", &[("value0", &label)])
                                 }
                             } else {
                                 m

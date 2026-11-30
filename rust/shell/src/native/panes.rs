@@ -1815,13 +1815,13 @@ impl Native {
                                 ))
                                 .child(stat(
                                     num("currentStreak")
-                                        .map(|s| format!("{s} days"))
+                                        .map(|s| crate::i18n::t_with("common:days", &[("amount", s)]))
                                         .unwrap_or_else(|| "0 days".into()),
                                     "Current streak",
                                 ))
                                 .child(stat(
                                     num("longestStreak")
-                                        .map(|s| format!("{s} days"))
+                                        .map(|s| crate::i18n::t_with("common:days", &[("amount", s)]))
                                         .unwrap_or_else(|| "0 days".into()),
                                     "Longest streak",
                                 )),
@@ -2165,7 +2165,7 @@ impl Native {
                         let current = fmt_ver(str_at(p, "version"));
                         let advisory = get(p, "versionAdvisory");
                         let update_label = if !update_checks {
-                            current.map(|v| format!("Current {v}"))
+                            current.map(|v| crate::i18n::t_with("settings:current", &[("value0", v)]))
                         } else {
                             match str_at(get(p, "updateState"), "status") {
                                 "queued" => Some(crate::i18n::t_text("Update queued")),
@@ -2189,7 +2189,7 @@ impl Native {
                                             )),
                                         }
                                     } else {
-                                        current.map(|v| format!("Current {v}"))
+                                        current.map(|v| crate::i18n::t_with("settings:current", &[("value0", v)]))
                                     }
                                 }
                             }
@@ -2483,7 +2483,7 @@ impl Native {
                                     .items_center()
                                     .justify_between()
                                     .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:skills_synaraSkillsFolder")))
-                                    .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{} of {} skills enabled", skills.len(), skills.len()))),
+                                    .child(div().text_xs().text_color(theme.muted_foreground).child(crate::i18n::t_with("settings:skillsEnabledOf_other", &[("enabled", skills.len()), ("total", skills.len())]))),
                             )
                             .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:skillsPlacedHereAreAvailableOnEveryProviderWhen")))
                             .child(div().w_full().text_xs().text_color(theme.muted_foreground).child("~/.synara/skills"))
@@ -2807,7 +2807,7 @@ impl Native {
                     } else {
                         body_text(match str_at(s, "detail") {
                             "" => match sign_in_cmd(&pid) {
-                                Some(c) => format!("Sign in with `{c}` to see usage."),
+                                Some(c) => crate::i18n::t_with("settings:usageSignInCommand", &[("command", c)]),
                                 None => crate::i18n::t_text("Sign in with the provider CLI to see usage."),
                             },
                             d => d.to_string(),
@@ -4527,10 +4527,10 @@ impl Native {
                     let mode = ["system", "light", "dark"][self.appearance_mode.min(2) as usize];
                     let variant = if dark { "dark" } else { "light" };
                     let desc: String = match (dark == resolved_dark, mode == "system") {
-                        (true, true) => format!("System is currently using this {variant} slot."),
+                        (true, true) => crate::i18n::t_with("common:systemIsCurrentlyUsingThisSlot", &[("value0", variant)]),
                         (true, false) => crate::i18n::t_text("This is the active theme right now."),
-                        (false, true) => format!("Used when your system switches to {variant}."),
-                        (false, false) => format!("Inactive while the app is locked to {mode}."),
+                        (false, true) => crate::i18n::t_with("common:usedWhenYourSystemSwitchesTo", &[("value0", variant)]),
+                        (false, false) => crate::i18n::t_with("common:inactiveWhileTheAppIsLockedTo", &[("value0", mode)]),
                     };
                     // Stored pack overrides win over the built-in swatches.
                     let pk = self
@@ -6157,7 +6157,7 @@ impl Native {
                             .child(if n == 1 {
                                 "1 project repository was unavailable. Healthy repositories are still shown.".to_string()
                             } else {
-                                format!("{n} project repositories were unavailable. Healthy repositories are still shown.")
+                                crate::i18n::t_with("git:projectRepositoriesUnavailableHealthyRepositoriesAreStillShown_other", &[("count", n)])
                             }),
                     )
                     .when(!first.is_empty(), |d| {

@@ -168,10 +168,10 @@ pub fn t(key: &str) -> String {
 }
 
 /// Translate with `{{var}}` interpolation pairs.
-pub fn t_with(key: &str, vars: &[(&str, &str)]) -> String {
+pub fn t_with<K: AsRef<str>, V: std::fmt::Display>(key: &str, vars: &[(K, V)]) -> String {
     let mut out = t(key);
     for (name, value) in vars {
-        out = out.replace(&format!("{{{{{name}}}}}", ), value);
+        out = out.replace(&format!("{{{{{}}}}}", name.as_ref()), &value.to_string());
     }
     out
 }

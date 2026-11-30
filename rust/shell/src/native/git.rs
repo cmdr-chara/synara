@@ -1638,7 +1638,7 @@ impl Native {
             let (title, desc, confirm_label) = if kind == "close" {
                 (
                     crate::i18n::t_text("Close pull request"),
-                    format!("This will close #{num} without merging it."),
+                    crate::i18n::t_with("git:thisWillCloseWithoutMergingIt", &[("value0", num)]),
                     "Close pull request",
                 )
             } else {

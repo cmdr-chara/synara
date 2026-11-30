@@ -69,13 +69,13 @@ impl Native {
             "interval" => {
                 let s = schedule["everySeconds"].as_i64().unwrap_or(0);
                 if s % 60 == 0 && s >= 60 {
-                    format!("Every {} min", s / 60)
+                    crate::i18n::t_with("automation:everyMin", &[("amount", s / 60)])
                 } else {
-                    format!("Every {}s", s)
+                    crate::i18n::t_with("automation:everyS", &[("amount", s)])
                 }
             }
-            "daily" => format!("Daily at {time}"),
-            "weekdays" => format!("Weekdays at {time}"),
+            "daily" => crate::i18n::t_with("automation:schedule_dailyAt", &[("time", time)]),
+            "weekdays" => crate::i18n::t_with("automation:schedule_weekdaysAt", &[("time", time)]),
             "weekly" => {
                 let d = schedule["dayOfWeek"].as_i64().unwrap_or(0).clamp(0, 6) as usize;
                 format!("Weekly {} at {}", AUTOM_DAYS[d], time)

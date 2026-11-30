@@ -6,7 +6,8 @@
 //! system does not have) are ignored rather than approximated wrongly.
 
 use gpui_kit::gpui::{
-    AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Styled, div, px, rgb, rgba,
+    div, img, px, rgb, rgba, AnyElement, FontWeight, Hsla, ImageSource, IntoElement, ParentElement,
+    RenderImage, Styled,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -104,8 +105,10 @@ pub fn parse_color(value: &str) -> Option<Hsla> {
                 255
             };
             return Some(
-                rgba((scale(parts[0]) << 24) | (scale(parts[1]) << 16) | (scale(parts[2]) << 8) | a)
-                    .into(),
+                rgba(
+                    (scale(parts[0]) << 24) | (scale(parts[1]) << 16) | (scale(parts[2]) << 8) | a,
+                )
+                .into(),
             );
         }
     }
@@ -221,6 +224,35 @@ pub fn parse_frame_style(style: &str) -> FrameStyle {
 /// Render one frame's layer forest (upstream JSON shape) into gpui
 /// elements. Unknown/unsupported pieces degrade to their children.
 pub fn render_layers(layers: &Value) -> Vec<AnyElement> {
+    render_layers_with_assets(layers, &[], None)
+}
+
+/// Render with asset resolution: `img` layers whose src is `synara-asset:<id>`
+/// resolve through the work's asset metadata to the HTTP asset URL, and draw
+/// the cached image when the prefetch has landed.
+pub fn render_layers_with_assets(
+    layers: &Value,
+    assets: &[Value],
+    images: Option<
+        &std::sync::Arc<
+            std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<RenderImage>>>,
+        >,
+    >,
+) -> Vec<AnyElement> {
+    let _ = assets;
+    let _ = images;
+    render_layers_inner(layers, assets, images)
+}
+
+fn render_layers_inner(
+    layers: &Value,
+    assets: &[Value],
+    images: Option<
+        &std::sync::Arc<
+            std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<RenderImage>>>,
+        >,
+    >,
+) -> Vec<AnyElement> {
     let roots = layers
         .get("roots")
         .and_then(Value::as_array)
@@ -233,21 +265,32 @@ pub fn render_layers(layers: &Value) -> Vec<AnyElement> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|n| {
-            let key = n
-                .get("id")
-                .and_then(Value::as_str)
-                .map(str::to_string);
+            let key = n.get("id").and_then(Value::as_str).map(str::to_string);
             key.map(|k| (k, n))
         })
         .collect();
     roots
         .iter()
         .filter_map(|r| r.as_str())
-        .filter_map(|id| render_node(&nodes, id, 0))
+        .filter_map(|id| render_node(&nodes, id, 0, &RenderCtx { assets, images }))
         .collect()
 }
 
-fn render_node(nodes: &HashMap<String, Value>, id: &str, depth: usize) -> Option<AnyElement> {
+struct RenderCtx<'a> {
+    assets: &'a [Value],
+    images: Option<
+        &'a std::sync::Arc<
+            std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<RenderImage>>>,
+        >,
+    >,
+}
+
+fn render_node(
+    nodes: &HashMap<String, Value>,
+    id: &str,
+    depth: usize,
+    rcx: &RenderCtx,
+) -> Option<AnyElement> {
     if depth > 32 {
         return None;
     }
@@ -259,13 +302,57 @@ fn render_node(nodes: &HashMap<String, Value>, id: &str, depth: usize) -> Option
         }
         "element" => {
             let attrs = node.get("attributes").cloned().unwrap_or(Value::Null);
-            let style = attrs
-                .get("style")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            let style = attrs.get("style").and_then(Value::as_str).unwrap_or("");
             let parsed = parse_frame_style(style);
             if parsed.display_none {
                 return None;
+            }
+            // Image layers: resolve synara-asset: ids to cached bitmaps.
+            let tag = node.get("tag").and_then(Value::as_str).unwrap_or("");
+            if tag == "img" {
+                let src_attr = attrs.get("src").and_then(Value::as_str).unwrap_or("");
+                if let Some(asset_id) = src_attr.strip_prefix("synara-asset:") {
+                    let sha = rcx
+                        .assets
+                        .iter()
+                        .find(|a| a.get("id").and_then(Value::as_str) == Some(asset_id))
+                        .and_then(|a| a.get("sha256"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    if let Some(sha) = sha {
+                        if let Some(base) = crate::ws_client::BACKEND_BASE.get() {
+                            let url = format!("{base}/api/canvas-asset/{sha}");
+                            let cached = rcx
+                                .images
+                                .and_then(|cache| cache.lock().unwrap().get(&url).cloned());
+                            if let Some(render) = cached {
+                                let img_el = img(ImageSource::Render(render));
+                                let mut container = div().flex();
+                                if let Some(w) = parsed.width {
+                                    container = container.w(px(w));
+                                }
+                                if let Some(h) = parsed.height {
+                                    container = container.h(px(h));
+                                }
+                                return Some(container.child(img_el).into_any_element());
+                            }
+                            // Not yet loaded: sized placeholder; the prefetch
+                            // machinery re-renders when the bytes land.
+                            let mut ph = div().bg(Hsla::from(rgba(0x88888822)));
+                            if let Some(w) = parsed.width {
+                                ph = ph.w(px(w));
+                            } else {
+                                ph = ph.w_full();
+                            }
+                            if let Some(h) = parsed.height {
+                                ph = ph.h(px(h));
+                            } else {
+                                ph = ph.h(px(80.));
+                            }
+                            return Some(ph.into_any_element());
+                        }
+                    }
+                }
             }
             let children = node
                 .get("children")
@@ -349,7 +436,7 @@ fn render_node(nodes: &HashMap<String, Value>, id: &str, depth: usize) -> Option
             }
             for child in children {
                 if let Some(cid) = child.as_str() {
-                    if let Some(rendered) = render_node(nodes, cid, depth + 1) {
+                    if let Some(rendered) = render_node(nodes, cid, depth + 1, rcx) {
                         el = el.child(rendered);
                     }
                 }

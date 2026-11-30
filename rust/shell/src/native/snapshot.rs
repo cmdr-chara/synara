@@ -546,6 +546,66 @@ impl Native {
         }
     }
 
+    /// Prefetch the bitmap assets a canvas work's frames reference through
+    /// `synara-asset:` image sources, reusing the markdown image cache: the
+    /// renderer draws them as soon as the bytes land and notify fires.
+    pub(super) fn prefetch_canvas_assets(&mut self, work: &Value, cx: &mut Context<Self>) {
+        let Some(base) = crate::ws_client::BACKEND_BASE.get().cloned() else {
+            return;
+        };
+        let mut urls = Vec::new();
+        let mut scan = |node: &Value| {
+            if node.get("tag").and_then(Value::as_str) != Some("img") {
+                return;
+            }
+            let src_attr = node
+                .get("attributes")
+                .and_then(|a| a.get("src"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if let Some(asset_id) = src_attr.strip_prefix("synara-asset:") {
+                let sha = arr(work, "assets")
+                    .iter()
+                    .find(|a| str_at(a, "id") == asset_id)
+                    .map(|a| str_at(a, "sha256").to_string())
+                    .unwrap_or_default();
+                if !sha.is_empty() {
+                    urls.push(format!("{base}/api/canvas-asset/{sha}"));
+                }
+            }
+        };
+        for page in arr(work, "pages") {
+            for frame in arr(page, "frames") {
+                for node in arr(get(frame, "layers"), "nodes") {
+                    scan(node);
+                }
+            }
+        }
+        for url in urls {
+            if self.md_images.lock().unwrap().contains_key(&url)
+                || self.md_images_pending.lock().unwrap().contains(&url)
+            {
+                continue;
+            }
+            self.md_images_pending.lock().unwrap().insert(url.clone());
+            let cache = self.md_images.clone();
+            let pending = self.md_images_pending.clone();
+            cx.spawn(async move |this, cx| {
+                let fetch_url = url.clone();
+                let img = cx
+                    .background_executor()
+                    .spawn(async move { fetch_decode_image(&fetch_url) })
+                    .await;
+                if let Some(img) = img {
+                    cache.lock().unwrap().insert(url.clone(), img);
+                    pending.lock().unwrap().remove(&url);
+                    let _ = this.update(cx, |_this, cx| cx.notify());
+                }
+            })
+            .detach();
+        }
+    }
+
     pub(super) fn fetch_canvas_works(&mut self, cx: &mut Context<Self>) {
         self.canvas_loading = true;
         let client = self.client.clone();
@@ -589,6 +649,9 @@ impl Native {
                 this.canvas_loading = false;
                 if let Some(v) = res {
                     this.canvas_open = v.get("work").cloned();
+                    if let Some(work) = this.canvas_open.clone() {
+                        this.prefetch_canvas_assets(&work, cx);
+                    }
                 }
                 cx.notify();
             });

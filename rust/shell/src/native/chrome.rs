@@ -142,12 +142,7 @@ impl Native {
                                         icons::DOWN_WALL,
                                     ),
                                     (3usize, "dock-tab-side", "Side chats", icons::SIDECHAT),
-                                    (
-                                        4usize,
-                                        "dock-tab-design",
-                                        "Design",
-                                        icons::S_COLOR_PALETTE,
-                                    ),
+                                    (4usize, "dock-tab-design", "Design", icons::S_COLOR_PALETTE),
                                 ]
                                 .into_iter()
                                 .map(|(tab, id, label, icon)| {
@@ -676,7 +671,11 @@ impl Native {
                             .overflow_hidden()
                             .flex()
                             .flex_col();
-                        for element in super::canvas_render::render_layers(&layers) {
+                        for element in super::canvas_render::render_layers_with_assets(
+                            &layers,
+                            &arr(&work, "assets"),
+                            Some(&self.md_images),
+                        ) {
                             frame_el = frame_el.child(element);
                         }
                         design_area = design_area.child(

@@ -446,6 +446,33 @@ impl Native {
         // input focused, F drops a frame, R/T insert rect/text layers into
         // the selected frame, V/Escape clear the selection (upstream Paper
         // creation shortcuts).
+        // Paper: ⌘C copies the selected layer as HTML source.
+        if m.platform
+            && !m.control
+            && !m.alt
+            && !m.function
+            && self.canvas_open.is_some()
+            && event.keystroke.key.as_str() == "c"
+        {
+            let other_focused = window
+                .focused(cx)
+                .map(|f| f != self.focus_handle)
+                .unwrap_or(false);
+            if !other_focused {
+                if let (Some(lid), Some(fid)) =
+                    (self.canvas_layer_sel.clone(), self.canvas_selection.clone())
+                {
+                    if let Some(layers) = self.canvas_frame_layers(&fid) {
+                        let html = super::canvas_render::serialize_layer_html(&layers, &lid);
+                        if !html.is_empty() {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(html));
+                        }
+                    }
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         // Paper: ⌘V pastes clipboard HTML (or plain text) into the selection.
         if m.platform
             && !m.control
@@ -534,6 +561,27 @@ impl Native {
                     }
                     "t" if !shift => {
                         self.canvas_tool = if self.canvas_tool == 3 { 0 } else { 3 };
+                        cx.notify();
+                        return;
+                    }
+                    "h" if !shift => {
+                        // Paper: H is the hand tool — left-drag pans the camera.
+                        self.canvas_tool = if self.canvas_tool == 4 { 0 } else { 4 };
+                        cx.notify();
+                        return;
+                    }
+                    "+" | "=" if !shift => {
+                        self.canvas_zoom = (self.canvas_zoom * 1.25).min(4.0);
+                        cx.notify();
+                        return;
+                    }
+                    "-" if !shift => {
+                        self.canvas_zoom = (self.canvas_zoom / 1.25).max(0.1);
+                        cx.notify();
+                        return;
+                    }
+                    "0" if !shift => {
+                        self.canvas_zoom = 1.0;
                         cx.notify();
                         return;
                     }

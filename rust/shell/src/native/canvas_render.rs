@@ -680,3 +680,54 @@ mod tests {
         assert_eq!(rendered.len(), 1);
     }
 }
+
+/// Serialize one layer subtree back to HTML with inline styles — the
+/// clipboard format upstream canvasClipboard.ts produces for copies.
+pub fn serialize_layer_html(layers: &serde_json::Value, layer_id: &str) -> String {
+    fn esc(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    }
+    fn render(nodes: &[serde_json::Value], id: &str, out: &mut String) -> bool {
+        for n in nodes {
+            if n.get("id").and_then(serde_json::Value::as_str) != Some(id) {
+                continue;
+            }
+            match n.get("type").and_then(serde_json::Value::as_str) {
+                Some("text") => {
+                    out.push_str(&esc(n.get("text").and_then(serde_json::Value::as_str).unwrap_or("")));
+                }
+                _ => {
+                    let tag = n.get("tag").and_then(serde_json::Value::as_str).unwrap_or("div");
+                    let style = n
+                        .get("attributes")
+                        .and_then(|a| a.get("style"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    if style.is_empty() {
+                        out.push_str(&format!("<{tag}>"));
+                    } else {
+                        out.push_str(&format!("<{tag} style=\"{}\">", esc(style)));
+                    }
+                    if let Some(children) = n.get("children").and_then(serde_json::Value::as_array) {
+                        for c in children {
+                            if let Some(cid) = c.as_str() {
+                                render(nodes, cid, out);
+                            }
+                        }
+                    }
+                    out.push_str(&format!("</{tag}>"));
+                }
+            }
+            return true;
+        }
+        false
+    }
+    let empty = Vec::new();
+    let nodes = layers
+        .get("nodes")
+        .and_then(serde_json::Value::as_array)
+        .unwrap_or(&empty);
+    let mut out = String::new();
+    render(nodes, layer_id, &mut out);
+    out
+}

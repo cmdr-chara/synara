@@ -815,6 +815,14 @@ impl Native {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                            if this.canvas_tool == 4 {
+                                let mx: f32 = ev.position.x.into();
+                                let my: f32 = ev.position.y.into();
+                                this.canvas_pan_drag =
+                                    Some((mx, my, this.canvas_pan.0, this.canvas_pan.1));
+                                cx.notify();
+                                return;
+                            }
                             if this.canvas_tool == 0 {
                                 return;
                             }
@@ -877,6 +885,11 @@ impl Native {
                     .on_mouse_up(
                         gpui::MouseButton::Left,
                         cx.listener(|this, _ev: &gpui::MouseUpEvent, _w, cx| {
+                            if this.canvas_tool == 4 || this.canvas_tool == 0 {
+                                if this.canvas_pan_drag.take().is_some() {
+                                    cx.notify();
+                                }
+                            }
                             if let Some((sx, sy, ex, ey)) = this.canvas_draw.take() {
                                 let tool = this.canvas_tool;
                                 this.canvas_tool = 0;

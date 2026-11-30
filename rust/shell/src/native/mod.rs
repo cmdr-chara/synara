@@ -1074,6 +1074,11 @@ pub(crate) fn asset_dir() -> std::path::PathBuf {
             if resources.is_dir() {
                 return resources;
             }
+            // Windows/Linux layout: assets sit next to the executable.
+            let beside = dir.join("assets");
+            if beside.is_dir() {
+                return beside;
+            }
         }
     }
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets")

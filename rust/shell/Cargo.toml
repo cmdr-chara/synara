@@ -7,12 +7,9 @@ description = "Synara desktop shell: gpui-kit (gpui-fast) window embedding the w
 license = "MIT"
 
 [dependencies]
-core-foundation-sys = "0.8"
-objc = "0.2"
 raw-window-handle = "0.6"
 gpui-kit = { version = "0.12", features = ["gpui-fast", "tree-sitter", "tree-sitter-languages"] }
 gpui-fast-profiler = { package = "gpui-fast", version = "0.1.19", optional = true, features = ["profiler"] }
-gpui-fast-apple = { version = "0.1.19" }
 gpui-webview = { version = "0.12", features = ["gpui-fast"] }
 wry = "0.57"
 anyhow = "1"
@@ -41,6 +38,11 @@ betadiagnostics-rs = { path = "../betadiagnostics-rs" }
 hostusagerelay-rs = { path = "../hostusagerelay-rs" }
 productanalytics-rs = { path = "../productanalytics-rs" }
 url = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation-sys = "0.8"
+objc = "0.2"
+gpui-fast-apple = { version = "0.1.19" }
 
 [features]
 launch-profiler = ["dep:gpui-fast-profiler"]

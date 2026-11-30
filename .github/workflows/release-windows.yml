@@ -1,0 +1,50 @@
+name: release-windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.7.0-native.2)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build shell (release)
+        run: cargo build --release --manifest-path rust/shell/Cargo.toml
+
+      - name: Build backend (release)
+        run: cargo build --release --manifest-path rust/app/Cargo.toml
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $out = "Synara-windows-x64"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item rust/shell/target/release/synara-shell.exe "$out/Synara.exe"
+          Copy-Item rust/app/target/release/index.exe "$out/index.exe"
+          Copy-Item rust/shell/target/release/index.exe "$out/index.exe" -ErrorAction SilentlyContinue
+          Copy-Item -Recurse rust/shell/assets "$out/assets"
+          Compress-Archive -Path "$out/*" -DestinationPath "Synara-windows-x64.zip" -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Synara-windows-x64
+          path: Synara-windows-x64.zip
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: Synara Native ${{ inputs.tag }} (Windows)
+          prerelease: true
+          files: Synara-windows-x64.zip

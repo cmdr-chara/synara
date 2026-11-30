@@ -42,6 +42,7 @@ mod design_canvas;
 mod design_canvas_code;
 mod design_canvas_edit;
 mod design_canvas_html;
+mod design_canvas_raster;
 mod design_canvas_rpc;
 mod device;
 mod device_helper;

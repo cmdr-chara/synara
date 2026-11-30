@@ -176,6 +176,21 @@ pub(crate) fn canvas_tool_definitions() -> Vec<Value> {
             ),
         ),
         def(
+            "synara_screenshot_canvas",
+            "See a Canvas frame (or the whole page when frameId is omitted) as a PNG, rendered exactly as the user sees it. layerId (with frameId) crops the frame to that layer's box. scale 1 or 2 sets image pixels per design pixel; maxSide (default 1600 px) caps the longer side. After each section you build or fix, take one and judge it as a senior designer against synara_canvas_guide's checklist (spacing, type, contrast, colour, lanes, fit, sameness); never delete a frame to start over.",
+            schema(
+                json!({
+                    "canvasId": {"type": "string"},
+                    "pageId": {"type": "string"},
+                    "frameId": {"type": "string"},
+                    "layerId": {"type": "string"},
+                    "scale": {"type": "integer", "enum": [1, 2]},
+                    "maxSide": {"type": "integer"},
+                }),
+                &["canvasId", "pageId"],
+            ),
+        ),
+        def(
             "synara_read_canvas_selection",
             "Read the layers the user currently has selected on the canvas in this chat, with frame titles. Empty when nothing is selected.",
             schema(json!({}), &[]),
@@ -566,6 +581,54 @@ pub(crate) fn call_canvas_tool(
                 payload["order"] = order.clone();
             }
             mutate_with_record("canvas.layout", payload, caller_thread, Some(&page_id))
+        }
+        "synara_screenshot_canvas" => {
+            let work = load_work(arg(args, "canvasId")?).map_err(|e| e.0)?;
+            let page_id = arg(args, "pageId")?;
+            let page = work
+                .pages
+                .iter()
+                .find(|p| p.id == page_id)
+                .ok_or_else(|| format!("page {page_id} not found"))?;
+            let layer_id = args.get("layerId").and_then(Value::as_str);
+            let frame_id = args.get("frameId").and_then(Value::as_str);
+            if layer_id.is_some() && frame_id.is_none() {
+                return Err("layerId needs the frameId of the frame that holds it.".to_string());
+            }
+            if page.frames.is_empty() {
+                return Err("This page has no frames yet.".to_string());
+            }
+            let scale = args.get("scale").and_then(Value::as_f64).unwrap_or(2.0) as f32;
+            let max_side = args
+                .get("maxSide")
+                .and_then(Value::as_u64)
+                .unwrap_or(1600)
+                .clamp(256, 2048) as u32;
+            let (png, width, height) = if let Some(fid) = frame_id {
+                let frame = page
+                    .frames
+                    .iter()
+                    .find(|f| f.id == fid)
+                    .ok_or_else(|| format!("frame {fid} not found"))?;
+                crate::design_canvas_raster::rasterize_frame(
+                    frame,
+                    &work.assets,
+                    scale,
+                    max_side,
+                    layer_id,
+                )?
+            } else {
+                crate::design_canvas_raster::rasterize_page(page, &work.assets, scale, max_side)?
+            };
+            use base64::Engine as _;
+            Ok(json!({
+                "png": base64::engine::general_purpose::STANDARD.encode(&png),
+                "width": width,
+                "height": height,
+                "frameId": frame_id,
+                "layerId": layer_id,
+                "mimeType": "image/png",
+            }))
         }
         "synara_read_canvas_selection" => {
             let Some(thread) = caller_thread else {

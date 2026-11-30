@@ -859,6 +859,7 @@ async fn intercept_todo(
         && tag != "orchestration.subscribeShell"
         && tag != "orchestration.subscribeThread"
         && tag != "orchestration.subscribeDomainEvents"
+        && !crate::design_canvas_rpc::handles(tag)
         && !crate::orchestration_reads::handles(tag)
         && !crate::orchestration_engine::handles(tag)
         && !crate::provider_cache::handles(tag)
@@ -1943,6 +1944,10 @@ async fn intercept_todo(
             .map_err(error_json)
     } else if crate::orchestration_engine::handles(tag) {
         crate::orchestration_engine::handle(tag, &payload)
+            .map(Some)
+            .map_err(error_json)
+    } else if crate::design_canvas_rpc::handles(tag) {
+        crate::design_canvas_rpc::handle(tag, &payload)
             .map(Some)
             .map_err(error_json)
     } else if crate::orchestration_reads::handles(tag) {

@@ -516,6 +516,7 @@ pub fn apply_layer_edits(frame: &mut DesignFrame, input: &Value) -> Result<Value
         "revision": frame.revision,
         "replayed": false,
         "applied": applied,
+        "createdNodeIds": created,
     });
     if frame_style_changed {
         result["frameStyle"] = json!(frame.style);
@@ -575,6 +576,52 @@ mod tests {
         assert_eq!(decls.len(), 2);
         assert_eq!(decls[0], ("color".to_string(), "blue".to_string()));
         assert_eq!(decls[1].1, "url(\"a;b\")");
+    }
+
+    #[test]
+    fn insert_layers_accepts_shell_creation_wire_shape() {
+        // The native shell's Paper-style creation tools (R/T keys and the
+        // toolbar) send exactly these externally-tagged node payloads; the
+        // op must accept them and insert at the forest roots.
+        let mut f = frame();
+        let out = apply_layer_edits(
+            &mut f,
+            &json!({
+                "mutationId": "shell-test",
+                "operations": [{
+                    "type": "insert_layers",
+                    "layers": {
+                        "roots": ["shell-r1"],
+                        "nodes": [{
+                            "type": "element",
+                            "id": "shell-r1",
+                            "tag": "div",
+                            "attributes": {"style": "width:120px;height:80px;background-color:#3b82f6;border-radius:8px"},
+                            "children": [],
+                        }],
+                    },
+                }],
+            }),
+        )
+        .unwrap();
+        assert_eq!(out["createdNodeIds"], json!(["shell-r1"]));
+        assert!(f.layers.roots.iter().any(|r| r == "shell-r1"));
+        let out2 = apply_layer_edits(
+            &mut f,
+            &json!({
+                "mutationId": "shell-test-2",
+                "operations": [{
+                    "type": "insert_layers",
+                    "layers": {
+                        "roots": ["shell-t1"],
+                        "nodes": [{"type": "text", "id": "shell-t1", "text": "Text"}],
+                    },
+                }],
+            }),
+        )
+        .unwrap();
+        assert_eq!(out2["createdNodeIds"], json!(["shell-t1"]));
+        assert!(f.layers.roots.iter().any(|r| r == "shell-t1"));
     }
 
     #[test]

@@ -921,31 +921,17 @@ impl Native {
             return;
         }
         let id = format!("shell-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+        // DesignLayer serde is internally tagged on "type": flat nodes.
         let node = if kind == "rect" {
             json!({
-                "element": null,
+                "type": "element",
                 "id": id,
                 "tag": "div",
                 "attributes": {"style": "width:120px;height:80px;background-color:#3b82f6;border-radius:8px"},
                 "children": [],
             })
         } else {
-            json!({"text": null, "id": id, "textContent": "Text"})
-        };
-        // DesignLayer serde is externally tagged on "element"/"text": build
-        // the exact wire shape.
-        let node = if kind == "rect" {
-            json!({
-                "element": {
-                    "id": id,
-                    "tag": "div",
-                    "attributes": {"style": "width:120px;height:80px;background-color:#3b82f6;border-radius:8px"},
-                    "children": [],
-                }
-            })
-        } else {
-            let _ = node;
-            json!({"text": {"id": id, "text": "Text"}})
+            json!({"type": "text", "id": id, "text": "Text"})
         };
         let op = json!({
             "type": "insert_layers",

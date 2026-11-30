@@ -578,7 +578,76 @@ impl Native {
         }
     }
 
+    /// One-time canvas.subscribe stream: library events refetch the works
+    /// list, work events reload the currently open work. Reconnects a second
+    /// after the socket drops, mirroring the subscribeShell loop.
+    fn ensure_canvas_stream(&mut self, cx: &mut Context<Self>) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static STARTED: AtomicBool = AtomicBool::new(false);
+        if STARTED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let cell = self.client.clone();
+        cx.spawn(
+            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| loop {
+                let c2 = cell.clone();
+                let client = cx
+                    .background_executor()
+                    .spawn(async move { ensure_client(&c2) })
+                    .await;
+                let Some(client) = client else {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(2))
+                        .await;
+                    continue;
+                };
+                let (tx, rx) = async_channel::unbounded::<Vec<Value>>();
+                let c = client.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        c.call_stream("canvas.subscribe", json!({}), move |values| {
+                            let _ = tx.send_blocking(values);
+                        });
+                    })
+                    .detach();
+                while let Ok(values) = rx.recv().await {
+                    let mut want_library = false;
+                    let mut work_ids = Vec::new();
+                    for v in &values {
+                        match str_at(v, "scope") {
+                            "library" => want_library = true,
+                            "work" => {
+                                let id = str_at(v, "workId").to_string();
+                                if !id.is_empty() {
+                                    work_ids.push(id);
+                                }
+                            }
+                            _ => want_library = true,
+                        }
+                    }
+                    let _ = this.update(cx, |this: &mut Self, cx| {
+                        if want_library {
+                            this.fetch_canvas_works(cx);
+                        }
+                        if let Some(open) = this.canvas_open.clone() {
+                            let open_id = str_at(&open, "id").to_string();
+                            if work_ids.iter().any(|id| id == &open_id) {
+                                this.open_canvas_work(open_id, cx);
+                            }
+                        }
+                        cx.notify();
+                    });
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+            },
+        )
+        .detach();
+    }
+
     pub(super) fn fetch_canvas_works(&mut self, cx: &mut Context<Self>) {
+        self.ensure_canvas_stream(cx);
         self.canvas_loading = true;
         let client = self.client.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -1160,7 +1229,6 @@ impl Native {
         .detach();
     }
 }
-
 
 /// Collects `/api/canvas-asset/` URLs for every img layer node whose
 /// `synara-asset:` src resolves to a work asset with a sha256. Pure so the

@@ -35,6 +35,7 @@ pub fn handles(tag: &str) -> bool {
             | "canvas.layout"
             | "canvas.changeComments"
             | "canvas.restoreFrames"
+            | "canvas.importImage"
             | "canvas.getAsset"
             | "canvas.putAsset"
     ) || (tag.starts_with("canvas.") && is_deferred(tag))
@@ -48,7 +49,6 @@ fn is_deferred(tag: &str) -> bool {
             | "canvas.copyAssets"
             | "canvas.createFolder"
             | "canvas.fontCatalog"
-            | "canvas.importImage"
             | "canvas.restoreTurn"
             | "canvas.setChatSelection"
             | "canvas.submitRender"
@@ -67,6 +67,133 @@ fn gate() -> Result<(), WsErr> {
     } else {
         Err(err("PRO_REQUIRED: Synara Alto requires Synara Pro"))
     }
+}
+
+fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 24 || &bytes[0..8] != b"\x89PNG\r\n\x1a\n" {
+        return None;
+    }
+    let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+    let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+    Some((w, h))
+}
+
+fn gif_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 10 {
+        return None;
+    }
+    let sig = std::str::from_utf8(&bytes[0..6]).ok()?;
+    if sig != "GIF87a" && sig != "GIF89a" {
+        return None;
+    }
+    let w = u16::from_le_bytes(bytes[6..8].try_into().ok()?) as u32;
+    let h = u16::from_le_bytes(bytes[8..10].try_into().ok()?) as u32;
+    Some((w, h))
+}
+
+fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return None;
+    }
+    let mut pos = 2usize;
+    while pos + 9 < bytes.len() {
+        if bytes[pos] != 0xFF {
+            pos += 1;
+            continue;
+        }
+        let marker = bytes[pos + 1];
+        // stand-alone markers
+        if marker == 0xD8 || marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+            pos += 2;
+            continue;
+        }
+        if pos + 4 > bytes.len() {
+            return None;
+        }
+        let len = u16::from_be_bytes(bytes[pos + 2..pos + 4].try_into().ok()?) as usize;
+        if len < 2 {
+            return None;
+        }
+        // SOF markers (excluding DHT/DAC/RST which share the range edges)
+        if (0xC0..=0xCF).contains(&marker) && marker != 0xC4 && marker != 0xC8 && marker != 0xCC {
+            if pos + 9 >= bytes.len() {
+                return None;
+            }
+            let h = u16::from_be_bytes(bytes[pos + 5..pos + 7].try_into().ok()?) as u32;
+            let w = u16::from_be_bytes(bytes[pos + 7..pos + 9].try_into().ok()?) as u32;
+            return Some((w, h));
+        }
+        pos += 2 + len;
+    }
+    None
+}
+
+fn webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 30 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return None;
+    }
+    let fourcc = &bytes[12..16];
+    if fourcc == b"VP8X" {
+        let w = 1 + u32::from_le_bytes([bytes[24], bytes[25], bytes[26], 0]);
+        let h = 1 + u32::from_le_bytes([bytes[27], bytes[28], bytes[29], 0]);
+        return Some((w, h));
+    }
+    if fourcc == b"VP8 " && bytes.len() >= 30 {
+        // lossy: dimensions in the frame header at 26..30 (14 bits each)
+        let w = (u16::from_le_bytes(bytes[26..28].try_into().ok()?) & 0x3FFF) as u32;
+        let h = (u16::from_le_bytes(bytes[28..30].try_into().ok()?) & 0x3FFF) as u32;
+        return Some((w, h));
+    }
+    if fourcc == b"VP8L" && bytes.len() >= 25 {
+        let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
+        let w = (bits & 0x3FFF) + 1;
+        let h = ((bits >> 14) & 0x3FFF) + 1;
+        return Some((w, h));
+    }
+    None
+}
+
+/// Shared upstream putAssets semantics: metadata rows live on the work,
+/// bytes go to the content-addressed store. Returns nothing; mutates work.
+fn put_assets(work: &mut design_canvas::DesignWork, uploads: Vec<Value>) -> Result<(), WsErr> {
+    for upload in uploads {
+        let data = upload
+            .get("data")
+            .and_then(Value::as_str)
+            .ok_or_else(|| err("asset upload missing data"))?;
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|e| err(format!("asset decode: {e}")))?;
+        let hash = put_asset(&bytes)?;
+        let id = upload.get("id").and_then(Value::as_str).unwrap_or("");
+        let mime = upload.get("mimeType").and_then(Value::as_str).unwrap_or("");
+        if let Some(previous) = work
+            .assets
+            .iter()
+            .find(|a| a.get("id").and_then(Value::as_str) == Some(id))
+        {
+            let same = previous.get("sha256").and_then(Value::as_str) == Some(hash.as_str())
+                && previous.get("mimeType").and_then(Value::as_str) == Some(mime);
+            if !same {
+                return Err(err(
+                    "Asset ID already exists; use a new ID for different bytes.",
+                ));
+            }
+            continue;
+        }
+        let mut row = upload.clone();
+        if let Some(obj) = row.as_object_mut() {
+            obj.remove("data");
+            obj.insert("sizeBytes".to_string(), json!(bytes.len()));
+            obj.insert("sha256".to_string(), json!(hash));
+        }
+        work.assets.push(row);
+        if work.assets.len() > 192 {
+            return Err(err("A canvas holds at most 192 assets."));
+        }
+    }
+    Ok(())
 }
 
 pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
@@ -798,6 +925,71 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
                     }
                 }
             }
+            save_work(&mut work)?;
+            Ok(json!({"work": work}))
+        }
+        "canvas.importImage" => {
+            let work_id = payload
+                .get("workId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.importImage missing workId"))?;
+            let mime = payload
+                .get("mimeType")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !matches!(
+                mime,
+                "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+            ) {
+                return Err(err(
+                    "canvas.importImage mimeType must be png, jpeg, webp or gif",
+                ));
+            }
+            let data = payload
+                .get("data")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.importImage missing data"))?;
+            use base64::Engine;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .map_err(|e| err(format!("canvas.importImage decode: {e}")))?;
+            if bytes.is_empty() || bytes.len() > 2_097_152 {
+                return Err(err(
+                    "Canvas images must be at most 2 MiB. Resize it and try again.",
+                ));
+            }
+            let dimensions = match mime {
+                "image/png" => png_dimensions(&bytes),
+                "image/jpeg" => jpeg_dimensions(&bytes),
+                "image/gif" => gif_dimensions(&bytes),
+                _ => webp_dimensions(&bytes),
+            };
+            let Some((w, h)) = dimensions else {
+                return Err(err("The file is not a valid PNG, JPEG, WebP or GIF image."));
+            };
+            if w < 1 || h < 1 {
+                return Err(err("The file is not a valid PNG, JPEG, WebP or GIF image."));
+            }
+            if (w as u64) * (h as u64) > 40_000_000 {
+                return Err(err("Canvas images must not exceed 40 megapixels."));
+            }
+            let mut work = load_work(work_id)?;
+            let name = payload
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("image")
+                .chars()
+                .take(120)
+                .collect::<String>();
+            let upload = json!({
+                "id": payload.get("assetId").and_then(Value::as_str).unwrap_or(""),
+                "name": name,
+                "mimeType": mime,
+                "data": data,
+                "width": w,
+                "height": h,
+            });
+            put_assets(&mut work, vec![upload])?;
             save_work(&mut work)?;
             Ok(json!({"work": work}))
         }

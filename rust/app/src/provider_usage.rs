@@ -389,7 +389,14 @@ fn run_antigravity_usage_command() -> Result<String, WsErr> {
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = stdout_reader.join();
-                let _ = stderr_reader.join();
+                let stderr = stderr_reader.join().unwrap_or_default();
+                let stderr = String::from_utf8_lossy(&stderr).to_ascii_lowercase();
+                if stderr.contains("authentication required")
+                    || stderr.contains("sign in")
+                    || stderr.contains("login")
+                {
+                    return Err(err("authentication required"));
+                }
                 return Err(err("agy /usage timed out"));
             }
             Err(e) => {

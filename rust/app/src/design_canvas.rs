@@ -101,6 +101,19 @@ pub struct DesignFrame {
     pub locked: Option<bool>,
 }
 
+/// One comment message, upstream `designCanvas.ts` shape: the author is a
+/// tagged object (`{"kind":"user"}` or `{"kind":"agent","threadId":…}`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DesignCommentMessage {
+    pub id: String,
+    pub author: Value,
+    pub text: String,
+    #[serde(rename = "createdAt")]
+    pub created_at: String,
+    #[serde(rename = "editedAt", skip_serializing_if = "Option::is_none")]
+    pub edited_at: Option<String>,
+}
+
 /// One comment thread anchored on a page, upstream `designCanvas.ts` shape.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DesignCommentThread {
@@ -109,9 +122,16 @@ pub struct DesignCommentThread {
     pub y: f64,
     #[serde(rename = "frameId", skip_serializing_if = "Option::is_none")]
     pub frame_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub resolved: Option<bool>,
-    pub comments: Vec<Value>,
+    #[serde(rename = "layerId", skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    pub status: String,
+    #[serde(rename = "createdAt")]
+    pub created_at: String,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
+    #[serde(rename = "readAt", skip_serializing_if = "Option::is_none")]
+    pub read_at: Option<String>,
+    pub messages: Vec<DesignCommentMessage>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

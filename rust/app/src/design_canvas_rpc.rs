@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 
 use crate::acp_runner::err;
 use crate::design_canvas::{
-    self, DesignFrame, DesignLayerTree, DesignPage, delete_work, empty_work, get_asset, list_works,
-    load_work, put_asset, save_work, validate_frame, work_summary,
+    self, DesignCommentMessage, DesignFrame, DesignLayerTree, DesignPage, delete_work, empty_work,
+    get_asset, list_works, load_work, put_asset, save_work, validate_frame, work_summary,
 };
 use crate::design_canvas_edit::apply_layer_edits;
 use crate::orchestration_engine::uuid_v4;
@@ -33,6 +33,7 @@ pub fn handles(tag: &str) -> bool {
             | "canvas.editLayers"
             | "canvas.changePages"
             | "canvas.layout"
+            | "canvas.changeComments"
             | "canvas.getAsset"
             | "canvas.putAsset"
     ) || (tag.starts_with("canvas.") && is_deferred(tag))
@@ -43,7 +44,6 @@ fn is_deferred(tag: &str) -> bool {
         tag,
         "canvas.addFont"
             | "canvas.bindChat"
-            | "canvas.changeComments"
             | "canvas.copyAssets"
             | "canvas.createFolder"
             | "canvas.fontCatalog"
@@ -518,6 +518,206 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
             save_work(&mut work)?;
             Ok(json!({"work": work}))
         }
+        "canvas.changeComments" => {
+            const MAX_THREADS: usize = 200;
+            const MAX_MESSAGES: usize = 50;
+            const MAX_LEN: usize = 4000;
+            let work_id = payload
+                .get("workId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.changeComments missing workId"))?;
+            let page_id = payload
+                .get("pageId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.changeComments missing pageId"))?;
+            let op = payload
+                .get("operation")
+                .cloned()
+                .ok_or_else(|| err("canvas.changeComments missing operation"))?;
+            let op_type = op.get("type").and_then(Value::as_str).unwrap_or("");
+            let author = payload
+                .get("author")
+                .cloned()
+                .unwrap_or_else(|| json!({"kind": "user"}));
+            let mut work = load_work(work_id)?;
+            let now = iso_now_ms();
+            {
+                let page = work
+                    .pages
+                    .iter_mut()
+                    .find(|p| p.id == page_id)
+                    .ok_or_else(|| err(format!("canvas.changeComments unknown page {page_id}")))?;
+                let thread_pos = page.comment_threads.iter().position(|t| {
+                    Some(t.id.as_str()) == op.get("threadId").and_then(Value::as_str)
+                });
+                let check_text = |text: &str| -> Result<(), WsErr> {
+                    if text.trim().is_empty() || text.len() > MAX_LEN {
+                        return Err(err("comment text out of bounds"));
+                    }
+                    Ok(())
+                };
+                match op_type {
+                    "create" => {
+                        let thread_id = op.get("threadId").and_then(Value::as_str).unwrap_or("");
+                        let message_id = op.get("messageId").and_then(Value::as_str).unwrap_or("");
+                        if let Some(pos) = thread_pos {
+                            if page.comment_threads[pos]
+                                .messages
+                                .first()
+                                .map(|m| m.id.as_str())
+                                == Some(message_id)
+                            {
+                                // replay: same first message id, no-op
+                            } else {
+                                return Err(err("Comment thread ID is already used."));
+                            }
+                        } else {
+                            if page.comment_threads.len() >= MAX_THREADS {
+                                return Err(err(
+                                    "This page has reached its comment limit; resolve or delete some.",
+                                ));
+                            }
+                            let frame_id = op
+                                .get("frameId")
+                                .and_then(Value::as_str)
+                                .ok_or_else(|| err("canvas.changeComments missing frameId"))?;
+                            let frame = page
+                                .frames
+                                .iter()
+                                .find(|f| f.id == frame_id)
+                                .ok_or_else(|| err("canvas.changeComments unknown frame"))?;
+                            let layer_id = op.get("layerId").and_then(Value::as_str);
+                            if let Some(layer) = layer_id {
+                                if !frame.layers.nodes.iter().any(|n| n.id() == layer) {
+                                    return Err(err("Commented layer not found."));
+                                }
+                            }
+                            let text = op.get("text").and_then(Value::as_str).unwrap_or("");
+                            check_text(text)?;
+                            page.comment_threads
+                                .push(crate::design_canvas::DesignCommentThread {
+                                    id: thread_id.to_string(),
+                                    x: op.get("x").and_then(Value::as_f64).unwrap_or(0.0),
+                                    y: op.get("y").and_then(Value::as_f64).unwrap_or(0.0),
+                                    frame_id: Some(frame_id.to_string()),
+                                    layer_id: layer_id.map(str::to_string),
+                                    status: "open".to_string(),
+                                    created_at: now.clone(),
+                                    updated_at: now.clone(),
+                                    read_at: None,
+                                    messages: vec![DesignCommentMessage {
+                                        id: message_id.to_string(),
+                                        author: author.clone(),
+                                        text: text.to_string(),
+                                        created_at: now.clone(),
+                                        edited_at: None,
+                                    }],
+                                });
+                        }
+                    }
+                    "delete" => {
+                        if let Some(pos) = thread_pos {
+                            page.comment_threads.remove(pos);
+                        }
+                    }
+                    _ => {
+                        let Some(pos) = thread_pos else {
+                            return Err(err("Comment thread not found."));
+                        };
+                        match op_type {
+                            "reply" => {
+                                let message_id =
+                                    op.get("messageId").and_then(Value::as_str).unwrap_or("");
+                                if page.comment_threads[pos]
+                                    .messages
+                                    .iter()
+                                    .any(|m| m.id == message_id)
+                                {
+                                    // replay no-op
+                                } else {
+                                    if page.comment_threads[pos].messages.len() >= MAX_MESSAGES {
+                                        return Err(err(
+                                            "This thread has reached its reply limit.",
+                                        ));
+                                    }
+                                    let text = op.get("text").and_then(Value::as_str).unwrap_or("");
+                                    check_text(text)?;
+                                    page.comment_threads[pos]
+                                        .messages
+                                        .push(DesignCommentMessage {
+                                            id: message_id.to_string(),
+                                            author: author.clone(),
+                                            text: text.to_string(),
+                                            created_at: now.clone(),
+                                            edited_at: None,
+                                        });
+                                    page.comment_threads[pos].updated_at = now.clone();
+                                }
+                            }
+                            "set_status" => {
+                                let status = op.get("status").and_then(Value::as_str).unwrap_or("");
+                                if status != "open" && status != "resolved" {
+                                    return Err(err("comment status must be open or resolved"));
+                                }
+                                page.comment_threads[pos].status = status.to_string();
+                                page.comment_threads[pos].updated_at = now.clone();
+                            }
+                            "move" => {
+                                page.comment_threads[pos].x =
+                                    op.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+                                page.comment_threads[pos].y =
+                                    op.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+                                page.comment_threads[pos].updated_at = now.clone();
+                            }
+                            "mark_read" => {
+                                page.comment_threads[pos].read_at = Some(now.clone());
+                            }
+                            "edit_message" | "delete_message" => {
+                                let message_id =
+                                    op.get("messageId").and_then(Value::as_str).unwrap_or("");
+                                let at = page.comment_threads[pos]
+                                    .messages
+                                    .iter()
+                                    .position(|m| m.id == message_id);
+                                let Some(at) = at else {
+                                    if op_type == "delete_message" {
+                                        save_work(&mut work)?;
+                                        return Ok(json!({"work": work}));
+                                    }
+                                    return Err(err("Comment message not found."));
+                                };
+                                let message = &page.comment_threads[pos].messages[at];
+                                let same_author = message.author.get("kind") == author.get("kind")
+                                    && (message.author.get("kind") != Some(&json!("agent"))
+                                        || message.author.get("threadId")
+                                            == author.get("threadId"));
+                                if !same_author {
+                                    return Err(err("Only the author can change this message."));
+                                }
+                                if op_type == "edit_message" {
+                                    let text = op.get("text").and_then(Value::as_str).unwrap_or("");
+                                    check_text(text)?;
+                                    let message = &mut page.comment_threads[pos].messages[at];
+                                    message.text = text.to_string();
+                                    message.edited_at = Some(now.clone());
+                                } else {
+                                    if at == 0 {
+                                        return Err(err(
+                                            "Delete the comment to remove its first message.",
+                                        ));
+                                    }
+                                    page.comment_threads[pos].messages.remove(at);
+                                }
+                                page.comment_threads[pos].updated_at = now.clone();
+                            }
+                            _ => return Err(err(format!("unknown comment operation {op_type}"))),
+                        }
+                    }
+                }
+            }
+            save_work(&mut work)?;
+            Ok(json!({"work": work}))
+        }
         "canvas.getAsset" => {
             let key = payload
                 .get("sha256")
@@ -712,6 +912,114 @@ mod tests {
                 }),
             );
             assert!(dup.is_err());
+        });
+    }
+
+    #[test]
+    fn comment_operations_through_rpc() {
+        with_home(|| {
+            let created = handle("canvas.create", &json!({"title": "C"})).unwrap();
+            let id = created["work"]["id"].as_str().unwrap().to_string();
+            let page_id = created["work"]["pages"][0]["id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let put = handle(
+                "canvas.putFrame",
+                &json!({
+                    "workId": id, "pageId": page_id,
+                    "html": "<div>hello</div>",
+                    "frame": {"title": "F", "x": 0, "y": 0, "width": 320, "height": 480},
+                }),
+            )
+            .unwrap();
+            let frame_id = put["frame"]["id"].as_str().unwrap().to_string();
+            let out = handle(
+                "canvas.changeComments",
+                &json!({
+                    "workId": id, "pageId": page_id,
+                    "operation": {
+                        "type": "create", "threadId": "t-1", "messageId": "m-1",
+                        "frameId": frame_id, "layerId": null, "x": 5.0, "y": 6.0,
+                        "text": "first",
+                    },
+                }),
+            )
+            .unwrap();
+            let thread = &out["work"]["pages"][0]["commentThreads"][0];
+            assert_eq!(thread["status"], json!("open"));
+            assert_eq!(thread["messages"][0]["text"], json!("first"));
+            // replaying the same create is a no-op
+            let replay = handle(
+                "canvas.changeComments",
+                &json!({
+                    "workId": id, "pageId": page_id,
+                    "operation": {
+                        "type": "create", "threadId": "t-1", "messageId": "m-1",
+                        "frameId": frame_id, "layerId": null, "x": 5.0, "y": 6.0,
+                        "text": "first",
+                    },
+                }),
+            )
+            .unwrap();
+            assert_eq!(
+                replay["work"]["pages"][0]["commentThreads"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            let replied = handle(
+                "canvas.changeComments",
+                &json!({
+                    "workId": id, "pageId": page_id,
+                    "operation": {"type": "reply", "threadId": "t-1", "messageId": "m-2", "text": "second"},
+                }),
+            )
+            .unwrap();
+            assert_eq!(
+                replied["work"]["pages"][0]["commentThreads"][0]["messages"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            // deleting the first message is refused
+            let bad = handle(
+                "canvas.changeComments",
+                &json!({
+                    "workId": id, "pageId": page_id,
+                    "operation": {"type": "delete_message", "threadId": "t-1", "messageId": "m-1"},
+                }),
+            );
+            assert!(bad.is_err());
+            let resolved = handle(
+                "canvas.changeComments",
+                &json!({
+                    "workId": id, "pageId": page_id,
+                    "operation": {"type": "set_status", "threadId": "t-1", "status": "resolved"},
+                }),
+            )
+            .unwrap();
+            assert_eq!(
+                resolved["work"]["pages"][0]["commentThreads"][0]["status"],
+                json!("resolved")
+            );
+            let deleted = handle(
+                "canvas.changeComments",
+                &json!({
+                    "workId": id, "pageId": page_id,
+                    "operation": {"type": "delete", "threadId": "t-1"},
+                }),
+            )
+            .unwrap();
+            assert_eq!(
+                deleted["work"]["pages"][0]["commentThreads"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                0
+            );
         });
     }
 

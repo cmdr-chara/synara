@@ -926,9 +926,13 @@ impl Native {
             let is_match = !find_q.is_empty() && text.to_lowercase().contains(&find_q);
 
             if role == "user" {
+                // Upstream bubble: 1px border (transparent unless it's a
+                // temporary thread or a find match) around py-2.5 px-3.5.
                 let mut pill = div()
                     .bg(user_bubble)
                     .rounded(px(16.))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
                     .px(px(14.))
                     .py(px(10.))
                     // Upstream caps the bubble at 80% of the transcript
@@ -939,7 +943,14 @@ impl Native {
                 }
                 // Upstream user-message footer: right-aligned timestamp
                 // (hover-reveal) + copy / edit (pencil) / revert (undo).
-                let mut ufooter = crate::rtl::h_flex_dir().mt(px(4.)).gap(px(2.)).items_center().justify_flex_end();
+                // Upstream footer: 1px under the bubble (gap-px), gap-2,
+                // pr-0.5, 24px action buttons.
+                let mut ufooter = crate::rtl::h_flex_dir()
+                    .mt(px(1.))
+                    .gap(px(8.))
+                    .ped(px(2.))
+                    .items_center()
+                    .justify_flex_end();
                 let uts = clock_time(str_at(m, "createdAt"));
                 if !uts.is_empty() {
                     ufooter = ufooter.child(
@@ -1012,7 +1023,7 @@ impl Native {
                     ufooter = ufooter.child(
                         div()
                             .id(ElementId::Name(format!("{iid}-{msg_id}").into()))
-                            .size(px(22.))
+                            .size(px(24.))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1093,6 +1104,12 @@ impl Native {
                             div()
                                 .id(ElementId::Name(format!("umsg-hover-{msg_id}").into()))
                                 .w_full()
+                                // Upstream user row: px-1 keeps the bubble 4px
+                                // inside the column edge; pb-4 under it plus the
+                                // reply row's py-0.5 puts the reply text 18px
+                                // below (the column's gap_2 covers 8 of it).
+                                .ped(px(4.))
+                                .pb(px(10.))
                                 .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
                                     if *hovered {
                                         if this.hover_user_msg.as_deref()

@@ -1554,6 +1554,10 @@ pub struct Native {
     /// Undo/redo of layer-tree snapshots, keyed per open frame: the tree is
     /// captured before every mutation (upstream canvasHistory keeps inverse
     /// ops; snapshots are the shell-side equivalent over replace_layers).
+    /// Pen tool: anchors collected so far (canvas coords) and the live
+    /// cursor endpoint for the preview segment.
+    pub(super) canvas_pen: Vec<(f32, f32)>,
+    pub(super) canvas_pen_cursor: Option<(f32, f32)>,
     pub(super) canvas_undo: Vec<(String, serde_json::Value)>,
     pub(super) canvas_redo: Vec<(String, serde_json::Value)>,
     /// Surface origin in window coordinates, captured each frame by the
@@ -3640,6 +3644,8 @@ impl Native {
                 canvas_create_count: 0,
                 canvas_tool: 0,
                 canvas_draw: None,
+                canvas_pen: Vec::new(),
+                canvas_pen_cursor: None,
                 canvas_undo: Vec::new(),
                 canvas_redo: Vec::new(),
                 canvas_surface_origin: std::rc::Rc::new(std::cell::Cell::new((0.0, 0.0))),

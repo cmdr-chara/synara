@@ -823,6 +823,17 @@ impl Native {
                                 cx.notify();
                                 return;
                             }
+                            if this.canvas_tool == 5 {
+                                // Pen: each click drops an anchor in canvas coords.
+                                let (ox, oy) = this.canvas_surface_origin.get();
+                                let mx: f32 = ev.position.x.into();
+                                let my: f32 = ev.position.y.into();
+                                let cxp = (mx - ox) / zoom_for_draw - this.canvas_pan.0;
+                                let cyp = (my - oy) / zoom_for_draw - this.canvas_pan.1;
+                                this.canvas_pen.push((cxp, cyp));
+                                cx.notify();
+                                return;
+                            }
                             if this.canvas_tool == 0 {
                                 return;
                             }
@@ -846,6 +857,16 @@ impl Native {
                         }),
                     )
                     .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, _w, cx| {
+                        if this.canvas_tool == 5 && !this.canvas_pen.is_empty() {
+                            let (ox, oy) = this.canvas_surface_origin.get();
+                            let mx: f32 = ev.position.x.into();
+                            let my: f32 = ev.position.y.into();
+                            let cxp = (mx - ox) / zoom2 - this.canvas_pan.0;
+                            let cyp = (my - oy) / zoom2 - this.canvas_pan.1;
+                            this.canvas_pen_cursor = Some((cxp, cyp));
+                            cx.notify();
+                            return;
+                        }
                         if let Some((sx, sy, _, _)) = this.canvas_draw {
                             let (ox, oy) = this.canvas_surface_origin.get();
                             let mx: f32 = ev.position.x.into();
@@ -1470,6 +1491,45 @@ impl Native {
                             design_area = design_area.child(insp);
                         }
                     }
+                }
+                // Pen preview: the committed anchors plus the live segment
+                // to the cursor, painted as a stroked path.
+                if self.canvas_tool == 5 && !self.canvas_pen.is_empty() {
+                    let mut pts = self.canvas_pen.clone();
+                    if let Some(cur) = self.canvas_pen_cursor {
+                        pts.push(cur);
+                    }
+                    let pan2 = pan;
+                    surface = surface.child(
+                        gpui::canvas(
+                            move |_bounds, _w, _cx| {},
+                            move |bounds, _pre, window, _cx| {
+                                if pts.len() < 2 {
+                                    return;
+                                }
+                                let ox: f32 = bounds.origin.x.into();
+                                let oy: f32 = bounds.origin.y.into();
+                                let mut builder = gpui::PathBuilder::stroke(px(1.5));
+                                for (i, (x, y)) in pts.iter().enumerate() {
+                                    let pt = gpui::point(
+                                        px(ox + (x + pan2.0) * zoom),
+                                        px(oy + (y + pan2.1) * zoom),
+                                    );
+                                    if i == 0 {
+                                        builder.move_to(pt);
+                                    } else {
+                                        builder.line_to(pt);
+                                    }
+                                }
+                                if let Ok(path) = builder.build() {
+                                    window.paint_path(path, gpui::blue());
+                                }
+                            },
+                        )
+                        .absolute()
+                        .w_full()
+                        .h_full(),
+                    );
                 }
                 // Drag-draw preview: dashed-outline rect following the mouse.
                 if let Some((sx, sy, ex, ey)) = self.canvas_draw {

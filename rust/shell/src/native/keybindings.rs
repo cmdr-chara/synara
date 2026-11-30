@@ -664,6 +664,17 @@ impl Native {
                         cx.notify();
                         return;
                     }
+                    "p" if !shift => {
+                        // Paper: P is the pen tool — click anchors on the
+                        // canvas, Enter commits, Escape cancels.
+                        self.canvas_tool = if self.canvas_tool == 5 { 0 } else { 5 };
+                        if self.canvas_tool != 5 {
+                            self.canvas_pen.clear();
+                            self.canvas_pen_cursor = None;
+                        }
+                        cx.notify();
+                        return;
+                    }
                     "h" if !shift => {
                         // Paper: H is the hand tool — left-drag pans the camera.
                         self.canvas_tool = if self.canvas_tool == 4 { 0 } else { 4 };
@@ -755,6 +766,12 @@ impl Native {
                         }
                     }
                     "enter" | "return" if !shift => {
+                        if !self.canvas_pen.is_empty() {
+                            self.canvas_tool = 0;
+                            self.commit_canvas_pen(cx);
+                            cx.notify();
+                            return;
+                        }
                         // Paper hierarchy navigation: Enter selects the first
                         // child of the current layer.
                         if let (Some(lid), Some(fid)) =
@@ -768,6 +785,12 @@ impl Native {
                         }
                     }
                     "v" | "escape" if !shift => {
+                        if key != "v" && !self.canvas_pen.is_empty() {
+                            self.canvas_pen.clear();
+                            self.canvas_pen_cursor = None;
+                            cx.notify();
+                            return;
+                        }
                         if self.canvas_draw.take().is_some() {
                             cx.notify();
                             return;

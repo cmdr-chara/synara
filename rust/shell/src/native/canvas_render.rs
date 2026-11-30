@@ -5,6 +5,7 @@
 //! subset (positioning, transforms, shadows beyond a flat color, fonts the
 //! system does not have) are ignored rather than approximated wrongly.
 
+use gpui_kit::gpui as gpui;
 use gpui_kit::gpui::{
     div, img, px, rgb, rgba, AnyElement, App, FontWeight, Hsla, ImageSource, InteractiveElement,
     IntoElement, ParentElement, RenderImage, StatefulInteractiveElement, Styled, Window,
@@ -523,6 +524,58 @@ fn render_node(
                     }
                 }
             }
+            // Vector layers: an <svg> element paints its shape children
+            // (polyline/path/line) through a custom gpui canvas element —
+            // flex layout cannot express strokes.
+            if tag == "svg" {
+                let shapes = collect_svg_shapes(nodes, node);
+                let w = attrs
+                    .get("width")
+                    .and_then(Value::as_str)
+                    .and_then(|s| s.trim_end_matches("px").parse::<f32>().ok())
+                    .unwrap_or(100.0)
+                    * rcx.scale;
+                let h = attrs
+                    .get("height")
+                    .and_then(Value::as_str)
+                    .and_then(|s| s.trim_end_matches("px").parse::<f32>().ok())
+                    .unwrap_or(100.0)
+                    * rcx.scale;
+                let scale = rcx.scale;
+                let el = gpui::canvas(
+                    move |_bounds, _w, _cx| {},
+                    move |bounds, _pre, window, _cx| {
+                        for (points, color, width, closed) in &shapes {
+                            if points.len() < 2 {
+                                continue;
+                            }
+                            let mut builder = gpui::PathBuilder::stroke(px(*width * scale));
+                            let ox: f32 = bounds.origin.x.into();
+                            let oy: f32 = bounds.origin.y.into();
+                            for (i, (x, y)) in points.iter().enumerate() {
+                                let pt = gpui::point(
+                                    px(ox + x * scale),
+                                    px(oy + y * scale),
+                                );
+                                if i == 0 {
+                                    builder.move_to(pt);
+                                } else {
+                                    builder.line_to(pt);
+                                }
+                            }
+                            if *closed {
+                                builder.close();
+                            }
+                            if let Ok(path) = builder.build() {
+                                window.paint_path(path, *color);
+                            }
+                        }
+                    },
+                )
+                .w(px(w))
+                .h(px(h));
+                return Some(wrap_layer_click(div().child(el), id, rcx));
+            }
             let children = node
                 .get("children")
                 .and_then(Value::as_array)
@@ -757,4 +810,71 @@ pub fn layer_siblings(layers: &serde_json::Value, layer_id: &str) -> Option<(Vec
         .iter()
         .position(|r| r == layer_id)
         .map(|pos| (roots, pos))
+}
+
+/// Extract paintable shapes from an <svg> layer's children: polylines,
+/// lines and simple M/L paths as point lists with stroke color/width.
+fn collect_svg_shapes(
+    nodes: &HashMap<String, Value>,
+    svg_node: &Value,
+) -> Vec<(Vec<(f32, f32)>, Hsla, f32, bool)> {
+    fn parse_points(s: &str) -> Vec<(f32, f32)> {
+        s.split_whitespace()
+            .filter_map(|pair| {
+                let mut it = pair.split(',');
+                match (it.next(), it.next()) {
+                    (Some(x), Some(y)) => Some((x.parse().ok()?, y.parse().ok()?)),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+    fn parse_path_d(d: &str) -> Vec<(f32, f32)> {
+        // Minimal M/L absolute path parsing — what the pen emits.
+        let mut out = Vec::new();
+        let mut tokens = d.split_whitespace().peekable();
+        while let Some(tok) = tokens.next() {
+            if tok == "M" || tok == "L" {
+                if let (Some(x), Some(y)) = (tokens.next(), tokens.next()) {
+                    if let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) {
+                        out.push((x, y));
+                    }
+                }
+            }
+        }
+        out
+    }
+    let mut shapes = Vec::new();
+    let empty = Vec::new();
+    let children = svg_node
+        .get("children")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
+    for child in children {
+        let Some(cid) = child.as_str() else { continue };
+        let Some(cn) = nodes.get(cid) else { continue };
+        let attrs = cn.get("attributes").cloned().unwrap_or(Value::Null);
+        let get = |k: &str| attrs.get(k).and_then(Value::as_str).unwrap_or("");
+        let color = parse_color(get("stroke")).unwrap_or_else(|| Hsla::from(gpui::black()));
+        let width: f32 = get("stroke-width")
+            .trim_end_matches("px")
+            .parse()
+            .unwrap_or(2.0);
+        let ctag = cn.get("tag").and_then(Value::as_str).unwrap_or("");
+        let (points, closed) = match ctag {
+            "polyline" => (parse_points(get("points")), false),
+            "polygon" => (parse_points(get("points")), true),
+            "path" => (parse_path_d(get("d")), false),
+            "line" => {
+                let x1: f32 = get("x1").parse().unwrap_or(0.0);
+                let y1: f32 = get("y1").parse().unwrap_or(0.0);
+                let x2: f32 = get("x2").parse().unwrap_or(0.0);
+                let y2: f32 = get("y2").parse().unwrap_or(0.0);
+                (vec![(x1, y1), (x2, y2)], false)
+            }
+            _ => continue,
+        };
+        shapes.push((points, color, width, closed));
+    }
+    shapes
 }

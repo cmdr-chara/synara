@@ -830,6 +830,55 @@ impl Native {
         self.edit_canvas_layer_quiet(work_id, page_id, frame_id, operation, cx);
     }
 
+    /// Paper pen tool: commit the collected anchors as an SVG polyline
+    /// layer in the selected frame, normalized to the stroke bounding box.
+    pub(super) fn commit_canvas_pen(&mut self, cx: &mut Context<Self>) {
+        if self.canvas_pen.len() < 2 {
+            self.canvas_pen.clear();
+            self.canvas_pen_cursor = None;
+            return;
+        }
+        let Some((wid, pid, fid)) = self.canvas_ids() else {
+            self.canvas_pen.clear();
+            self.canvas_pen_cursor = None;
+            return;
+        };
+        let pts = std::mem::take(&mut self.canvas_pen);
+        self.canvas_pen_cursor = None;
+        let min_x = pts.iter().map(|p| p.0).fold(f32::INFINITY, f32::min);
+        let min_y = pts.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
+        let max_x = pts.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max);
+        let max_y = pts.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max);
+        let pad = 2.0_f32;
+        let w = (max_x - min_x + pad * 2.0).max(1.0);
+        let h = (max_y - min_y + pad * 2.0).max(1.0);
+        let points = pts
+            .iter()
+            .map(|(x, y)| format!("{:.1},{:.1}", x - min_x + pad, y - min_y + pad))
+            .collect::<Vec<_>>()
+            .join(" ");
+        // Like every shell creation, the vector lands inside the frame's
+        // first root container — forest-level roots render below the
+        // frame's own 480px container and stay invisible.
+        let parent = self
+            .canvas_frame_layers(&fid)
+            .and_then(|l| {
+                l.get("roots")
+                    .and_then(Value::as_array)
+                    .and_then(|r| r.first().cloned())
+            })
+            .and_then(|r| r.as_str().map(str::to_string));
+        let html = format!(
+            "<svg width=\"{w:.0}\" height=\"{h:.0}\"><polyline points=\"{points}\" fill=\"none\" stroke=\"#1c1c1e\" stroke-width=\"2\"/></svg>"
+        );
+        let op = json!({
+            "type": "insert_html",
+            "parentId": parent,
+            "html": html,
+        });
+        self.edit_canvas_layer(wid, pid, fid, op, cx);
+    }
+
     /// Paper undo: restore the last pre-edit layer tree of the frame.
     pub(super) fn undo_canvas_layer(&mut self, cx: &mut Context<Self>) {
         let Some((wid, pid, fid)) = self.canvas_ids() else {

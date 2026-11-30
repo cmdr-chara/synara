@@ -813,12 +813,23 @@ impl Native {
                                 this.canvas_selection = Some(frame_id.clone());
                                 cx.notify();
                             }));
+                        let layer_clicker: super::canvas_render::LayerClickHandler =
+                            std::rc::Rc::new({
+                                let ent = cx.entity();
+                                move |lid: String, _w, cx_app| {
+                                    let _ = ent.update(cx_app, |this, cx| {
+                                        this.canvas_layer_sel = Some(lid.clone());
+                                        cx.notify();
+                                    });
+                                }
+                            });
                         for element in super::canvas_render::render_layers_scaled(
                             &layers,
                             &arr(&work, "assets"),
                             Some(&self.md_images),
                             zoom,
                             self.canvas_layer_sel.as_deref(),
+                            Some(&layer_clicker),
                         ) {
                             frame_el = frame_el.child(element);
                         }

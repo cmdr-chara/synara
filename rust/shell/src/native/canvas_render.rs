@@ -6,8 +6,8 @@
 //! system does not have) are ignored rather than approximated wrongly.
 
 use gpui_kit::gpui::{
-    div, img, px, rgb, rgba, AnyElement, FontWeight, Hsla, ImageSource, IntoElement, ParentElement,
-    RenderImage, Styled,
+    div, img, px, rgb, rgba, AnyElement, App, FontWeight, Hsla, ImageSource, InteractiveElement,
+    IntoElement, ParentElement, RenderImage, StatefulInteractiveElement, Styled, Window,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -269,12 +269,17 @@ pub fn render_layers_with_assets(
         >,
     >,
 ) -> Vec<AnyElement> {
-    render_layers_scaled(layers, assets, images, 1.0, None)
+    render_layers_scaled(layers, assets, images, 1.0, None, None)
 }
 
 /// Zoom-aware rendering: every measurement in the layer styles is
 /// multiplied by `scale` so the canvas viewport zoom actually scales the
 /// frame contents instead of only the frame box.
+/// Click handler invoked with the layer id when a layer is clicked in the
+/// canvas surface. Passed down from the view so the pure renderer stays
+/// free of gpui context plumbing.
+pub type LayerClickHandler = std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>;
+
 pub fn render_layers_scaled(
     layers: &Value,
     assets: &[Value],
@@ -285,8 +290,9 @@ pub fn render_layers_scaled(
     >,
     scale: f32,
     selected: Option<&str>,
+    on_layer_click: Option<&LayerClickHandler>,
 ) -> Vec<AnyElement> {
-    render_layers_inner(layers, assets, images, scale, selected)
+    render_layers_inner(layers, assets, images, scale, selected, on_layer_click)
 }
 
 fn render_layers_inner(
@@ -299,6 +305,7 @@ fn render_layers_inner(
     >,
     scale: f32,
     selected: Option<&str>,
+    on_layer_click: Option<&LayerClickHandler>,
 ) -> Vec<AnyElement> {
     let roots = layers
         .get("roots")
@@ -329,6 +336,7 @@ fn render_layers_inner(
                     images,
                     scale,
                     selected,
+                    on_click: on_layer_click,
                 },
             )
         })
@@ -344,6 +352,22 @@ struct RenderCtx<'a> {
     >,
     scale: f32,
     selected: Option<&'a str>,
+    on_click: Option<&'a LayerClickHandler>,
+}
+
+fn wrap_layer_click(el: gpui_kit::gpui::Div, id: &str, rcx: &RenderCtx) -> AnyElement {
+    if let Some(cb) = rcx.on_click {
+        let cb = cb.clone();
+        let lid = id.to_string();
+        return el
+            .id(gpui_kit::gpui::ElementId::Name(
+                format!("cl-{lid}").into(),
+            ))
+            .cursor_pointer()
+            .on_click(move |_ev, _w, cx| cb(lid.clone(), _w, cx))
+            .into_any_element();
+    }
+    el.into_any_element()
 }
 
 fn render_node(
@@ -359,7 +383,7 @@ fn render_node(
     match node.get("type").and_then(Value::as_str)? {
         "text" => {
             let text = node.get("text").and_then(Value::as_str).unwrap_or("");
-            Some(div().child(text.to_string()).into_any_element())
+            Some(wrap_layer_click(div().child(text.to_string()), id, rcx))
         }
         "element" => {
             let attrs = node.get("attributes").cloned().unwrap_or(Value::Null);
@@ -510,7 +534,7 @@ fn render_node(
                     }
                 }
             }
-            Some(el.into_any_element())
+            Some(wrap_layer_click(el, id, rcx))
         }
         _ => None,
     }

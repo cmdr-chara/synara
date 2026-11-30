@@ -771,6 +771,85 @@ impl Native {
                 // Inspector: upstream shows the selected frame's layout in a
                 // side panel; here a compact read-only section under the
                 // canvas while editing interactions land slice by slice.
+                if let Some(ctid) = self.canvas_comment_sel.clone() {
+                    for page in arr(&work, "pages") {
+                        for thread in arr(page, "commentThreads") {
+                            if str_at(thread, "id") != ctid {
+                                continue;
+                            }
+                            let status = str_at(thread, "status").to_string();
+                            let wid = str_at(&work, "id").to_string();
+                            let pid = str_at(page, "id").to_string();
+                            let tid2 = ctid.clone();
+                            let next = if status == "resolved" {
+                                "open"
+                            } else {
+                                "resolved"
+                            };
+                            let mut tv = v_flex()
+                                .w_full()
+                                .gap_1()
+                                .mt_2()
+                                .pt_2()
+                                .border_t_1()
+                                .border_color(theme.border)
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .justify_between()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_size(px(11.))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(theme.muted_foreground)
+                                                .child(format!("Comments · {status}")),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("design-comment-toggle")
+                                                .cursor_pointer()
+                                                .px(px(6.))
+                                                .py(px(1.))
+                                                .rounded(px(4.))
+                                                .border_1()
+                                                .border_color(theme.border)
+                                                .text_size(px(11.))
+                                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                                    this.set_canvas_comment_status(
+                                                        wid.clone(),
+                                                        pid.clone(),
+                                                        tid2.clone(),
+                                                        next.to_string(),
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child(if status == "resolved" {
+                                                    "Reopen"
+                                                } else {
+                                                    "Resolve"
+                                                }),
+                                        ),
+                                );
+                            for msg in arr(thread, "messages") {
+                                let kind = str_at(get(msg, "author"), "kind").to_string();
+                                let text = str_at(msg, "text").to_string();
+                                tv = tv.child(
+                                    v_flex()
+                                        .w_full()
+                                        .child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(theme.muted_foreground)
+                                                .child(kind),
+                                        )
+                                        .child(div().text_size(px(12.)).child(text)),
+                                );
+                            }
+                            design_area = design_area.child(tv);
+                        }
+                    }
+                }
                 if let Some(sel) = self.canvas_selection.clone() {
                     for page in arr(&work, "pages") {
                         for frame in arr(page, "frames") {
@@ -820,6 +899,56 @@ impl Native {
                                     .child(row("Layers", format!("{node_count}"))),
                             );
                         }
+                    }
+                }
+                // Comment pins: upstream draws one badge per open thread at
+                // its canvas anchor; clicking a pin opens the thread below.
+                for page in arr(&work, "pages") {
+                    for thread in arr(page, "commentThreads") {
+                        if str_at(thread, "status") == "resolved" {
+                            continue;
+                        }
+                        let tx = get(thread, "x").as_f64().unwrap_or(0.0) as f32;
+                        let ty = get(thread, "y").as_f64().unwrap_or(0.0) as f32;
+                        let tid = str_at(thread, "id").to_string();
+                        let count = get(thread, "messages")
+                            .as_array()
+                            .map(|m| m.len())
+                            .unwrap_or(0);
+                        let active = self.canvas_comment_sel.as_deref() == Some(tid.as_str());
+                        surface = surface.child(
+                            div()
+                                .absolute()
+                                .left(px(tx * zoom))
+                                .top(px(ty * zoom))
+                                .child(
+                                    div()
+                                        .id(gpui::ElementId::Name(
+                                            format!("design-comment-{tid}").into(),
+                                        ))
+                                        .cursor_pointer()
+                                        .w(px(20.))
+                                        .h(px(20.))
+                                        .rounded(px(10.))
+                                        .bg(if active {
+                                            gpui::Hsla::from(gpui::blue())
+                                        } else {
+                                            gpui::Hsla::from(gpui::yellow())
+                                        })
+                                        .border_1()
+                                        .border_color(gpui::white())
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(10.))
+                                        .text_color(gpui::white())
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.canvas_comment_sel = Some(tid.clone());
+                                            cx.notify();
+                                        }))
+                                        .child(format!("{count}")),
+                                ),
+                        );
                     }
                 }
                 surface = surface.w(px(max_x.max(600.))).h(px(max_y.max(400.)));

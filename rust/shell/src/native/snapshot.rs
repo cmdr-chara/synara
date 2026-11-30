@@ -714,6 +714,47 @@ impl Native {
         .detach();
     }
 
+    /// Set a comment thread's status through `canvas.changeComments`, then
+    /// reload the open work so pins and the thread view reflect the change.
+    pub(super) fn set_canvas_comment_status(
+        &mut self,
+        work_id: String,
+        page_id: String,
+        thread_id: String,
+        status: String,
+        cx: &mut Context<Self>,
+    ) {
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let c2 = cell.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&c2) })
+                .await;
+            if let Some(client) = client {
+                let payload = json!({
+                    "workId": work_id,
+                    "pageId": page_id,
+                    "operation": {"type": "set_status", "threadId": thread_id, "status": status},
+                });
+                let ok = cx
+                    .background_executor()
+                    .spawn(async move { client.call("canvas.changeComments", payload) })
+                    .await
+                    .is_some();
+                if ok {
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(work) = this.canvas_open.clone() {
+                            let wid = str_at(&work, "id").to_string();
+                            this.open_canvas_work(wid, cx);
+                        }
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn open_canvas_work(&mut self, work_id: String, cx: &mut Context<Self>) {
         self.canvas_loading = true;
         let client = self.client.clone();

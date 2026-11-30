@@ -153,23 +153,56 @@ pub fn current_locale() -> String {
     resolve_locale(&language_preference(), &SYSTEM_LANGUAGES)
 }
 
+fn catalog_get(locale: &str, key: &str) -> Option<String> {
+    catalog(locale).get(key).cloned()
+}
+
+/// Look up a key in one locale, resolving i18next plural forms: a bare key
+/// with only `_one`/`_other` variants present resolves to `_other` (the form
+/// the shell's English copy already uses universally).
+fn lookup(locale: &str, key: &str) -> Option<String> {
+    if let Some(hit) = catalog_get(locale, key) {
+        return Some(hit);
+    }
+    catalog_get(locale, &format!("{key}_other"))
+}
+
+fn lookup_plural(locale: &str, key: &str, count: Option<i64>) -> Option<String> {
+    if count == Some(1) {
+        if let Some(hit) = catalog_get(locale, &format!("{key}_one")) {
+            return Some(hit);
+        }
+    }
+    lookup(locale, key)
+}
+
 /// Translate a `namespace:key` id. English fallback, then the key itself.
 pub fn t(key: &str) -> String {
     let locale = current_locale();
     if locale != "en" {
-        if let Some(hit) = catalog(&locale).get(key) {
-            return hit.clone();
+        if let Some(hit) = lookup(&locale, key) {
+            return hit;
         }
     }
-    if let Some(hit) = catalog("en").get(key) {
-        return hit.clone();
+    if let Some(hit) = lookup("en", key) {
+        return hit;
     }
     key.to_string()
 }
 
 /// Translate with `{{var}}` interpolation pairs.
 pub fn t_with<K: AsRef<str>, V: std::fmt::Display>(key: &str, vars: &[(K, V)]) -> String {
-    let mut out = t(key);
+    let count = vars
+        .iter()
+        .find_map(|(_, v)| v.to_string().parse::<i64>().ok());
+    let locale = current_locale();
+    let mut out = if locale != "en" {
+        lookup_plural(&locale, key, count)
+            .or_else(|| lookup_plural("en", key, count))
+    } else {
+        lookup_plural("en", key, count)
+    }
+    .unwrap_or_else(|| key.to_string());
     for (name, value) in vars {
         out = out.replace(&format!("{{{{{}}}}}", name.as_ref()), &value.to_string());
     }
@@ -279,6 +312,26 @@ mod tests {
         }
         assert_eq!(t_text("no such english string xyz"), "no such english string xyz");
         assert_eq!(t_text("ab"), "ab");
+        // Plural forms: count 1 picks _one when present, otherwise _other.
+        set_language_preference("en");
+        let cat = catalog("en");
+        if let Some(base) = cat
+            .keys()
+            .filter(|k| k.ends_with("_one"))
+            .map(|k| k.trim_end_matches("_one").to_string())
+            .find(|base| cat.contains_key(&format!("{base}_other")))
+        {
+            let one = t_with(&base, &[("count", 1)]);
+            let other = t_with(&base, &[("count", 3)]);
+            let raw_one = cat[&format!("{base}_one")].clone();
+            let raw_other = cat[&format!("{base}_other")].clone();
+            // Output is the plural-selected template with vars interpolated.
+            assert_eq!(one, raw_one.replace("{{count}}", "1"));
+            assert_eq!(other, raw_other.replace("{{count}}", "3"));
+            if raw_one != raw_other {
+                assert_ne!(one, other);
+            }
+        }
         set_language_preference("system");
     }
 }

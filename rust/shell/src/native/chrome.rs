@@ -1087,6 +1087,90 @@ impl Native {
                                 // Selected layer style declarations, read-only for now.
                                 if let Some(layer_id) = self.canvas_layer_sel.clone() {
                                     if let Some(node) = nodes_by_id.get(&layer_id) {
+                                        // Editor: text nodes edit their text, elements
+                                        // their style attribute; Apply writes one
+                                        // editLayers operation.
+                                        let is_text_node = str_at(node, "type") == "text";
+                                        let current = if is_text_node {
+                                            str_at(node, "text").to_string()
+                                        } else {
+                                            node.get("attributes")
+                                                .and_then(|a| a.get("style"))
+                                                .and_then(Value::as_str)
+                                                .unwrap_or("")
+                                                .to_string()
+                                        };
+                                        if self.canvas_layer_edit_for.as_deref()
+                                            != Some(layer_id.as_str())
+                                        {
+                                            self.canvas_layer_edit = Some(cx.new(|cx| {
+                                                InputState::new(window, cx)
+                                            }));
+                                            if let Some(input) = self.canvas_layer_edit.clone() {
+                                                input.update(cx, |input, cx| {
+                                                    input.set_value(current.clone(), window, cx);
+                                                });
+                                            }
+                                            self.canvas_layer_edit_for = Some(layer_id.clone());
+                                        }
+                                        if let Some(input) = self.canvas_layer_edit.clone() {
+                                            let wid4 = str_at(&work, "id").to_string();
+                                            let pid4 = str_at(page, "id").to_string();
+                                            let fid4 = str_at(frame, "id").to_string();
+                                            let lid4 = layer_id.clone();
+                                            let input3 = input.clone();
+                                            insp = insp.child(
+                                                h_flex()
+                                                    .w_full()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .mt_1()
+                                                    .child(div().flex_1().child(Input::new(&input)))
+                                                    .child(
+                                                        div()
+                                                            .id(gpui::ElementId::Name(
+                                                                "layer-apply".into(),
+                                                            ))
+                                                            .cursor_pointer()
+                                                            .px_2()
+                                                            .py(px(2.))
+                                                            .rounded_sm()
+                                                            .bg(theme.accent)
+                                                            .text_color(theme.accent_foreground)
+                                                            .text_size(px(11.))
+                                                            .child("Apply")
+                                                            .on_click(cx.listener(
+                                                                move |this, _ev, _w, cx| {
+                                                                    let value = input3
+                                                                        .read(cx)
+                                                                        .value()
+                                                                        .to_string();
+                                                                    let operation = if is_text_node
+                                                                    {
+                                                                        json!({
+                                                                            "type": "set_text",
+                                                                            "nodeId": lid4.clone(),
+                                                                            "text": value,
+                                                                        })
+                                                                    } else {
+                                                                        json!({
+                                                                            "type": "set_attributes",
+                                                                            "nodeId": lid4.clone(),
+                                                                            "attributes": {"style": value},
+                                                                        })
+                                                                    };
+                                                                    this.edit_canvas_layer(
+                                                                        wid4.clone(),
+                                                                        pid4.clone(),
+                                                                        fid4.clone(),
+                                                                        operation,
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            )),
+                                                    ),
+                                            );
+                                        }
                                         let style = node
                                             .get("attributes")
                                             .and_then(|a| a.get("style"))

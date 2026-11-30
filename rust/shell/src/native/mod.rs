@@ -1531,6 +1531,8 @@ pub struct Native {
     pub(super) canvas_zoom: f32,
     pub(super) canvas_selection: Option<String>,
     pub(super) canvas_layer_sel: Option<String>,
+    pub(super) canvas_layer_edit: Option<Entity<InputState>>,
+    pub(super) canvas_layer_edit_for: Option<String>,
     pub(super) canvas_comment_sel: Option<String>,
     pub(super) canvas_comment_input: Option<Entity<InputState>>,
     /// Live frame drag: origin mouse position (window px), the frame's
@@ -3615,6 +3617,8 @@ impl Native {
                 canvas_zoom: 1.0,
                 canvas_selection: None,
                 canvas_layer_sel: None,
+                canvas_layer_edit: None,
+                canvas_layer_edit_for: None,
                 canvas_comment_sel: None,
                 canvas_comment_input: None,
                 canvas_drag: None,

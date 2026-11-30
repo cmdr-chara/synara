@@ -756,6 +756,41 @@ impl Native {
     }
 
     /// Reply to a comment thread as the user, then reload the work.
+    pub(super) fn edit_canvas_layer(
+        &mut self,
+        work_id: String,
+        page_id: String,
+        frame_id: String,
+        operation: Value,
+        cx: &mut Context<Self>,
+    ) {
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let c2 = cell.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&c2) })
+                .await;
+            if let Some(client) = client {
+                let payload = json!({
+                    "workId": work_id.clone(),
+                    "pageId": page_id,
+                    "frameId": frame_id,
+                    "mutationId": format!("shell-{}", uuid::Uuid::new_v4().simple()),
+                    "operations": [operation],
+                });
+                let _ = client.call("canvas.editLayers", payload);
+                cx.update(|cx| {
+                    this.update(cx, |this, cx| {
+                        this.open_canvas_work(work_id.clone(), cx);
+                    })
+                });
+            }
+            anyhow::Ok(())
+        })
+        .detach();
+    }
+
     pub(super) fn reply_canvas_comment(
         &mut self,
         work_id: String,

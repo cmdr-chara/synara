@@ -2659,12 +2659,39 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                 }
                 "permission.asked" if protocol == OpenCodeProtocol::V2 => {
                     let data = v.get("data").cloned().unwrap_or(Value::Null);
+                    // A child session's permission belongs to the child: the
+                    // approval card lands in the child thread and the reply
+                    // goes to the session that asked (upstream #2349 routing).
+                    let mut perm_session = session_id.clone();
+                    let mut perm_thread = thread_id.to_string();
+                    if let Some(cs) = child_of {
+                        if !subagents.contains_key(cs) {
+                            let titled = subagent_titles.get(cs).cloned();
+                            let ensured = match titled {
+                                Some(title) => {
+                                    crate::subagent_threads::ensure_subagent_thread_titled(
+                                        thread_id, &title,
+                                    )
+                                }
+                                None => {
+                                    crate::subagent_threads::ensure_subagent_thread(thread_id, cs)
+                                }
+                            };
+                            if let Some(ids) = ensured {
+                                subagents.insert(cs.to_string(), (ids.0, ids.1, String::new()));
+                            }
+                        }
+                        if let Some(entry) = subagents.get(cs) {
+                            perm_session = cs.to_string();
+                            perm_thread = entry.0.clone();
+                        }
+                    }
                     handle_permission_request(
                         port,
                         &auth,
-                        &session_id,
+                        &perm_session,
                         &data,
-                        thread_id,
+                        &perm_thread,
                         &turn_id,
                         &turn_runtime_mode,
                         &cancelled,

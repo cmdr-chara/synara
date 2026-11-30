@@ -1425,6 +1425,10 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
         // codex multi-agent v2: agentThreadId -> (child thread id, child message id)
         let mut subagent_threads: std::collections::HashMap<String, (String, String)> =
             std::collections::HashMap::new();
+        // Streaming text of each child agent, flushed on the same cadence as
+        // the main thread so child transcripts grow live instead of at exit.
+        let mut child_text_bufs: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
         let terminal = loop {
             let v = rpc.read_msg()?;
             let method = v.get("method").and_then(Value::as_str).unwrap_or("");
@@ -1498,7 +1502,20 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                 }
                 "item/agentMessage/delta" => {
                     if let Some(d) = v.pointer("/params/delta").and_then(Value::as_str) {
-                        text_buf.push_str(d);
+                        // Multi-agent v2: events carry the thread they belong
+                        // to; a child agent's deltas go to its own transcript.
+                        let owner = event_thread_id(&v);
+                        let child_owned = owner
+                            .as_ref()
+                            .is_some_and(|o| subagent_threads.contains_key(o));
+                        if child_owned {
+                            child_text_bufs
+                                .entry(owner.unwrap_or_default())
+                                .or_default()
+                                .push_str(d);
+                        } else {
+                            text_buf.push_str(d);
+                        }
                     }
                 }
                 "turn/completed" => {
@@ -1552,21 +1569,43 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                     }
                 }
             }
-            if !text_buf.is_empty() && last_flush.elapsed().as_millis() >= 200 {
-                if let Ok(c) = open_state_rw() {
-                    let _ = append_assistant_text(
-                        &c,
-                        thread_id,
-                        &assistant_msg_id,
-                        &turn_id,
-                        &text_buf,
-                        true,
-                    );
+            if last_flush.elapsed().as_millis() >= 200 {
+                if !text_buf.is_empty() {
+                    if let Ok(c) = open_state_rw() {
+                        let _ = append_assistant_text(
+                            &c,
+                            thread_id,
+                            &assistant_msg_id,
+                            &turn_id,
+                            &text_buf,
+                            true,
+                        );
+                    }
+                    text_buf.clear();
                 }
-                text_buf.clear();
+                for (owner, buf) in child_text_bufs.iter_mut() {
+                    if buf.is_empty() {
+                        continue;
+                    }
+                    if let Some((child_tid, child_msg)) = subagent_threads.get(owner) {
+                        crate::subagent_threads::append_subagent_text(
+                            child_tid, child_msg, buf, true,
+                        );
+                        buf.clear();
+                    }
+                }
                 last_flush = std::time::Instant::now();
             }
         };
+        for (owner, buf) in child_text_bufs.iter_mut() {
+            if buf.is_empty() {
+                continue;
+            }
+            if let Some((child_tid, child_msg)) = subagent_threads.get(owner) {
+                crate::subagent_threads::append_subagent_text(child_tid, child_msg, buf, true);
+                buf.clear();
+            }
+        }
         if let Ok(c) = open_state_rw() {
             if !text_buf.is_empty() {
                 let _ = append_assistant_text(
@@ -1753,6 +1792,24 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
     }
 }
 
+/// Multi-agent v2 frames name the thread they belong to at several levels;
+/// upstream reads the same keys (CodexAdapter). Absent means the root thread.
+fn event_thread_id(v: &Value) -> Option<String> {
+    let keys = ["thread_id", "threadId", "threadID", "thread"];
+    for ptr in ["/params", "/params/msg", "/params/item"] {
+        if let Some(obj) = v.pointer(ptr) {
+            for key in keys {
+                if let Some(s) = obj.get(key).and_then(Value::as_str) {
+                    if !s.is_empty() {
+                        return Some(s.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     /// End-to-end verification of codex multi-agent mirroring: a fake `codex`
@@ -1816,6 +1873,7 @@ for line in sys.stdin:
             "type": "subAgentActivity", "kind": "started",
             "agentThreadId": "agent-t-1", "agentPath": "/root/map-auth-flow"}}})
         emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"delta": "root working "}})
+        emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": "agent-t-1", "delta": "child mapping the auth flow "}})
         emit({"jsonrpc": "2.0", "method": "item/completed", "params": {"item": {
             "type": "subAgentActivity", "kind": "completed",
             "agentThreadId": "agent-t-1", "agentPath": "/root/map-auth-flow"}}})
@@ -1929,6 +1987,24 @@ exec python3 '{}' \"$@\"
             child_text.contains("Subagent completed"),
             "missing completion line: {child_text:?}"
         );
+        assert!(
+            child_text.contains("child mapping the auth flow"),
+            "child content not routed into child transcript: {child_text:?}"
+        );
+        // And the root transcript must not absorb the child's content.
+        if let Ok(c) = crate::orchestration_engine::open_state_rw() {
+            let root_text: String = c
+                .query_row(
+                    "SELECT COALESCE(text, '') FROM projection_thread_messages                      WHERE thread_id = 'codex-parent-1' AND role = 'assistant' ORDER BY created_at DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or_default();
+            assert!(
+                !root_text.contains("child mapping the auth flow"),
+                "child content leaked into root transcript: {root_text:?}"
+            );
+        }
         unsafe {
             std::env::remove_var("SYNARA_CODEX_CLI");
         }

@@ -2,17 +2,14 @@
 //!
 //! Codex goes live through `codex_usage` (user-approved: Codex does not ban
 //! OAuth replay, and the rotating-token discipline is ported exactly). Claude
-//! and Antigravity tokens remain untouchable. Claude stays passive; usage
-//! evidence served for it is what the official CLI emits while running turns
-//! (`rate_limit_info`). Antigravity quota instead comes from the documented
-//! standalone `agy -p /usage` report, spawned as the official CLI so Google
-//! OAuth material remains entirely inside `agy`. Runners persist
+//! and Antigravity tokens remain untouchable — those providers stay passive:
+//! the only usage evidence served for them is what the official CLIs emit
+//! themselves while running turns (Claude `rate_limit_info`). Runners persist
 //! the raw payloads per provider; this module shapes them into the shared
 //! `ServerProviderUsageSnapshot` contract.
 
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 use crate::todo::WsErr;
 
@@ -214,300 +211,6 @@ fn with_live_codex(mut snapshot: Value) -> Value {
     }
 }
 
-// ---- Antigravity live quota report ----
-//
-// Google documents `/usage` as a CLI-answered slash command that can be run as
-// its own headless `--print` invocation. There is no JSON quota schema yet, so
-// this parses the stable text report labels and treats every failure as a
-// degraded usage-panel state. The official `agy` binary owns authentication;
-// Synara never reads Google OAuth material.
-
-fn strip_ansi_control(text: &str) -> String {
-    let osc = regex::Regex::new(r"\x1b\][^\x07]*(?:\x07|\x1b\\)").unwrap();
-    let csi = regex::Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").unwrap();
-    let esc = regex::Regex::new(r"\x1b[@-_]").unwrap();
-    let text = osc.replace_all(text, "");
-    let text = csi.replace_all(&text, "");
-    esc.replace_all(&text, "").into_owned()
-}
-
-fn antigravity_group_short(header: &str) -> String {
-    let lower = header.to_ascii_lowercase();
-    if lower.contains("gemini") {
-        "Gemini".to_string()
-    } else if lower.contains("claude") || lower.contains("gpt") {
-        "Claude/GPT".to_string()
-    } else {
-        header
-            .trim()
-            .trim_end_matches(" MODELS")
-            .trim_end_matches(" models")
-            .to_string()
-    }
-}
-
-fn antigravity_reset_ms(text: &str, now_ms: i64) -> Option<String> {
-    let reset =
-        regex::Regex::new(r"(?i)\bresets?\s+in\s+((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s)\s*)+)")
-            .unwrap();
-    let capture = reset.captures(text)?;
-    let mut total = 0.0f64;
-    let parts = regex::Regex::new(r"(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|h|m|s)").unwrap();
-    for part in parts.captures_iter(capture.get(1)?.as_str()) {
-        let value: f64 = part.get(1)?.as_str().parse().ok()?;
-        total += value
-            * match part.get(2)?.as_str() {
-                "ns" => 0.000001,
-                "us" | "µs" | "μs" => 0.001,
-                "ms" => 1.0,
-                "s" => 1_000.0,
-                "m" => 60_000.0,
-                "h" => 3_600_000.0,
-                _ => 0.0,
-            };
-    }
-    (total > 0.0).then(|| crate::todo::iso_from_ms(now_ms + total.round() as i64))
-}
-
-fn parse_antigravity_usage_report(report: &str, now_ms: i64) -> Value {
-    let plain = strip_ansi_control(report);
-    let lines: Vec<&str> = plain.lines().collect();
-    let percent = regex::Regex::new(r"(\d+(?:\.\d+)?)\s*%").unwrap();
-    let mut limits = Vec::new();
-    let mut current_group = String::new();
-    let mut pending_window: Option<(String, &'static str)> = None;
-
-    for (index, line) in lines.iter().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let has_alpha = trimmed.chars().any(char::is_alphabetic);
-        if has_alpha
-            && trimmed == trimmed.to_uppercase()
-            && trimmed.to_ascii_lowercase().contains("models")
-        {
-            current_group = antigravity_group_short(trimmed);
-            pending_window = None;
-            continue;
-        }
-        let lower = trimmed.to_ascii_lowercase();
-        let window = if lower.contains("weekly limit remaining") {
-            Some("Weekly")
-        } else if lower.contains("five hour limit remaining")
-            || lower.contains("5 hour limit remaining")
-        {
-            Some("5h")
-        } else {
-            None
-        };
-        if let Some(window) = window {
-            if !current_group.is_empty() {
-                pending_window = Some((current_group.clone(), window));
-            }
-            continue;
-        }
-        let Some((group, window)) = pending_window.clone() else {
-            continue;
-        };
-        let Some(capture) = percent.captures(trimmed) else {
-            continue;
-        };
-        let Some(remaining) = capture
-            .get(1)
-            .and_then(|value| value.as_str().parse::<f64>().ok())
-        else {
-            continue;
-        };
-        let mut entry = json!({
-            "window": format!("{group} · {window}"),
-            "usedPercent": (100.0 - remaining).clamp(0.0, 100.0),
-        });
-        let lookahead = lines
-            .iter()
-            .skip(index + 1)
-            .take(3)
-            .copied()
-            .collect::<Vec<_>>()
-            .join(" ");
-        if let Some(reset_at) = antigravity_reset_ms(&lookahead, now_ms) {
-            entry["resetsAt"] = json!(reset_at);
-        }
-        limits.push(entry);
-        pending_window = None;
-    }
-    json!({"limits": limits, "usageLines": []})
-}
-
-fn run_antigravity_usage_command() -> Result<String, WsErr> {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
-
-    let binary = crate::acp_runner::antigravity_binary();
-    let mut command = Command::new(binary);
-    command
-        .args(["-p", "/usage", "--print-timeout", "10s"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    crate::provider_env::sanitize_provider_child(&mut command);
-    command
-        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
-        .env("NO_BROWSER", "true")
-        .env("NO_COLOR", "true")
-        .env("TERM", "dumb");
-    let mut child = command
-        .spawn()
-        .map_err(|e| err(&format!("could not launch `agy -p /usage`: {e}")))?;
-    let mut stdout_pipe = child
-        .stdout
-        .take()
-        .ok_or_else(|| err("agy usage stdout unavailable"))?;
-    let mut stderr_pipe = child
-        .stderr
-        .take()
-        .ok_or_else(|| err("agy usage stderr unavailable"))?;
-    let stdout_reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let _ = stdout_pipe.read_to_end(&mut out);
-        out
-    });
-    let stderr_reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut out);
-        out
-    });
-
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(25));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = stdout_reader.join();
-                let stderr = stderr_reader.join().unwrap_or_default();
-                let stderr = String::from_utf8_lossy(&stderr).to_ascii_lowercase();
-                if stderr.contains("authentication required")
-                    || stderr.contains("sign in")
-                    || stderr.contains("login")
-                {
-                    return Err(err("authentication required"));
-                }
-                return Err(err("agy /usage timed out"));
-            }
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(err(&format!("agy /usage wait failed: {e}")));
-            }
-        }
-    };
-    let stdout = stdout_reader.join().unwrap_or_default();
-    let stderr = stderr_reader.join().unwrap_or_default();
-    let stdout = String::from_utf8_lossy(&stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&stderr).into_owned();
-    if !status.success() {
-        let detail = stderr
-            .lines()
-            .chain(stdout.lines())
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or("unknown error");
-        return Err(err(&format!("agy /usage failed: {detail}")));
-    }
-    if stdout.trim().is_empty() {
-        return Err(err("agy /usage returned no report"));
-    }
-    Ok(stdout)
-}
-
-static ANTIGRAVITY_USAGE_CACHE: std::sync::LazyLock<Mutex<Option<(i64, Result<Value, String>)>>> =
-    std::sync::LazyLock::new(|| Mutex::new(None));
-
-fn fetch_live_antigravity_usage_cached(now_ms: i64) -> Result<Value, WsErr> {
-    const OK_TTL_MS: i64 = 5 * 60 * 1000;
-    const ERR_TTL_MS: i64 = 60 * 1000;
-    if let Ok(cache) = ANTIGRAVITY_USAGE_CACHE.lock() {
-        if let Some((fetched_at, outcome)) = cache.as_ref() {
-            let ttl = if outcome.is_ok() {
-                OK_TTL_MS
-            } else {
-                ERR_TTL_MS
-            };
-            if now_ms - fetched_at < ttl {
-                return outcome.clone().map_err(|e| err(&e.to_string()));
-            }
-        }
-    }
-    let outcome = run_antigravity_usage_command()
-        .map(|report| parse_antigravity_usage_report(&report, now_ms))
-        .and_then(|live| {
-            if live
-                .get("limits")
-                .and_then(Value::as_array)
-                .is_some_and(|limits| !limits.is_empty())
-            {
-                Ok(live)
-            } else {
-                Err(err("agy /usage did not report model quota rows"))
-            }
-        })
-        .map_err(|e| e.0);
-    if let Ok(mut cache) = ANTIGRAVITY_USAGE_CACHE.lock() {
-        *cache = Some((now_ms, outcome.clone()));
-    }
-    outcome.map_err(|e| err(&e.to_string()))
-}
-
-fn with_live_antigravity(mut snapshot: Value) -> Value {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-    match fetch_live_antigravity_usage_cached(now_ms) {
-        Ok(live) => {
-            snapshot["limits"] = live.get("limits").cloned().unwrap_or(json!([]));
-            snapshot["usageLines"] = live.get("usageLines").cloned().unwrap_or(json!([]));
-            snapshot["source"] = json!("agy-headless-usage");
-            snapshot["status"] = json!("ok");
-            snapshot["updatedAt"] = json!(crate::todo::iso_from_ms(now_ms));
-            snapshot
-                .as_object_mut()
-                .map(|object| object.remove("detail"));
-            snapshot
-        }
-        Err(e) => {
-            let empty = snapshot
-                .get("limits")
-                .and_then(Value::as_array)
-                .map(|limits| limits.is_empty())
-                .unwrap_or(true)
-                && snapshot
-                    .get("usageLines")
-                    .and_then(Value::as_array)
-                    .map(|lines| lines.is_empty())
-                    .unwrap_or(true);
-            if empty {
-                let lower = e.0.to_ascii_lowercase();
-                if lower.contains("auth") || lower.contains("sign in") || lower.contains("login") {
-                    snapshot["status"] = json!("needs-auth");
-                    snapshot["detail"] = json!("Sign in with `agy` to see Antigravity usage.");
-                } else {
-                    snapshot["status"] = json!("error");
-                    snapshot["detail"] = json!(format!("Antigravity usage unavailable: {}", e.0));
-                }
-            } else {
-                snapshot["stale"] = json!(true);
-            }
-            snapshot
-        }
-    }
-}
-
 fn all_snapshots() -> Vec<Value> {
     let dir = usage_dir();
     let mut out = Vec::new();
@@ -524,8 +227,6 @@ fn all_snapshots() -> Vec<Value> {
                 let mut snap = snapshot_from(provider, &record);
                 if provider == "codex" {
                     snap = with_live_codex(snap);
-                } else if provider == "antigravity" {
-                    snap = with_live_antigravity(snap);
                 }
                 out.push(snap);
             }
@@ -537,16 +238,6 @@ fn all_snapshots() -> Vec<Value> {
     {
         out.push(with_live_codex(json!({
             "provider": "codex",
-            "limits": [],
-            "usageLines": [],
-        })));
-    }
-    if !out
-        .iter()
-        .any(|snap| snap.get("provider").and_then(Value::as_str) == Some("antigravity"))
-    {
-        out.push(with_live_antigravity(json!({
-            "provider": "antigravity",
             "limits": [],
             "usageLines": [],
         })));
@@ -600,16 +291,6 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
                     })
                 });
                 return Ok(with_live_codex(base));
-            }
-            if provider == "antigravity" {
-                let base = base.unwrap_or_else(|| {
-                    json!({
-                        "provider": "antigravity",
-                        "limits": [],
-                        "usageLines": [],
-                    })
-                });
-                return Ok(with_live_antigravity(base));
             }
             let Some(snapshot) = base else {
                 return Err(err(&format!(
@@ -807,71 +488,4 @@ fn consume_codex_reset_credit(payload: &Value) -> Result<&'static str, WsErr> {
     let _ = child.kill();
     let _ = child.wait();
     result
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn antigravity_usage_report_parses_remaining_percentages() {
-        let report = r#"
-Models & Quota
-
-GEMINI MODELS
- Models within this group: Gemini Flash, Gemini Pro
- Weekly Limit Remaining
- [################################] 100.00%
- Quota available
- Five Hour Limit Remaining
- [############                    ] 37.50%
- Resets in 1h30m
-
-CLAUDE AND GPT MODELS
- Models within this group: Claude Opus, Claude Sonnet, GPT-OSS
- Weekly Limit Remaining
- [######                          ] 20.00%
- Quota available
-"#;
-        let parsed = parse_antigravity_usage_report(report, 1_700_000_000_000);
-        let limits = parsed.get("limits").and_then(Value::as_array).unwrap();
-        assert_eq!(limits.len(), 3);
-        assert_eq!(
-            limits[0].get("window").and_then(Value::as_str),
-            Some("Gemini · Weekly")
-        );
-        assert_eq!(
-            limits[0].get("usedPercent").and_then(Value::as_f64),
-            Some(0.0)
-        );
-        assert_eq!(
-            limits[1].get("window").and_then(Value::as_str),
-            Some("Gemini · 5h")
-        );
-        assert_eq!(
-            limits[1].get("usedPercent").and_then(Value::as_f64),
-            Some(62.5)
-        );
-        assert!(limits[1].get("resetsAt").and_then(Value::as_str).is_some());
-        assert_eq!(
-            limits[2].get("window").and_then(Value::as_str),
-            Some("Claude/GPT · Weekly")
-        );
-        assert_eq!(
-            limits[2].get("usedPercent").and_then(Value::as_f64),
-            Some(80.0)
-        );
-    }
-
-    #[test]
-    fn antigravity_usage_report_strips_ansi() {
-        let report = "\x1b[1mGEMINI MODELS\x1b[0m\nWeekly Limit Remaining\n\x1b[32m50.00%\x1b[0m\n";
-        let parsed = parse_antigravity_usage_report(report, 0);
-        let limits = parsed.get("limits").and_then(Value::as_array).unwrap();
-        assert_eq!(limits.len(), 1);
-        assert_eq!(
-            limits[0].get("usedPercent").and_then(Value::as_f64),
-            Some(50.0)
-        );
-    }
 }

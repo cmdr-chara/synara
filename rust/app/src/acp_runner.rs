@@ -595,18 +595,6 @@ fn resolve_provider_binary(
     default_binary.to_string()
 }
 
-pub(crate) fn antigravity_binary() -> String {
-    resolve_provider_binary(
-        "agy",
-        &[
-            "SYNARA_ANTIGRAVITY_CLI",
-            "ANTIGRAVITY_BINARY_PATH",
-            "AGY_BINARY_PATH",
-        ],
-        &[".local/bin/agy"],
-    )
-}
-
 fn devin_traits_requested(model_selection: &Value) -> bool {
     model_selection
         .pointer("/options/reasoningEffort")
@@ -4422,8 +4410,14 @@ fn run_turn(
             } else {
                 "ready"
             };
-            let error_message =
-                usage_failure.map(|failure| format!("{} ({})", failure.message, failure.code));
+            let error_message = usage_failure.map(|failure| {
+                let reset = failure
+                    .reset_at
+                    .as_deref()
+                    .map(|reset_at| format!(" Reset expected at {reset_at}."))
+                    .unwrap_or_default();
+                format!("{} ({}){reset}", failure.message, failure.code)
+            });
             crate::claude_runner::write_turn_completed_activity(
                 &conn,
                 thread_id,
@@ -4434,11 +4428,6 @@ fn run_turn(
                 error_message.as_deref(),
             );
             set_turn_state(&conn, thread_id, &turn_id, state, true)?;
-            if let Some(reset_at) = usage_failure.and_then(|failure| failure.reset_at.as_deref()) {
-                crate::usage_limit::schedule_detected_recovery(
-                    &conn, thread_id, &turn_id, provider, reset_at,
-                );
-            }
             set_session(
                 &conn,
                 thread_id,

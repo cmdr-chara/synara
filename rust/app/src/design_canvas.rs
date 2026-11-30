@@ -118,7 +118,10 @@ pub struct DesignCommentThread {
 pub struct DesignPage {
     pub id: String,
     pub title: String,
+    #[serde(rename = "viewport", alias = "camera")]
     pub camera: DesignViewport,
+    #[serde(rename = "exportSettings", skip_serializing_if = "Option::is_none")]
+    pub export_settings: Option<std::collections::HashMap<String, Vec<Value>>>,
     pub frames: Vec<DesignFrame>,
     #[serde(rename = "commentThreads", default)]
     pub comment_threads: Vec<DesignCommentThread>,
@@ -395,6 +398,7 @@ pub fn empty_work(id: &str, title: &str) -> DesignWork {
             frames: Vec::new(),
             comment_threads: Vec::new(),
             icon: None,
+            export_settings: None,
         }],
         assets: Vec::new(),
         chat_thread_ids: Vec::new(),

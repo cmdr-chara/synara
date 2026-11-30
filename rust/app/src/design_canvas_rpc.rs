@@ -32,6 +32,7 @@ pub fn handles(tag: &str) -> bool {
             | "canvas.putFrame"
             | "canvas.editLayers"
             | "canvas.changePages"
+            | "canvas.layout"
             | "canvas.getAsset"
             | "canvas.putAsset"
     ) || (tag.starts_with("canvas.") && is_deferred(tag))
@@ -47,7 +48,6 @@ fn is_deferred(tag: &str) -> bool {
             | "canvas.createFolder"
             | "canvas.fontCatalog"
             | "canvas.importImage"
-            | "canvas.layout"
             | "canvas.restoreFrames"
             | "canvas.restoreTurn"
             | "canvas.setChatSelection"
@@ -310,6 +310,7 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
                             frames: Vec::new(),
                             comment_threads: Vec::new(),
                             icon: None,
+                            export_settings: None,
                         });
                     }
                     "rename" => {
@@ -328,6 +329,191 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
                     }
                     other => return Err(err(format!("unknown page op {other}"))),
                 }
+            }
+            save_work(&mut work)?;
+            Ok(json!({"work": work}))
+        }
+        "canvas.layout" => {
+            let work_id = payload
+                .get("workId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.layout missing workId"))?;
+            let page_id = payload
+                .get("pageId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| err("canvas.layout missing pageId"))?;
+            let mut work = load_work(work_id)?;
+            let page = work
+                .pages
+                .iter_mut()
+                .find(|p| p.id == page_id)
+                .ok_or_else(|| err(format!("canvas.layout unknown page {page_id}")))?;
+            if let Some(vp) = payload.get("viewport") {
+                page.camera = serde_json::from_value(vp.clone())
+                    .map_err(|e| err(format!("canvas.layout invalid viewport: {e}")))?;
+            }
+            let patches: Vec<&Value> = payload
+                .get("frames")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().collect())
+                .unwrap_or_default();
+            if patches.len() > 48 {
+                return Err(err("canvas.layout patches at most 48 frames"));
+            }
+            let order: Vec<String> = payload
+                .get("order")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            {
+                let mut seen = std::collections::HashSet::new();
+                for id in &order {
+                    if !seen.insert(id.clone()) {
+                        return Err(err("Duplicate frame ID in layout order."));
+                    }
+                    if !page.frames.iter().any(|f| &f.id == id) {
+                        return Err(err(format!("canvas.layout unknown frame {id}")));
+                    }
+                }
+            }
+            for patch in &patches {
+                let id = patch
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| err("canvas.layout patch missing id"))?;
+                if !page.frames.iter().any(|f| f.id == id) {
+                    return Err(err(format!("canvas.layout unknown frame {id}")));
+                }
+                if let Some(w) = patch.get("width").and_then(Value::as_i64) {
+                    if !(16..=4096).contains(&w) {
+                        return Err(err("canvas.layout width out of bounds"));
+                    }
+                }
+                if let Some(h) = patch.get("height").and_then(Value::as_i64) {
+                    if !(16..=16384).contains(&h) {
+                        return Err(err("canvas.layout height out of bounds"));
+                    }
+                }
+            }
+            if !order.is_empty() {
+                let preferred: std::collections::HashSet<&String> = order.iter().collect();
+                let mut ordered: Vec<DesignFrame> = Vec::new();
+                for id in &order {
+                    if let Some(pos) = page.frames.iter().position(|f| &f.id == id) {
+                        ordered.push(page.frames[pos].clone());
+                    }
+                }
+                for frame in &page.frames {
+                    if !preferred.contains(&frame.id) {
+                        ordered.push(frame.clone());
+                    }
+                }
+                page.frames = ordered;
+            }
+            let mut removed: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for patch in &patches {
+                let id = patch.get("id").and_then(Value::as_str).unwrap_or("");
+                if patch.get("remove").and_then(Value::as_bool) == Some(true) {
+                    removed.insert(id.to_string());
+                }
+            }
+            let mut frames = std::mem::take(&mut page.frames);
+            frames.retain(|f| !removed.contains(&f.id));
+            for frame in frames.iter_mut() {
+                let Some(patch) = patches
+                    .iter()
+                    .find(|p| p.get("id").and_then(Value::as_str) == Some(frame.id.as_str()))
+                else {
+                    continue;
+                };
+                let mut content_changed = false;
+                if let Some(w) = patch.get("width").and_then(Value::as_i64) {
+                    if w != frame.width {
+                        frame.width = w;
+                        content_changed = true;
+                    }
+                }
+                if let Some(h) = patch.get("height").and_then(Value::as_i64) {
+                    if h != frame.height {
+                        frame.height = h;
+                        content_changed = true;
+                    }
+                }
+                if let Some(t) = patch.get("title").and_then(Value::as_str) {
+                    if t != frame.title {
+                        frame.title = t.to_string();
+                        content_changed = true;
+                    }
+                }
+                if let Some(x) = patch.get("x").and_then(Value::as_f64) {
+                    frame.x = x;
+                }
+                if let Some(y) = patch.get("y").and_then(Value::as_f64) {
+                    frame.y = y;
+                }
+                if let Some(hidden) = patch.get("hidden").and_then(Value::as_bool) {
+                    frame.hidden = if hidden { Some(true) } else { None };
+                }
+                if let Some(locked) = patch.get("locked").and_then(Value::as_bool) {
+                    frame.locked = if locked { Some(true) } else { None };
+                }
+                if content_changed {
+                    frame.revision += 1;
+                }
+            }
+            page.frames = frames;
+            page.comment_threads
+                .retain(|thread| !removed.contains(thread.frame_id.as_deref().unwrap_or("")));
+            if let Some(rows) = payload.get("exportSettings").and_then(Value::as_array) {
+                if rows.len() > 200 {
+                    return Err(err("canvas.layout export settings at most 200 rows"));
+                }
+                let mut settings = page.export_settings.take().unwrap_or_default();
+                for row in rows {
+                    let key = row.get("key").and_then(Value::as_str).unwrap_or("");
+                    if key.is_empty() {
+                        continue;
+                    }
+                    match row.get("entries") {
+                        Some(Value::Array(entries)) if !entries.is_empty() => {
+                            let parsed: Vec<Value> = entries.clone();
+                            settings.insert(key.to_string(), parsed);
+                        }
+                        _ => {
+                            settings.remove(key);
+                        }
+                    }
+                }
+                let keys: Vec<String> = settings.keys().cloned().collect();
+                for key in keys {
+                    let mut parts = key.split(':');
+                    let _scope = parts.next();
+                    let frame_id = parts.next().unwrap_or("");
+                    let layer_id = parts.next();
+                    let frame = page.frames.iter().find(|f| f.id == frame_id);
+                    let alive = match (frame, layer_id) {
+                        (Some(f), Some(layer)) => f.layers.nodes.iter().any(|n| n.id() == layer),
+                        (Some(_), None) => true,
+                        _ => false,
+                    };
+                    if !alive {
+                        settings.remove(&key);
+                    }
+                }
+                if settings.len() > 500 {
+                    return Err(err(
+                        "A canvas page keeps export settings for at most 500 layers.",
+                    ));
+                }
+                page.export_settings = if settings.is_empty() {
+                    None
+                } else {
+                    Some(settings)
+                };
             }
             save_work(&mut work)?;
             Ok(json!({"work": work}))
@@ -462,6 +648,70 @@ mod tests {
             let key = put["sha256"].as_str().unwrap().to_string();
             let got = handle("canvas.getAsset", &json!({"sha256": key})).unwrap();
             assert_eq!(got["bytes"], json!(bytes));
+        });
+    }
+
+    #[test]
+    fn layout_patches_frames_through_rpc() {
+        with_home(|| {
+            let created = handle("canvas.create", &json!({"title": "Layout"})).unwrap();
+            let id = created["work"]["id"].as_str().unwrap().to_string();
+            let page_id = created["work"]["pages"][0]["id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let put = handle(
+                "canvas.putFrame",
+                &json!({
+                    "workId": id,
+                    "pageId": page_id,
+                    "html": "<div>hello</div>",
+                    "frame": {
+                        "title": "One", "x": 0, "y": 0, "width": 320, "height": 480,
+                    },
+                }),
+            )
+            .unwrap();
+            let frame_id = put["frame"]["id"].as_str().unwrap().to_string();
+            let out = handle(
+                "canvas.layout",
+                &json!({
+                    "workId": id,
+                    "pageId": page_id,
+                    "viewport": {"x": 10.0, "y": 20.0, "zoom": 1.5},
+                    "frames": [{"id": frame_id, "x": 40.0, "y": 50.0, "width": 400, "hidden": true}],
+                }),
+            )
+            .unwrap();
+            let page = &out["work"]["pages"][0];
+            assert_eq!(page["viewport"]["x"], json!(10.0));
+            let frame = &page["frames"][0];
+            assert_eq!(frame["x"], json!(40.0));
+            assert_eq!(frame["width"], json!(400));
+            assert_eq!(frame["hidden"], json!(true));
+            assert_eq!(frame["revision"], json!(2));
+            let out2 = handle(
+                "canvas.layout",
+                &json!({
+                    "workId": id,
+                    "pageId": page_id,
+                    "frames": [{"id": frame_id, "remove": true}],
+                }),
+            )
+            .unwrap();
+            assert_eq!(
+                out2["work"]["pages"][0]["frames"].as_array().unwrap().len(),
+                0
+            );
+            let dup = handle(
+                "canvas.layout",
+                &json!({
+                    "workId": id,
+                    "pageId": page_id,
+                    "order": ["missing", "missing"],
+                }),
+            );
+            assert!(dup.is_err());
         });
     }
 

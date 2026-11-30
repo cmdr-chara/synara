@@ -23,7 +23,17 @@ pub struct LspClient {
     pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>,
     notifications: Arc<Mutex<Vec<(String, Value)>>>,
     next_id: AtomicU64,
-    _child: Mutex<Child>,
+    child: Mutex<Child>,
+}
+
+impl Drop for LspClient {
+    fn drop(&mut self) {
+        // Language servers are children of this process but do not exit with
+        // it on their own — kill them so closing the shell leaves no orphans.
+        if let Ok(mut child) = self.child.lock() {
+            let _ = child.kill();
+        }
+    }
 }
 
 impl LspClient {
@@ -132,7 +142,7 @@ impl LspClient {
             pending,
             notifications,
             next_id: AtomicU64::new(1),
-            _child: Mutex::new(child),
+            child: Mutex::new(child),
         });
 
         client.request(

@@ -842,11 +842,12 @@ fn dev_backend_binary_from_exe(exe: &Path) -> Option<PathBuf> {
 }
 
 pub fn install_signal_shutdown(supervisor: BackendSupervisor) {
+    // signal-hook's iterator API is unix-only; on Windows the OS console
+    // control handler is a dedicated slice and the supervisor still shuts
+    // down through the normal drop paths.
+    #[cfg(unix)]
     thread::spawn(move || {
-        #[cfg(unix)]
         let signal_list = [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM];
-        #[cfg(not(unix))]
-        let signal_list = [signal_hook::consts::SIGINT];
         let mut signals = match signal_hook::iterator::Signals::new(signal_list) {
             Ok(signals) => signals,
             Err(e) => {
@@ -859,6 +860,8 @@ pub fn install_signal_shutdown(supervisor: BackendSupervisor) {
             std::process::exit(130);
         }
     });
+    #[cfg(not(unix))]
+    let _ = supervisor;
 }
 
 pub fn launch_summary(launch: &BackendLaunch) -> serde_json::Value {

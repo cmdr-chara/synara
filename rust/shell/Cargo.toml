@@ -7,6 +7,8 @@ description = "Synara desktop shell: gpui-kit (gpui-fast) window embedding the w
 license = "MIT"
 
 [dependencies]
+lsp-types = { version = "0.97", features = ["proposed"] }
+ropey = "=2.0.0-beta.1"
 raw-window-handle = "0.6"
 gpui-kit = { version = "0.12", features = ["gpui-fast", "tree-sitter", "tree-sitter-languages"] }
 gpui-fast-profiler = { package = "gpui-fast", version = "0.1.19", optional = true, features = ["profiler"] }

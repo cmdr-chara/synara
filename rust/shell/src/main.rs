@@ -21,6 +21,7 @@ mod cua;
 mod desktop_identity;
 mod feature_tour;
 mod i18n;
+mod lsp;
 mod native;
 mod product_analytics;
 mod reliability;

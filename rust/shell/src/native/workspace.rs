@@ -1470,16 +1470,34 @@ impl Native {
                     let path_for_dirty = self.open_files[fi].path.clone();
                     cx.subscribe_in(&ed, window, move |this: &mut Self, _state, event, _w, cx| {
                         if let InputEvent::Change = event {
+                            let mut sync = None;
                             if let Some(f) =
                                 this.open_files.iter_mut().find(|f| f.path == path_for_dirty)
                             {
                                 f.dirty = true;
+                                if let Some((client, uri, version)) = f.lsp.as_mut() {
+                                    *version += 1;
+                                    sync = Some((client.clone(), uri.clone(), *version));
+                                }
+                            }
+                            // Full-sync the buffer to the language server on
+                            // every change (TextDocumentSyncKind::Full).
+                            if let Some((client, uri, version)) = sync {
+                                if let Some(f) =
+                                    this.open_files.iter().find(|f| f.path == path_for_dirty)
+                                {
+                                    if let Some(ed) = f.editor.clone() {
+                                        let text = ed.read(cx).value().to_string();
+                                        crate::lsp::did_change(&client, &uri, version, &text);
+                                    }
+                                }
                             }
                             cx.notify();
                         }
                     })
                     .detach();
                     self.open_files[fi].editor = Some(ed);
+                    self.ensure_lsp(fi, cx);
                 }
                 let of = self.open_files[fi].clone();
                 let path = of.path.clone();

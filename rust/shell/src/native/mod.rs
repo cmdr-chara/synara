@@ -1331,6 +1331,9 @@ pub(crate) struct OpenFile {
     pub dirty: bool,
     pub editing: bool,
     pub synced: Option<String>,
+    /// Live language-server session for this file: client, document uri,
+    /// sync version. Attached lazily after the background spawn handshake.
+    pub lsp: Option<(std::sync::Arc<crate::lsp::LspClient>, String, i32)>,
 }
 
 pub struct Native {
@@ -1353,6 +1356,7 @@ pub struct Native {
     file_search_seq: u64,
     sending: bool,
     view_files: bool,
+    pub(crate) lsp_manager: crate::lsp::LspManager,
     files_dir: String,
     files: Vec<Value>,
     /// Explorer tree children per directory path (upstream WorkspaceDirectory:
@@ -3523,6 +3527,7 @@ impl Native {
                 file_search_seq: 0,
                 sending: false,
                 view_files: false,
+                lsp_manager: crate::lsp::LspManager::default(),
                 files_dir: String::new(),
                 files: Vec::new(),
                 tree_entries: std::collections::HashMap::new(),

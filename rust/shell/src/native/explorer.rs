@@ -327,6 +327,7 @@ impl Native {
                             dirty: false,
                             editing: false,
                             synced: None,
+                            lsp: None,
                         });
                         this.active_file = this.open_files.len() - 1;
                     }
@@ -616,6 +617,67 @@ impl Native {
             self.watch_open_file(cx);
         }
         cx.notify();
+    }
+
+    /// Kick off the language server for one open file and attach the
+    /// completion/hover/definition providers once the handshake finishes.
+    /// The blocking spawn runs on the background executor; servers are
+    /// shared per language across tabs through `lsp_manager`.
+    pub(super) fn ensure_lsp(&mut self, fi: usize, cx: &mut Context<Self>) {
+        let Some(f) = self.open_files.get(fi) else {
+            return;
+        };
+        if f.lsp.is_some() {
+            return;
+        }
+        let editor_lang = Self::editor_language(&f.path);
+        // Map editor highlight ids to LSP language ids where they differ.
+        let lang: &'static str = match editor_lang {
+            "tsx" => "typescriptreact",
+            "jsx" => "javascriptreact",
+            other => other,
+        };
+        if crate::lsp::server_for_language(lang).is_none() {
+            return;
+        }
+        let Some(editor) = f.editor.clone() else {
+            return;
+        };
+        let path = f.path.clone();
+        let manager = self.lsp_manager.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let root = crate::lsp::workspace_root(&path);
+            let root_uri = crate::lsp::file_uri(&root);
+            let lang_owned = lang.to_string();
+            let client = cx
+                .background_executor()
+                .spawn(async move { manager.spawn_server(&lang_owned, &root_uri) })
+                .await;
+            let Some(client) = client else {
+                return;
+            };
+            let uri = crate::lsp::file_uri(&path);
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                if let Some(f) = this.open_files.iter_mut().find(|f| f.path == path) {
+                    if f.lsp.is_none() {
+                        f.lsp = Some((client.clone(), uri.clone(), 1));
+                    }
+                }
+                // didOpen carries the live buffer, not the open-time snapshot:
+                // the user may have typed during the handshake.
+                let current = editor.read(cx).value().to_string();
+                crate::lsp::did_open(&client, &uri, lang, &current);
+                let (comp, hov, def) = crate::lsp::providers_for(client, &uri);
+                editor.update(cx, |s, _cx| {
+                    let lsp = s.lsp_mut();
+                    lsp.completion_provider = Some(comp);
+                    lsp.hover_provider = Some(hov);
+                    lsp.definition_provider = Some(def);
+                });
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Map a file path to an editor language id for highlighting.

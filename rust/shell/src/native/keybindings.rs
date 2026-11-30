@@ -578,6 +578,130 @@ impl Native {
                 }
             }
         }
+        // Upstream wrap/ungroup: ⇧F wraps the selected layer in a fresh
+        // container (insert + move in one mutation, ids client-generated),
+        // ⌘⇧G or ⌘⌫ dissolves a container moving its children out.
+        if self.canvas_open.is_some() && !m.function {
+            let key_now = event.keystroke.key.as_str();
+            let wrap_key = m.shift && !m.platform && !m.alt && key_now == "f";
+            let ungroup_key = (m.platform && m.shift && key_now == "g")
+                || (m.platform && !m.shift && !m.alt && key_now == "backspace");
+            if wrap_key || ungroup_key {
+                let other_focused = window
+                    .focused(cx)
+                    .map(|f| f != self.focus_handle)
+                    .unwrap_or(false);
+                if !other_focused {
+                    if let (Some(lid), Some((wid, pid, fid))) =
+                        (self.canvas_layer_sel.clone(), self.canvas_ids())
+                    {
+                        if let Some(layers) = self.canvas_frame_layers(&fid) {
+                            if wrap_key {
+                                if let Some((sibs, pos)) =
+                                    super::canvas_render::layer_siblings(&layers, &lid)
+                                {
+                                    let _ = (sibs, pos);
+                                    let parent =
+                                        super::canvas_render::layer_parent(&layers, &lid);
+                                    let cid = format!("shell-{}", uuid::Uuid::new_v4().simple());
+                                    let container = json!({
+                                        "type": "element",
+                                        "id": cid,
+                                        "tag": "div",
+                                        "attributes": {"style": "display:flex;flex-direction:column"},
+                                        "children": [],
+                                    });
+                                    let insert = json!({
+                                        "type": "insert_layers",
+                                        "parentId": parent,
+                                        "beforeId": lid,
+                                        "layers": {"roots": [cid], "nodes": [container]},
+                                    });
+                                    let parent2 =
+                                        super::canvas_render::layer_parent(&layers, &lid);
+                                    let cid2 = insert
+                                        .pointer("/layers/roots/0")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_string();
+                                    let mv = json!({
+                                        "type": "move",
+                                        "nodeId": lid,
+                                        "parentId": cid2,
+                                        "beforeId": Value::Null,
+                                    });
+                                    let _ = parent2;
+                                    self.edit_canvas_layer(
+                                        wid,
+                                        pid,
+                                        fid,
+                                        Value::Array(vec![insert, mv]),
+                                        cx,
+                                    );
+                                    cx.notify();
+                                    return;
+                                }
+                            } else {
+                                // Ungroup: the selected container must have children.
+                                if let Some(node) = layers
+                                    .get("nodes")
+                                    .and_then(Value::as_array)
+                                    .and_then(|ns| {
+                                        ns.iter()
+                                            .find(|n| {
+                                                n.get("id").and_then(Value::as_str)
+                                                    == Some(lid.as_str())
+                                            })
+                                            .cloned()
+                                    })
+                                {
+                                    let children: Vec<String> = node
+                                        .get("children")
+                                        .and_then(Value::as_array)
+                                        .map(|cs| {
+                                            cs.iter()
+                                                .filter_map(|c| {
+                                                    c.as_str().map(str::to_string)
+                                                })
+                                                .collect()
+                                        })
+                                        .unwrap_or_default();
+                                    if !children.is_empty() {
+                                        let parent =
+                                            super::canvas_render::layer_parent(&layers, &lid);
+                                        let mut ops: Vec<Value> = children
+                                            .iter()
+                                            .map(|child| {
+                                                json!({
+                                                    "type": "move",
+                                                    "nodeId": child,
+                                                    "parentId": parent,
+                                                    "beforeId": lid,
+                                                })
+                                            })
+                                            .collect();
+                                        ops.push(json!({
+                                            "type": "delete",
+                                            "nodeId": lid,
+                                        }));
+                                        self.canvas_layer_sel = None;
+                                        self.edit_canvas_layer(
+                                            wid,
+                                            pid,
+                                            fid,
+                                            Value::Array(ops),
+                                            cx,
+                                        );
+                                        cx.notify();
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Upstream: ⌘⇧H hides the selected layer, ⌘⇧L locks it, ⌘⌥⇧L unlocks
         // everything in the frame — data-hidden/data-locked attributes.
         if m.platform

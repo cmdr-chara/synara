@@ -562,7 +562,7 @@ impl Native {
                         .filter(|n: &String| !n.is_empty())
                         .unwrap_or_else(|| "Void".to_string())
                 } else {
-                    "Projects".to_string()
+                    crate::i18n::t("workspace:sections_projects")
                 }),
         );
         if arr(self.snapshot.as_ref().unwrap_or(&Value::Null), "projects")

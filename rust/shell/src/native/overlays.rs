@@ -2621,7 +2621,7 @@ impl Native {
             let mut last_group = "";
             let group_label = |kind: &str, query_empty: bool| -> &'static str {
                 match kind {
-                    "project" => "Projects",
+                    "project" => "Projects",  // logic key unchanged; label translated at render
                     "thread" => {
                         if query_empty {
                             "Recent chats"

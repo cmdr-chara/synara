@@ -741,7 +741,7 @@ impl Native {
                             div()
                                 .text_size(px(13.))
                                 .text_color(theme.muted_foreground)
-                                .child("Answered"),
+                                .child(crate::i18n::t("chat:answered")),
                         );
                 }
                 card = card.child(h_flex().child(head).child(div().flex_1()));
@@ -887,7 +887,7 @@ impl Native {
                         foot = foot.child(
                             Button::new(ElementId::Name(format!("uinput-send-{mid3}").into()))
                                 .primary()
-                                .label("Send answer")
+                                .label(crate::i18n::t("chat:sendAnswer"))
                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                                     this.respond_user_input(
                                         mid3.clone(),
@@ -905,7 +905,7 @@ impl Native {
                                 .rounded(px(8.))
                                 .text_size(px(12.))
                                 .text_color(theme.muted_foreground.opacity(0.5))
-                                .child("Send answer"),
+                                .child(crate::i18n::t("chat:sendAnswer")),
                         );
                     }
                     panel = panel.child(foot);
@@ -1846,7 +1846,7 @@ impl Native {
                                         div()
                                             .text_xs()
                                             .text_color(theme.muted_foreground)
-                                            .child("Answer"),
+                                            .child(crate::i18n::t("chat:answer")),
                                     )
                                     .child(div().text_sm().child(answer)),
                             ),
@@ -2552,7 +2552,7 @@ impl Native {
                                         .rounded(px(6.))
                                         .px(px(8.))
                                         .py(px(2.))
-                                        .child("Plan"),
+                                        .child(crate::i18n::t("settings:profile_plan")),
                                 )
                                 .child(
                                     div()
@@ -2876,7 +2876,7 @@ impl Native {
                             div()
                                 .text_size(px(11.))
                                 .text_color(theme.accent)
-                                .child("Recommended"),
+                                .child(crate::i18n::t("chat:recommended")),
                         );
                     }
                     if !desc.is_empty() {
@@ -2958,7 +2958,7 @@ impl Native {
                         .text_size(px(12.))
                         .text_color(theme.muted_foreground)
                         .hover(|h| h.bg(subtle).text_color(theme.foreground))
-                        .child("Cancel")
+                        .child(crate::i18n::t("common:form_cancel"))
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             // Upstream cancel submits an empty answers record.
                             this.pi_respond(rid_x.clone(), gen_x.clone(), json!({}), cx);

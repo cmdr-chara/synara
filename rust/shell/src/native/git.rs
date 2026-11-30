@@ -862,7 +862,7 @@ impl Native {
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(muted)
-                                .child("Description"),
+                                .child(crate::i18n::t("git:description")),
                         )
                         .child(if body.trim().is_empty() {
                             div()
@@ -1169,7 +1169,7 @@ impl Native {
                     .outline()
                     .compact()
                     .icon(svg_icon(icons::ROBOT).size(px(14.)))
-                    .label("Send to agent")
+                    .label(crate::i18n::t("git:sendToAgent"))
                     .on_click(cx.listener(|this, _e, w, cx| {
                         this.pr_actions_menu = None;
                         this.pr_stack_menu = None;
@@ -1229,7 +1229,7 @@ impl Native {
                             Button::new("pr-primary-ready")
                                 .primary()
                                 .compact()
-                                .label("Ready for review")
+                                .label(crate::i18n::t("git:readyForReview"))
                                 .on_click(cx.listener(|this, _e, _w, cx| {
                                     this.pr_action("ready", cx);
                                 })),
@@ -1595,7 +1595,7 @@ impl Native {
                         .h(px(30.))
                         .justify_start()
                         .px_2()
-                        .label("Close pull request")
+                        .label(crate::i18n::t("git:closePullRequest"))
                         .on_click(cx.listener(|this, _e, _w, cx| {
                             this.pr_actions_menu = None;
                             this.pr_confirm = Some("close");
@@ -1688,7 +1688,7 @@ impl Native {
                                     .child(
                                         Button::new("pr-confirm-cancel")
                                             .ghost()
-                                            .label("Cancel")
+                                            .label(crate::i18n::t("common:form_cancel"))
                                             .on_click(cx.listener(|this, _e, _w, cx| {
                                                 this.pr_confirm = None;
                                                 cx.notify();
@@ -1863,7 +1863,7 @@ impl Native {
         // Reviewers
         let reviewers = arr(detail, "reviewers");
         let rev_content = if reviewers.is_empty() {
-            div().text_size(px(13.)).text_color(muted).child("None")
+            div().text_size(px(13.)).text_color(muted).child(crate::i18n::t("chat:none"))
         } else {
             let names: Vec<String> = reviewers.iter().map(|r| gh_actor_name(r)).collect();
             div().text_size(px(13.)).child(names.join(", "))
@@ -2017,7 +2017,7 @@ impl Native {
                     .justify_center()
                     .text_size(px(13.))
                     .text_color(muted)
-                    .child("No comments"),
+                    .child(crate::i18n::t("git:noComments")),
             );
         } else {
             let n = comments.len();
@@ -2106,7 +2106,7 @@ impl Native {
                                 Button::new(ElementId::Name(format!("pr-creply-{ci}").into()))
                                     .ghost()
                                     .compact()
-                                    .label("Reply")
+                                    .label(crate::i18n::t("git:reply"))
                                     .on_click(cx.listener(move |_, _e, _w, cx| {
                                         cx.open_url(&curl);
                                     })),
@@ -2288,7 +2288,7 @@ impl Native {
                     .py_4()
                     .text_size(px(13.))
                     .text_color(muted)
-                    .child("No activity yet"),
+                    .child(crate::i18n::t("workspace:noActivityYet")),
             );
         }
         for (i, (at, title, body)) in events.iter().enumerate() {
@@ -2551,7 +2551,7 @@ impl Native {
                             Button::new("pr-review-retry")
                                 .outline()
                                 .compact()
-                                .label("Try again")
+                                .label(crate::i18n::t("chat:profile_tryAgain"))
                                 .on_click(move |_, _w, cx| {
                                     let _ = weak.update(cx, |this, cx| {
                                         this.rerun_pr_review(cx);
@@ -2861,7 +2861,7 @@ impl Native {
                                     .text_size(px(12.))
                                     .text_color(muted)
                                     .when(idx == 0, |d| {
-                                        d.child(div().text_color(theme.success).child("Current"))
+                                        d.child(div().text_color(theme.success).child(crate::i18n::t("common:list_currentSection")))
                                             .child("·")
                                     })
                                     .child(rel_time(str_at(c, "committedDate")))

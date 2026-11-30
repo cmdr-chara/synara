@@ -1928,7 +1928,7 @@ impl Native {
 
     /// Upstream ShortcutsDialog (isKeyboardShortcutsHelpShortcut, mod+/).
     pub(super) fn open_sc_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search shortcuts..."));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("common:shortcuts_searchPlaceholder")));
         cx.subscribe_in(&input, window, |_this, _s, event, _w, cx| {
             if let InputEvent::Change = event {
                 cx.notify();

@@ -262,7 +262,8 @@ impl Native {
         };
         // One row: title + description left, control right.
         let dscale = self.density_scale();
-        let srow = |title: &'static str, desc: &'static str, ctrl: gpui::AnyElement| {
+        let srow = |title: &str, desc: &str, ctrl: gpui::AnyElement| {
+            let (title, desc) = (title.to_string(), desc.to_string());
             h_flex()
                 .w_full()
                 .items_center()
@@ -296,10 +297,11 @@ impl Native {
                 .child(ctrl)
         };
         // SettingsRow with upstream `status` line (pt-1 text-ui-sm muted) below the description.
-        let srow_st = |title: &'static str,
-                       desc: &'static str,
-                       status: &'static str,
+        let srow_st = |title: &str,
+                       desc: &str,
+                       status: &str,
                        ctrl: gpui::AnyElement| {
+            let (title, desc, status) = (title.to_string(), desc.to_string(), status.to_string());
             h_flex()
                 .w_full()
                 .items_center()
@@ -384,7 +386,8 @@ impl Native {
                 )
                 .into_any_element()
         };
-        let section_label = |t: &'static str| {
+        let section_label = |t: &str| {
+            let t = t.to_string();
             div()
                 .px_2()
                 .py_1()
@@ -762,7 +765,7 @@ impl Native {
                                         .border_color(theme.border)
                                         .text_xs()
                                         .text_color(theme.muted_foreground)
-                                        .child("Beta"),
+                                        .child(crate::i18n::t("workspace:beta")),
                                 )
                             }),
                     )
@@ -831,19 +834,17 @@ impl Native {
                     .child(
                         v_flex()
                             .gap_1p5()
-                            .child(section_label("New chats"))
+                            .child(section_label(&crate::i18n::t("settings:general_newChats")))
                             .child(card(
                         v_flex()
-                            .child(srow(
-                                "Agent and account",
+                            .child(srow(&crate::i18n::t("settings:general_newChatAccount"),
                                 "New chats start on this account until you pick another in the model picker. After that they reuse your most recent choice.",
                                 select_pill("Codex".to_string(), Some(icons::CODEX)),
                             ))
                             .child(divider())
-                            .child(srow(
-                                "New threads",
+                            .child(srow(&crate::i18n::t("settings:general_newThreads"),
                                 "Pick the default workspace mode for newly created draft threads.",
-                                select_pill("Local".to_string(), None),
+                                select_pill(crate::i18n::t("computer:worktreeMode_local").to_string(), None),
                             ))
                             .into_any_element(),
                             )
@@ -853,7 +854,7 @@ impl Native {
                     .child(
                         v_flex()
                             .gap_1p5()
-                            .child(section_label("Power"))
+                            .child(section_label(&crate::i18n::t("settings:general_power")))
                             .child(card(
                         v_flex()
                             .child(
@@ -869,8 +870,8 @@ impl Native {
                                             .flex_1()
                                             .min_w_0()
                                             .gap(px(2.))
-                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Keep computer awake"))
-                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child("Uses macOS caffeinate. On: Keep this computer awake at all times. Agent: Keep this computer awake while an agent is working. Off: Let the system sleep normally."))
+                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("common:keepComputerAwake")))
+                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:keepAwakeDescription")))
                                             .child(div().pt_1().text_xs().text_color(theme.muted_foreground).child(self.keep_awake_status())),
                                     )
                                     .child(Self::seg_pick(window, cx, "seg-keepawake", "Keep computer awake", &["On", "Agent", "Off"], self.keep_awake_mode, &theme, Self::set_keep_awake)),
@@ -883,13 +884,83 @@ impl Native {
                     .child(
                         v_flex()
                             .gap_1p5()
-                            .child(section_label("Time"))
+                            .child(section_label(&crate::i18n::t("common:general_languageAria")))
                             .child(card(
                         v_flex()
                             .child(srow(
-                                "Time format",
-                                "System default follows your browser or OS clock preference.",
-                                select_pill("System default".to_string(), None),
+                                "Interface language",
+                                "System default follows your macOS language. Applies to Synara's own interface text.",
+                                {
+                                    let weak = cx.weak_entity();
+                                    const LANGS: [(&str, &str); 17] = [
+                                        ("English", "en"),
+                                        ("Italiano", "it"),
+                                        ("Polski", "pl"),
+                                        ("Español", "es"),
+                                        ("Français", "fr"),
+                                        ("Deutsch", "de"),
+                                        ("Português (Brasil)", "pt-BR"),
+                                        ("日本語", "ja"),
+                                        ("Русский", "ru"),
+                                        ("简体中文", "zh-CN"),
+                                        ("繁體中文", "zh-TW"),
+                                        ("한국어", "ko"),
+                                        ("Türkçe", "tr"),
+                                        ("Español (Latinoamérica)", "es-419"),
+                                        ("Українська", "uk"),
+                                        ("ไทย", "th"),
+                                        ("العربية", "ar"),
+                                    ];
+                                    let pref = self
+                                        .client_settings
+                                        .get("language")
+                                        .and_then(serde_json::Value::as_str)
+                                        .unwrap_or("system")
+                                        .to_string();
+                                    let cur_label = if pref == "system" {
+                                        "System default".to_string()
+                                    } else {
+                                        LANGS
+                                            .iter()
+                                            .find(|(_, v)| *v == pref)
+                                            .map(|(l, _)| l.to_string())
+                                            .unwrap_or_else(|| "System default".to_string())
+                                    };
+                                    Button::new("sel-language")
+                                        .outline()
+                                        .compact()
+                                        .icon(svg_icon(icons::CHEVRON_DOWN).size(px(12.)))
+                                        .label(cur_label)
+                                        .dropdown_menu(move |menu, _, _| {
+                                            let mut m = menu.item(
+                                                PopupMenuItem::new(crate::i18n::t("common:theme_systemDefault"))
+                                                    .checked(pref == "system")
+                                                    .on_click({
+                                                        let weak = weak.clone();
+                                                        move |_, _w, cx| {
+                                                            let _ = weak.update(cx, |this, cx| {
+                                                                this.set_language("system", cx);
+                                                            });
+                                                        }
+                                                    }),
+                                            );
+                                            for (label, value) in LANGS {
+                                                let weak2 = weak.clone();
+                                                let active = value == pref;
+                                                m = m.item(
+                                                    PopupMenuItem::new(label)
+                                                        .checked(active)
+                                                        .on_click(move |_, _w, cx| {
+                                                            let _ = weak2.update(cx, |this, cx| {
+                                                                this.set_language(value, cx);
+                                                            });
+                                                        }),
+                                                );
+                                            }
+                                            m
+                                        })
+                                        .into_any_element()
+                                },
                             ))
                             .into_any_element(),
                             )
@@ -899,17 +970,30 @@ impl Native {
                     .child(
                         v_flex()
                             .gap_1p5()
-                            .child(section_label("Getting started"))
+                            .child(section_label(&crate::i18n::t("settings:general_time")))
                             .child(card(
                         v_flex()
-                            .child(srow(
-                                "Welcome tour",
+                            .child(srow(&crate::i18n::t("settings:changed_timeFormat"),
+                                "System default follows your browser or OS clock preference.",
+                                select_pill(crate::i18n::t("common:theme_systemDefault").to_string(), None),
+                            ))
+                            .into_any_element(),
+                            )
+                            .into_any_element(),
+                        ),
+                    )
+                    .child(
+                        v_flex()
+                            .gap_1p5()
+                            .child(section_label(&crate::i18n::t("settings:gettingStarted")))
+                            .child(card(
+                        v_flex()
+                            .child(srow(&crate::i18n::t("settings:welcomeTour"),
                                 "Replay the first-run setup: agents, account, iPhone pairing, and first project.",
                                 outline_btn("Open welcome tour"),
                             ))
                             .child(divider())
-                            .child(srow(
-                                "App tour",
+                            .child(srow(&crate::i18n::t("settings:appTour"),
                                 "See where Activity, Tasks, Inbox, and Code review live.",
                                 div()
                                     .id("btn-replay-tour")
@@ -936,11 +1020,11 @@ impl Native {
                     .ghost()
                     .compact()
                     .h(px(28.))
-                    .label("Test")
+                    .label(crate::i18n::t("workspace:test"))
                     .on_click(cx.listener(|_this, _ev, window, cx| {
                         window.push_notification(
                             gpui_kit::component::notification::Notification::new()
-                                .title("Synara")
+                                .title(crate::i18n::t("settings:navGroup_synara"))
                                 .message("Test notification")
                                 .system(),
                             cx,
@@ -951,8 +1035,7 @@ impl Native {
                         .gap_1p5()
                         .child(lgroup("Activity alerts", card(
                             v_flex()
-                                .child(srow(
-                                    "Activity toasts",
+                                .child(srow(&crate::i18n::t("settings:changed_activityToasts"),
                                     "Show an in-app toast when a chat or managed terminal agent finishes or needs input.",
                                     Self::setting_switch(cx, "enableTaskCompletionToasts", self.setting_bool("enableTaskCompletionToasts", true), accent),
                                 ))
@@ -969,8 +1052,7 @@ impl Native {
                                         .into_any_element(),
                                 ))
                                 .child(divider())
-                                .child(srow(
-                                    "Wait for subagents",
+                                .child(srow(&crate::i18n::t("settings:waitForSubagents"),
                                     "Alert once the agent and all of its background subagents have finished. Turn this off to be alerted each time the agent or one of its subagents stops.",
                                     Self::setting_switch(cx, "notifyAfterSubagentsFinish", self.setting_bool("notifyAfterSubagentsFinish", true), accent),
                                 ))
@@ -1032,14 +1114,12 @@ impl Native {
                     })
                     .into_any_element();
                 let conversation = v_flex()
-                    .child(srow(
-                        "Follow-up behavior",
+                    .child(srow(&crate::i18n::t("settings:followUpBehavior"),
                         "Choose whether messages sent during an active turn wait in the queue or steer the current run. Ctrl/Cmd+Enter uses the opposite behavior for one message.",
                         Self::setting_seg(cx, "followUpBehavior", &[("queue", "Queue"), ("steer", "Steer")], &follow_up, &theme),
                     ))
                     .child(divider())
-                    .child(srow(
-                        "Side chat expiry",
+                    .child(srow(&crate::i18n::t("settings:sideChatExpiry"),
                         "Expire a side chat after it sits idle, unviewed and not running, for this long. Expired side chats are read-only and unload their provider session.",
                         Self::setting_seg(cx, "sidechatExpiry", &[("1h", "1 hour"), ("24h", "24 hours"), ("never", "Never")], &sidechat, &theme),
                     ))
@@ -1050,14 +1130,12 @@ impl Native {
                         Self::setting_seg(cx, "threadTitleMaxWords", &[("3", "3"), ("4", "4"), ("5", "5"), ("6", "6"), ("7", "7"), ("8", "8")], &title_words, &theme),
                     ))
                     .child(divider())
-                    .child(srow(
-                        "Enter while dictating",
+                    .child(srow(&crate::i18n::t("settings:enterWhileDictating"),
                         "Choose what Enter does while a voice note is recording: stop and transcribe into the composer, or stop and send the message once it is transcribed.",
                         Self::setting_seg(cx, "voiceEnterBehavior", &[("stop", "Stop"), ("send", "Stop and send")], &voice_enter, &theme),
                     ))
                     .child(divider())
-                    .child(srow(
-                        "Assistant output",
+                    .child(srow(&crate::i18n::t("settings:changed_assistantOutput"),
                         "Show token-by-token output while a response is in progress.",
                         sw(cx, "enableAssistantStreaming", true),
                     ))
@@ -1068,76 +1146,64 @@ impl Native {
                         sw(cx, "formatAgentFiles", false),
                     ))
                     .child(divider())
-                    .child(srow(
-                        "Fold finished turns",
+                    .child(srow(&crate::i18n::t("settings:foldFinishedTurns"),
                         "Hide a finished turn's tool calls and intermediate messages behind a single \"Worked for…\" line. A turn stays open while it runs or while its background subagents are still working. Turn this off to keep every step visible.",
                         sw(cx, "collapseFinishedTurns", true),
                     ))
                     .child(divider())
-                    .child(srow(
-                        "Move sent messages to top",
+                    .child(srow(&crate::i18n::t("settings:moveSentMessagesToTop"),
                         "Move each sent message to the top of the conversation. Turn off to keep it at the bottom and follow replies as they stream.",
                         sw(cx, "anchorSentMessagesToTop", true),
                     ))
                     .child(divider())
-                    .child(srow(
-                        "Effort slider",
+                    .child(srow(&crate::i18n::t("settings:effortSlider"),
                         "Show effort as a slider at the bottom of the composer's model picker, with fast mode and reset alongside it, instead of separate Effort and Speed rows.",
                         sw(cx, "composerEffortSlider", true),
                     ))
                     .child(divider())
-                    .child(srow(
-                        "Show suggestions",
+                    .child(srow(&crate::i18n::t("settings:showSuggestions"),
                         "After a reply finishes, show a predicted next message in the empty composer. Press Tab to insert it as a draft you can edit before sending.",
                         sw(cx, "showComposerSuggestions", true),
                     ))
                     .into_any_element();
                 let review = v_flex()
-                    .child(srow(
-                        "Diff layout",
+                    .child(srow(&crate::i18n::t("settings:diffLayout"),
                         "Default stacked or split layout for threads without a saved choice. Each thread remembers its review-panel changes independently.",
                         Self::setting_seg(cx, "diffRenderMode", &[("stacked", "Stacked"), ("split", "Split")], &diff_mode, &theme),
                     ))
                     .child(divider())
-                    .child(srow(
-                        "Open pull requests and issues",
+                    .child(srow(&crate::i18n::t("settings:openPullRequestsAndIssues"),
                         "Choose where a pull request or issue link in a chat opens: the built-in review view, the in-app browser, or your external browser. Ctrl/Cmd+click always opens the external browser.",
                         link_select,
                     ))
                     .child(divider())
-                    .child(srow(
-                        "Pull request diff colors",
+                    .child(srow(&crate::i18n::t("settings:pullRequestDiffColors"),
                         "Show additions in green and deletions in red in pull request summaries.",
                         sw(cx, "showPullRequestDiffColors", true),
                     ))
                     .child(divider())
-                    .child(srow(
-                        "Include fork upstreams",
+                    .child(srow(&crate::i18n::t("settings:includeForkUpstreams"),
                         "Also list pull requests and issues from each project's other GitHub remotes, such as the repository a fork was made from. Off reads only the project's own repository.",
                         sw(cx, "githubInboxIncludeUpstreams", false),
                     ))
                     .child(divider())
-                    .child(srow(
-                        "Diff line wrapping",
+                    .child(srow(&crate::i18n::t("settings:changed_diffLineWrapping"),
                         "Set the default wrap state when the diff panel opens. The in-panel wrap toggle only affects the current diff session.",
                         sw(cx, "diffWordWrap", false),
                     ))
                     .into_any_element();
                 let safety = v_flex()
-                    .child(srow(
-                        "Delete confirmation",
+                    .child(srow(&crate::i18n::t("settings:changed_deleteConfirmation"),
                         "Ask before deleting a thread and its chat history.",
                         sw(cx, "confirmThreadDelete", true),
                     ))
                     .child(divider())
-                    .child(srow(
-                        "Archive confirmation",
+                    .child(srow(&crate::i18n::t("settings:changed_archiveConfirmation"),
                         "Ask before archiving a thread.",
                         sw(cx, "confirmThreadArchive", false),
                     ))
                     .child(divider())
-                    .child(srow(
-                        "Terminal close confirmation",
+                    .child(srow(&crate::i18n::t("settings:changed_terminalCloseConfirmation"),
                         "Ask before closing a terminal tab and clearing its history.",
                         sw(cx, "confirmTerminalTabClose", true),
                     ))
@@ -1148,19 +1214,19 @@ impl Native {
                         .child(
                             v_flex()
                                 .gap_1p5()
-                                .child(section_label("Conversation"))
+                                .child(section_label(&crate::i18n::t("settings:conversation")))
                                 .child(card(conversation)),
                         )
                         .child(
                             v_flex()
                                 .gap_1p5()
-                                .child(section_label("Review"))
+                                .child(section_label(&crate::i18n::t("chat:review")))
                                 .child(card(review)),
                         )
                         .child(
                             v_flex()
                                 .gap_1p5()
-                                .child(section_label("Safety confirmations"))
+                                .child(section_label(&crate::i18n::t("settings:behavior_safetyConfirmations")))
                                 .child(card(safety)),
                         ),
                 );
@@ -1206,23 +1272,20 @@ impl Native {
                     .child(
                         v_flex()
                             .gap_1p5()
-                            .child(section_label("Sidebar organization"))
+                            .child(section_label(&crate::i18n::t("settings:general_sidebarOrganization")))
                             .child(card(
                                 v_flex()
-                                    .child(srow(
-                                        "Project order",
+                                    .child(srow(&crate::i18n::t("settings:general_projectOrder"),
                                         "Controls how projects are arranged in the main sidebar.",
-                                        select_pill("Manual order".to_string(), None),
+                                        select_pill(crate::i18n::t("settings:sortLabels_manualOrder").to_string(), None),
                                     ))
                                     .child(divider())
-                                    .child(srow(
-                                        "Thread order",
+                                    .child(srow(&crate::i18n::t("settings:general_threadOrder"),
                                         "Controls how threads are arranged inside each project in the main sidebar.",
-                                        select_pill("Recently active".to_string(), None),
+                                        select_pill(crate::i18n::t("settings:sortLabels_recentlyActive").to_string(), None),
                                     ))
                                     .child(divider())
-                                    .child(srow(
-                                        "Working and unread on top",
+                                    .child(srow(&crate::i18n::t("workspace:workingAndUnreadOnTop"),
                                         "With Recently active order, move working and unread threads above the rest. The list holds still while your pointer is over it.",
                                         toggle(true).into_any_element(),
                                     ))
@@ -1232,29 +1295,25 @@ impl Native {
                     .child(
                         v_flex()
                             .gap_1p5()
-                            .child(section_label("Sidebar sections"))
+                            .child(section_label(&crate::i18n::t("settings:general_sidebarSections")))
                             .child(card(
                                 v_flex()
-                                    .child(srow(
-                                        "Chats",
+                                    .child(srow(&crate::i18n::t("settings:nav_chats"),
                                         "Show the standalone Chats list in the sidebar footer (chats not tied to a project).",
                                         toggle(true).into_any_element(),
                                     ))
                                     .child(divider())
-                                    .child(srow(
-                                        "Hubs",
+                                    .child(srow(&crate::i18n::t("common:hubs"),
                                         "Show the Hubs tab in the sidebar switcher.",
                                         toggle(true).into_any_element(),
                                     ))
                                     .child(divider())
-                                    .child(srow(
-                                        "Automation runs",
+                                    .child(srow(&crate::i18n::t("settings:automationRuns"),
                                         "Show the thread each standalone automation run creates. Runs stay listed on the automation's page either way; threads owned by dedicated or heartbeat automations always stay visible.",
                                         toggle(true).into_any_element(),
                                     ))
                                     .child(divider())
-                                    .child(srow(
-                                        "Child threads",
+                                    .child(srow(&crate::i18n::t("settings:childThreads"),
                                         "Show threads an agent created from another thread nested under that thread.",
                                         toggle(false).into_any_element(),
                                     ))
@@ -1264,11 +1323,10 @@ impl Native {
                     .child(
                         v_flex()
                             .gap_1p5()
-                            .child(section_label("Environment panel"))
+                            .child(section_label(&crate::i18n::t("settings:environmentPanel")))
                             .child(card(
                                 v_flex()
-                                    .child(srow(
-                                        "Open by default",
+                                    .child(srow(&crate::i18n::t("settings:openByDefault"),
                                         "Open the chat Environment panel automatically on normal threads. When off, the panel stays closed until you open it. Your last open/close also updates this preference.",
                                         toggle(false).into_any_element(),
                                     ))
@@ -1308,23 +1366,20 @@ impl Native {
                     .child(
                         v_flex()
                             .gap_1p5()
-                            .child(section_label("Chat top bar"))
+                            .child(section_label(&crate::i18n::t("settings:chatTopBar")))
                             .child(card(
                                 v_flex()
-                                    .child(srow(
-                                        "Thread tabs",
+                                    .child(srow(&crate::i18n::t("settings:threadTabs"),
                                         "Show open threads as tabs in the chat header. Turn off to show only the current thread's title.",
                                         toggle(true).into_any_element(),
                                     ))
                                     .child(divider())
-                                    .child(srow(
-                                        "Hand off",
+                                    .child(srow(&crate::i18n::t("common:header_handOff"),
                                         "Show the Hand off button in the chat top bar. Handing off stays available from a thread's sidebar menu and the composer's model picker.",
                                         toggle(true).into_any_element(),
                                     ))
                                     .child(divider())
-                                    .child(srow(
-                                        "Project actions",
+                                    .child(srow(&crate::i18n::t("workspace:projectActions"),
                                         "Show the selected project's actions in the chat top bar. When off, actions still run from their keybindings and the Environment panel's Actions section.",
                                         toggle(true).into_any_element(),
                                     ))
@@ -1334,7 +1389,7 @@ impl Native {
                     .child(
                         v_flex()
                             .gap_1p5()
-                            .child(section_label("Opens on its own"))
+                            .child(section_label(&crate::i18n::t("settings:layout_opensOnItsOwn")))
                 );
             }
 
@@ -1358,7 +1413,7 @@ impl Native {
                             .flex_1()
                             .text_size(px(13.))
                             .text_color(theme.muted_foreground)
-                            .child("Search shortcuts"),
+                            .child(crate::i18n::t("common:searchShortcuts")),
                     )
                     .child(
                         div()
@@ -1410,7 +1465,7 @@ impl Native {
                             div()
                                 .text_size(px(13.))
                                 .text_color(theme.muted_foreground)
-                                .child("Unassigned"),
+                                .child(crate::i18n::t("git:unassigned")),
                         );
                     }
                     let nbind = bindings.len();
@@ -1739,7 +1794,7 @@ impl Native {
                                                 .rounded_full()
                                                 .border_1()
                                                 .border_color(theme.foreground.opacity(0.07))
-                                                .child("Synara"),
+                                                .child(crate::i18n::t("settings:navGroup_synara")),
                                         ),
                                 ),
                         )
@@ -1772,7 +1827,7 @@ impl Native {
                                     "Longest streak",
                                 )),
                         )
-                        .child(section_label("Activity"))
+                        .child(section_label(&crate::i18n::t("onboarding:phoneActivity")))
                         .child(
                             v_flex()
                                 .w_full()
@@ -1797,7 +1852,7 @@ impl Native {
                                     v_flex()
                                         .flex_1()
                                         .gap_1()
-                                        .child(section_label("Activity insights"))
+                                        .child(section_label(&crate::i18n::t("settings:profile_activityInsights")))
                                         .child(ins("Most used provider", "\u{2014}".into()))
                                         .child(ins("Most used reasoning", "\u{2014}".into()))
                                         .child(ins("Most active hour", "\u{2014}".into()))
@@ -1810,17 +1865,17 @@ impl Native {
                                     v_flex()
                                         .flex_1()
                                         .gap_1()
-                                        .child(section_label("Most used plugins"))
+                                        .child(section_label(&crate::i18n::t("settings:profile_mostUsedPlugins")))
                                         .child(
                                             div()
                                                 .py(px(4.))
                                                 .text_size(px(13.))
                                                 .text_color(theme.muted_foreground)
-                                                .child("No skills or agents used yet."),
+                                                .child(crate::i18n::t("settings:profile_noSkillsOrAgentsUsed")),
                                         ),
                                 ),
                         )
-                        .child(section_label("Model usage"))
+                        .child(section_label(&crate::i18n::t("settings:profile_modelUsage")))
                         .child(
                             div()
                                 .text_size(px(13.))
@@ -1832,7 +1887,7 @@ impl Native {
                                 .pt_1()
                                 .text_size(px(13.))
                                 .text_color(theme.muted_foreground)
-                                .child("No model activity yet."),
+                                .child(crate::i18n::t("settings:profile_noModelActivity")),
                         );
             }
 
@@ -2000,8 +2055,7 @@ impl Native {
                         .py_2()
                         .child(div().w_full().text_xs().text_color(theme.muted_foreground).child(
                             "Not installed: Codex, Claude, Cursor, Antigravity, Grok, Droid, OpenCode, Oh My Pi. Install them under Providers to add their accounts."))
-                        .child(div().w_full().text_xs().text_color(theme.muted_foreground).child(
-                            "A chat stays on the account it started with. Pick the account for a new chat in the model picker. CLI versions, updates, and binary paths live in Providers.")),
+                        .child(div().w_full().text_xs().text_color(theme.muted_foreground).child(crate::i18n::t("settings:accounts_footnote"))),
                 );
             }
 
@@ -2160,7 +2214,7 @@ impl Native {
                             .w_full()
                             .items_center()
                             .justify_between()
-                            .child(section_label("Agents"))
+                            .child(section_label(&crate::i18n::t("onboarding:receiptAgents")))
                             .child(
                                 // Upstream outline button: 28px, radius 10, 9px padding,
                                 // 13px medium, border foreground at 7%.
@@ -2174,7 +2228,7 @@ impl Native {
                                     .border_color(theme.foreground.opacity(0.07))
                                     .text_size(px(13.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child("Refresh status"),
+                                    .child(crate::i18n::t("chat:refreshStatus")),
                             ),
                     )
                     .child(card(
@@ -2230,11 +2284,10 @@ impl Native {
                                             .w_full()
                                             .items_center()
                                             .justify_between()
-                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Keep Synara responsive"))
+                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:keepSynaraResponsive")))
                                             .child(toggle(true)),
                                     )
-                                    .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                                        "Give agent processes and their commands a moderately lower CPU priority when the machine is busy."))
+                                    .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:giveAgentProcessesAndTheirCommandsAModeratelyLower")))
                                     .child(div().w_full().text_xs().text_color(theme.muted_foreground).child(
                                         "Applies to newly launched agent processes. Restart existing sessions to apply consistently.")),
                             )
@@ -2242,7 +2295,7 @@ impl Native {
                     )))
                     .child(lgroup("Updates", card(
                         v_flex()
-                            .child(srow("Automatic CLI update checks",
+                            .child(srow(&crate::i18n::t("settings:providerUpdates_automaticCliUpdateChecks"),
                                 "Check Codex, Claude, and other provider CLIs for newer versions in the background.",
                                 toggle(true)))
                             .child(divider())
@@ -2251,9 +2304,8 @@ impl Native {
                                     .px_3()
                                     .py(px(10.))
                                     .gap(px(2.))
-                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Provider updates"))
-                                    .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                                        "Review installed provider tools that Synara can safely update."))
+                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:providerUpdates_providerUpdates")))
+                                    .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:reviewInstalledProviderToolsThatSynaraCanSafelyUpdate")))
                                     .child(div().w_full().text_xs().text_color(theme.muted_foreground).child(
                                         "1 update available")),
                             )
@@ -2266,11 +2318,11 @@ impl Native {
                 settings_pane = settings_pane
                     .child(lgroup("Generation defaults", card(
                         v_flex()
-                            .child(srow("Source control writing style", "In each project, matches recent change descriptions and change request titles.", select_pill("Repository conventions".into(), None)))
+                            .child(srow(&crate::i18n::t("settings:sourceControlWritingStyle"), "In each project, matches recent change descriptions and change request titles.", select_pill(crate::i18n::t("settings:repositoryConventions").into(), None)))
                             .child(divider())
-                            .child(srow("Add Synara attribution", "Adds a \"Created with Synara\" link to the end of pull request descriptions that Synara creates. Commits and branch names are never changed.", toggle(true)))
+                            .child(srow(&crate::i18n::t("settings:addSynaraAttribution"), "Adds a \"Created with Synara\" link to the end of pull request descriptions that Synara creates. Commits and branch names are never changed.", toggle(true)))
                             .child(divider())
-                            .child(srow("Git writing model", "Used for generated commit messages, PR titles, and branch names.", select_pill("GPT-6 Luna".into(), None)))
+                            .child(srow(&crate::i18n::t("settings:changed_gitWritingModel"), "Used for generated commit messages, PR titles, and branch names.", select_pill("GPT-6 Luna".into(), None)))
                             .child(divider())
                             .child(srow("Auto review", "Analyze pull request diffs with an AI provider when opening the Bugs tab. Off: no review runs and nothing is sent anywhere.", Self::setting_switch(cx, "reviewEnabled", self.setting_bool("reviewEnabled", true), accent_c)))
                             .child(divider())
@@ -2376,8 +2428,8 @@ impl Native {
                             .px_3()
                             .py(px(10.))
                             .gap_2()
-                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Saved model slugs"))
-                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child("Add custom model slugs for supported providers."))
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:models_savedModelSlugs")))
+                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:addCustomModelSlugsForSupportedProviders")))
                             .child(
                                 h_flex()
                                     .w_full()
@@ -2431,24 +2483,22 @@ impl Native {
                                     .w_full()
                                     .items_center()
                                     .justify_between()
-                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Synara skills folder"))
+                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:skills_synaraSkillsFolder")))
                                     .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{} of {} skills enabled", skills.len(), skills.len()))),
                             )
-                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                                "Skills placed here are available on every provider. When a provider already ships its own copy of a skill, that copy is used; otherwise Synara's copy is the fallback."))
+                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:skillsPlacedHereAreAvailableOnEveryProviderWhen")))
                             .child(div().w_full().text_xs().text_color(theme.muted_foreground).child("~/.synara/skills"))
                             .into_any_element(),
                     )))
-                    .child(section_label("Skills"));
+                    .child(section_label(&crate::i18n::t("common:plugin_skillsSection")));
                 if skills.is_empty() {
                     settings_pane = settings_pane.child(card(
                         v_flex()
                             .px_3()
                             .py(px(10.))
                             .gap(px(2.))
-                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("No skills found"))
-                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                                "Add a skill folder containing a SKILL.md to the Synara skills folder above, or install skills for any supported provider."))
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("common:plugin_noSkillsFound")))
+                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:addASkillFolderContainingASKILLMdTo")))
                             .into_any_element(),
                     ));
                 }
@@ -2523,7 +2573,7 @@ impl Native {
                                     .font_weight(FontWeight::MEDIUM)
                                     .child("Overview"),
                             )
-                            .child(div().px_2().py_1().text_xs().text_color(theme.muted_foreground).child("Analytics")),
+                            .child(div().px_2().py_1().text_xs().text_color(theme.muted_foreground).child(crate::i18n::t("workspace:projectIconAnalytics"))),
                     )
                     // Upstream Overview: space-y-6 (24px) between groups; the pane gap is 16.
                     .child(div().w_full().mt(px(8.)).child(lgroup("Sidebar \u{b7} up to 2 accounts", card(
@@ -2544,8 +2594,7 @@ impl Native {
                             }))
                             // Upstream: Ring is the last row of the Sidebar card.
                             .child(divider())
-                            .child(srow(
-                                "Ring",
+                            .child(srow(&crate::i18n::t("settings:ring"),
                                 "Show both limits as two rings, or a single ring for one of them.",
                                 seg(&["Both", "5h", "Weekly"], 0),
                             ))
@@ -2553,15 +2602,15 @@ impl Native {
                     ))))
                     .child(div().w_full().mt(px(8.)).child(lgroup("Usage popovers", card(
                         v_flex()
-                            .child(srow("Show details by default",
+                            .child(srow(&crate::i18n::t("settings:showDetailsByDefault"),
                                 "Open the details below the limits. When off, they stay behind the Details toggle; your last toggle also updates this preference.",
                                 toggle(false)))
                             .child(divider())
-                            .child(srow("Banked resets",
+                            .child(srow(&crate::i18n::t("common:bankedResets"),
                                 "Include Codex banked resets in the details.",
                                 toggle(true)))
                             .child(divider())
-                            .child(srow("Credits and token totals",
+                            .child(srow(&crate::i18n::t("settings:creditsAndTokenTotals"),
                                 "Include credit balances and recent token totals (24h, 7d, 30d) in the details.",
                                 toggle(true)))
                             .into_any_element(),
@@ -2846,7 +2895,7 @@ impl Native {
                             .text_size(px(11.))
                             .font_weight(FontWeight::MEDIUM)
                             .whitespace_nowrap()
-                            .child("Refresh"),
+                            .child(crate::i18n::t("chat:list_refreshAriaLabel")),
                     )
                     .on_click(cx.listener(|this, _ev, _w, cx| this.fetch_settings(cx)));
                 let cards: gpui::AnyElement =
@@ -2879,7 +2928,7 @@ impl Native {
                                     .items_center()
                                     .justify_between()
                                     .gap(px(8.))
-                                    .child(section_label("Provider usage"))
+                                    .child(section_label(&crate::i18n::t("settings:providerUsage")))
                                     .child(refresh_btn),
                             )
                             .child(cards)
@@ -2895,14 +2944,12 @@ impl Native {
                     // Upstream UsageLimitSettingsSection.
                     .child(div().w_full().mt(px(8.)).child(lgroup("When you hit a limit", card(
                         v_flex()
-                            .child(srow(
-                                "Rate limit warnings",
+                            .child(srow(&crate::i18n::t("settings:rateLimitWarnings"),
                                 "Show a warning in Environment when a provider says you are close to a usage limit. A banner still shows when you reach the limit.",
                                 Self::setting_switch(cx, "showRateLimitWarnings", self.setting_bool("showRateLimitWarnings", true), accent_c),
                             ))
                             .child(divider())
-                            .child(srow(
-                                "Resume after usage limits",
+                            .child(srow(&crate::i18n::t("settings:resumeAfterUsageLimits"),
                                 "Automatically continue newly limited tasks when the provider reports that their allowance resets. Applies to this computer, even while your other devices are closed. Turning this off cancels pending resumes.",
                                 Self::setting_switch(cx, "autoResumeAfterUsageLimits", self.setting_bool("autoResumeAfterUsageLimits", false), accent_c),
                             ))
@@ -2932,7 +2979,7 @@ impl Native {
                         div()
                             .text_size(px(13.))
                             .text_color(theme.muted_foreground)
-                            .child("Search connectors"),
+                            .child(crate::i18n::t("settings:searchConnectors")),
                     )
                     .into_any_element();
                 // Upstream primary pill: foreground fill, background-colored text.
@@ -3198,9 +3245,8 @@ impl Native {
                                             .flex_1()
                                             .min_w_0()
                                             .gap(px(2.))
-                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Name"))
-                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                                                "How this connection appears in Synara. Works with Codex, Claude, and any other MCP-capable agent.")),
+                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("common:scripts_name")))
+                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:howThisConnectionAppearsInSynaraWorksWithCodex"))),
                                     )
                                     .child(
                                         div()
@@ -3217,7 +3263,7 @@ impl Native {
                                     .into_any_element(),
                             )
                             .child(divider())
-                            .child(srow("Access all of Synara",
+                            .child(srow(&crate::i18n::t("settings:accessAllOfSynara"),
                                 "The agent can discover and work in every project, including ones you add later. Turn off to pick specific projects.",
                                 toggle(true)))
                             .child(divider())
@@ -3234,15 +3280,14 @@ impl Native {
                                             .flex_1()
                                             .min_w_0()
                                             .gap(px(2.))
-                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Advanced permissions"))
-                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                                                "Optional access for existing tasks, shared checkouts, or execution without approvals. The safe defaults are recommended.")),
+                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:advancedPermissions")))
+                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:optionalAccessForExistingTasksSharedCheckoutsOrExecution"))),
                                     )
                                     .child(
                                         h_flex()
                                             .items_center()
                                             .gap_1()
-                                            .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child("Review"))
+                                            .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("chat:review")))
                                             .child(svg_icon(icons::CHEVRON_RIGHT).size(px(14.)).text_color(theme.muted_foreground)),
                                     )
                                     .into_any_element(),
@@ -3261,24 +3306,23 @@ impl Native {
                                             .flex_1()
                                             .min_w_0()
                                             .gap(px(2.))
-                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Create connection"))
-                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                                                "The connection lasts 30 days and can be revoked at any time. The next screen gives you one prompt to paste into your agent.")),
+                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:createConnection")))
+                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:theConnectionLasts30DaysAndCanBeRevoked"))),
                                     )
                                     .child(dark_btn("Create connection"))
                                     .into_any_element(),
                             )
                             .into_any_element(),
                     )))
-                    .child(section_label("Connected agents"));
+                    .child(section_label(&crate::i18n::t("settings:connectedAgents")));
                 if exts.is_empty() {
                     settings_pane = settings_pane.child(card(
                         v_flex()
                             .px_3()
                             .py(px(10.))
                             .gap(px(2.))
-                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("No connected agents"))
-                            .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child("Connect Codex, Claude, or another local MCP agent to create and follow Synara tasks."))
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:noConnectedAgents")))
+                            .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:connectCodexClaudeOrAnotherLocalMCPAgentTo")))
                             .into_any_element(),
                     ));
                 }
@@ -3341,11 +3385,10 @@ impl Native {
                             .items_center()
                             .justify_between()
                             .px_2()
-                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child("Computer control"))
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(crate::i18n::t("settings:computerControl")))
                             .child(toggle(false)),
                     )
-                    .child(div().w_full().px_2().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                        "Enable Computer by default in any chat. Leave this off and use /computer-use for one request without adding Computer tools to ordinary turns."))
+                    .child(div().w_full().px_2().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:enableComputerByDefaultInAnyChatLeaveThis")))
                     .child(card(
                         v_flex()
                             .child(
@@ -3386,7 +3429,7 @@ impl Native {
                                             .flex_1()
                                             .min_w_0()
                                             .gap(px(2.))
-                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Cursor colors"))
+                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:cursorColors")))
                                             .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
                                                 "The agent pointer is stock monochrome by default \u{2014} like a normal pointer. Custom colors apply to new computer sessions.")),
                                     )
@@ -3406,9 +3449,8 @@ impl Native {
                                             .flex_1()
                                             .min_w_0()
                                             .gap(px(2.))
-                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Preview"))
-                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                                                "Show the live preview the first time an agent acts on the desktop in a chat. Compact keeps it small and glanceable; Large gives it the full wide card.")),
+                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("workspace:settings_gitToastPreview")))
+                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:showTheLivePreviewTheFirstTimeAnAgent"))),
                                     )
                                     .child(toggle(true))
                                     .child(seg(&["Compact", "Large"], 0))
@@ -3421,7 +3463,7 @@ impl Native {
                             .w_full()
                             .items_center()
                             .justify_between()
-                            .child(section_label("Getting started"))
+                            .child(section_label(&crate::i18n::t("settings:gettingStarted")))
                             .child(div().px_2().py_1().text_size(px(13.)).text_color(theme.muted_foreground).child("\u{2304} Hide guide")),
                     )
                     .child(card(
@@ -3431,7 +3473,7 @@ impl Native {
                                     .px_3()
                                     .py(px(8.))
                                     .gap(px(1.))
-                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Ask for a task"))
+                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:askForATask")))
                                     .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
                                         "Type /computer-use followed by your task, for example: \u{201c}/computer-use open Calculator and calculate 123 \u{d7} 45.\u{201d} This enables Computer for that request only. The default setting below can enable it on every turn.")),
                             )
@@ -3441,9 +3483,8 @@ impl Native {
                                     .px_3()
                                     .py(px(8.))
                                     .gap(px(1.))
-                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Approve the task"))
-                                    .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                                        "If asked, approve Computer for the task. Use the permission guide when desktop access is missing. Synara may still ask before consequential actions.")),
+                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:approveTheTask")))
+                                    .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:ifAskedApproveComputerForTheTaskUseThe"))),
                             )
                             .child(divider())
                             .child(
@@ -3451,9 +3492,8 @@ impl Native {
                                     .px_3()
                                     .py(px(8.))
                                     .gap(px(1.))
-                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Follow and stop"))
-                                    .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                                        "Watch the preview while the agent works. Use Stop in the chat to interrupt the task. Closing the preview only hides it.")),
+                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:followAndStop")))
+                                    .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:watchThePreviewWhileTheAgentWorksUseStop"))),
                             )
                             .into_any_element(),
                     ))
@@ -3464,7 +3504,7 @@ impl Native {
                             .items_center()
                             .justify_between()
                             .px_2()
-                            .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child("Recent Computer actions"))
+                            .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:recentComputerActions")))
                             .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child("\u{203a} Show history")),
                     );
             }
@@ -3484,11 +3524,10 @@ impl Native {
                                     .flex_1()
                                     .min_w_0()
                                     .gap(px(2.))
-                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Take an AppSnap to show your agent another app's window"))
+                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:takeAnAppSnapToShowYourAgentAnotherApp")))
                                     .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
                                         "Press your two-key shortcut while any app is frontmost. Synara captures that window as an image, brings itself forward, and attaches the snap to a task composer \u{2014} the capture stays on this device until you send the message."))
-                                    .child(div().w_full().text_xs().text_color(theme.muted_foreground).child(
-                                        "AppSnap requires the Synara desktop app on macOS.")),
+                                    .child(div().w_full().text_xs().text_color(theme.muted_foreground).child(crate::i18n::t("settings:appSnapRequiresTheSynaraDesktopAppOnMacOS"))),
                             )
                             .into_any_element(),
                     ))
@@ -3506,13 +3545,11 @@ impl Native {
                                             .w_full()
                                             .items_center()
                                             .justify_between()
-                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Enable AppSnap"))
+                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:enableAppSnap")))
                                             .child(toggle(false)),
                                     )
-                                    .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                                        "Run the capture listener in the background while Synara is open."))
-                                    .child(div().w_full().text_xs().text_color(theme.muted_foreground).child(
-                                        "Available in the Synara desktop app")),
+                                    .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:runTheCaptureListenerInTheBackgroundWhileSynara")))
+                                    .child(div().w_full().text_xs().text_color(theme.muted_foreground).child(crate::i18n::t("settings:availableInTheSynaraDesktopApp"))),
                             )
                             .child(divider())
                             .child(
@@ -3528,9 +3565,8 @@ impl Native {
                                             .flex_1()
                                             .min_w_0()
                                             .gap(px(2.))
-                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Shortcut"))
-                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                                                "Choose exactly two keys: one modifier and one other key. Synara checks its own bindings and asks macOS whether another app already owns the shortcut before saving it.")),
+                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:shortcut")))
+                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:chooseExactlyTwoKeysOneModifierAndOneOther"))),
                                     )
                                     .child(
                                         v_flex()
@@ -3542,9 +3578,9 @@ impl Native {
                                     .into_any_element(),
                             )
                             .child(divider())
-                            .child(srow("Destination",
+                            .child(srow(&crate::i18n::t("git:destination"),
                                 "Snaps join the task you interacted with in the last minute, and consecutive snaps stay together. Otherwise Synara opens a fresh task with the capture attached.",
-                                select_pill("Automatic".into(), None)))
+                                select_pill(crate::i18n::t("settings:automatic").into(), None)))
                             .child(divider())
                             .child(
                                 h_flex()
@@ -3558,11 +3594,10 @@ impl Native {
                                             .flex_1()
                                             .min_w_0()
                                             .gap(px(2.))
-                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Capture sound"))
-                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                                                "Play a short shutter cue when a window is captured.")),
+                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:captureSound")))
+                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:playAShortShutterCueWhenAWindowIs"))),
                                     )
-                                    .child(div().text_xs().text_color(theme.muted_foreground).child("Preview"))
+                                    .child(div().text_xs().text_color(theme.muted_foreground).child(crate::i18n::t("workspace:settings_gitToastPreview")))
                                     .child(toggle(true))
                                     .into_any_element(),
                             )
@@ -3580,7 +3615,7 @@ impl Native {
                 };
                 settings_pane = settings_pane
                     .child(lgroup("Defaults", card(
-                        srow("Delete worktree on archive",
+                        srow(&crate::i18n::t("settings:deleteWorktreeOnArchive"),
                             "After Archive's Undo period, remove a clean worktree only if the task has stopped and no other task uses it. Its branch remains available for recovery.",
                             toggle(false))
                         .into_any_element(),
@@ -3600,7 +3635,7 @@ impl Native {
                                 div()
                                     .text_size(px(13.))
                                     .text_color(theme.muted_foreground)
-                                    .child("No app-managed worktrees found yet."),
+                                    .child(crate::i18n::t("settings:noAppManagedWorktreesFoundYet")),
                             ),
                     );
                 }
@@ -3644,9 +3679,8 @@ impl Native {
                         .justify_center()
                         .gap_2()
                         .child(svg_icon(icons::TRASH).size(px(20.)).text_color(theme.muted_foreground))
-                        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("No archived threads"))
-                        .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                            "Archived threads will appear here and can be restored to the sidebar.")),
+                        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:archived_noArchivedThreads")))
+                        .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:archivedThreadsWillAppearHereAndCanBeRestored"))),
                 );
             }
 
@@ -3726,7 +3760,7 @@ impl Native {
                                                 .flex_1()
                                                 .min_w_0()
                                                 .gap(px(2.))
-                                                .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Master password"))
+                                                .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("computer:masterPassword")))
                                                 .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
                                                     if configured {
                                                         "Unlocks saved logins and protects password reveal on this device."
@@ -3789,8 +3823,7 @@ impl Native {
                         )))
                         .child(lgroup("Saving and access", card(
                             v_flex()
-                                .child(srow(
-                                    "Offer to save passwords",
+                                .child(srow(&crate::i18n::t("computer:offerToSavePasswords"),
                                     "After a successful sign-in, Synara can save or update the login for that exact site.",
                                     Self::vault_switch(cx, "offerSave", offer_save, theme.primary),
                                 ))
@@ -3898,7 +3931,7 @@ impl Native {
                     }
 
                     let logins = arr(&snapshot, "logins").to_vec();
-                    settings_pane = settings_pane.child(section_label("Logins"));
+                    settings_pane = settings_pane.child(section_label(&crate::i18n::t("computer:logins")));
                     if locked {
                         settings_pane = settings_pane.child(card(
                             div()
@@ -4056,7 +4089,7 @@ impl Native {
                                         .child(
                                             div()
                                                 .text_size(px(13.))
-                                                .child("Delete this saved login?"),
+                                                .child(crate::i18n::t("computer:deleteThisSavedLogin")),
                                         )
                                         .child(
                                             h_flex()
@@ -4171,7 +4204,7 @@ impl Native {
                     .px_3()
                     .py(px(10.))
                     .gap_2()
-                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Import browser cookies"))
+                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("computer:importBrowserCookies")))
                     .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child(
                         "Copy cookies from a local browser profile into the Synara browser tab already open in the selected chat. Values are transferred directly and never shown here."))
                     .child(browser_rows)
@@ -4266,9 +4299,8 @@ impl Native {
                                             .flex_1()
                                             .min_w_0()
                                             .gap(px(2.))
-                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Recovery tools"))
-                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(
-                                                "Rebuild local project indexes without clearing existing chats when the local state gets out of sync."))
+                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t("settings:advanced_recoveryTools")))
+                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t("settings:advanced_recoveryToolsDescription")))
                                             .child(div().w_full().text_xs().text_color(theme.muted_foreground).child(
                                                 "Visible because projects exist but no chat history is currently available.")),
                                     )
@@ -4283,7 +4315,7 @@ impl Native {
                                     .justify_between()
                                     .px_3()
                                     .py(px(8.))
-                                    .child(div().text_size(px(13.)).child("What this does"))
+                                    .child(div().text_size(px(13.)).child(crate::i18n::t("settings:advanced_whatThisDoes")))
                                     .child(svg_icon(icons::CHEVRON_RIGHT).size(px(14.)).text_color(theme.muted_foreground))
                                     .into_any_element(),
                             )
@@ -4314,8 +4346,7 @@ impl Native {
                 };
                 let mut rows = v_flex();
                 if crate::desktop_identity::runtime_flavor() == "beta" {
-                    rows = rows.child(srow(
-                        "Switch back to Synara",
+                    rows = rows.child(srow(&crate::i18n::t("settings:switchBackToSynara"),
                         "Open stable Synara with its own data. Beta data is never copied back.",
                         beta_button("leave", "leave", "Open Synara", cx),
                     ));
@@ -4371,10 +4402,10 @@ impl Native {
                 settings_pane = settings_pane
                     .child(lgroup("About", card(
                         v_flex()
-                            .child(srow("Version", "Current application version.",
+                            .child(srow(&crate::i18n::t("settings:advanced_version"), "Current application version.",
                                 div().text_size(px(13.)).text_color(theme.muted_foreground).child("1.6.4").into_any_element()))
                             .child(divider())
-                            .child(srow("Release history",
+                            .child(srow(&crate::i18n::t("common:advanced_releaseHistory"),
                                 "A running log of every update, newest first. Same notes the post-update dialog shows, kept here so you can revisit them any time.",
                                 outline_btn("View release history")))
                             .into_any_element(),
@@ -4402,7 +4433,7 @@ impl Native {
                         .into_any_element()
                 };
                 settings_pane = settings_pane.child(
-                    v_flex().gap_1p5().child(section_label("Theme")).child(
+                    v_flex().gap_1p5().child(section_label(&crate::i18n::t("onboarding:changed_theme"))).child(
                         h_flex()
                             .gap_3()
                             .child(
@@ -4682,7 +4713,7 @@ impl Native {
                             .text_size(px(13.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(fgc))
-                            .child("Synara"),
+                            .child(crate::i18n::t("settings:navGroup_synara")),
                     );
                     // Upstream Window segmented control: Solid =
                     // opaqueWindows, Translucent = vibrancy/translucency.
@@ -4782,7 +4813,7 @@ impl Native {
                                                                 this.tp_reset_pack(dark, cx);
                                                             },
                                                         ))
-                                                        .child("Reset"),
+                                                        .child(crate::i18n::t("common:theme_reset")),
                                                 )
                                             }),
                                     )
@@ -4812,7 +4843,7 @@ impl Native {
                                                             cx.notify();
                                                         },
                                                     ))
-                                                    .child("Import"),
+                                                    .child(crate::i18n::t("workspace:theme_import")),
                                             )
                                             .child(
                                                 div()
@@ -4829,7 +4860,7 @@ impl Native {
                                                             this.copy_theme_pack(dark, cx);
                                                         },
                                                     ))
-                                                    .child("Copy"),
+                                                    .child(crate::i18n::t("desktop:share_copy")),
                                             )
                                             .child(
                                                 h_flex()
@@ -4956,7 +4987,7 @@ impl Native {
                                                 div()
                                                     .text_size(px(13.))
                                                     .text_color(rgb(acc))
-                                                    .child("Accent preview"),
+                                                    .child(crate::i18n::t("common:accentPreview")),
                                             ),
                                     ),
                                 ),
@@ -5003,7 +5034,7 @@ impl Native {
                                             .line_height(px(18.))
                                             .whitespace_nowrap()
                                             .text_color(theme.foreground.opacity(0.58))
-                                            .child("Use system UI font is on; theme fonts are not applied."),
+                                            .child(crate::i18n::t("common:useSystemUIFontIsOnThemeFontsAre")),
                                     )
                                     .into_any_element(),
                             ))
@@ -5033,7 +5064,7 @@ impl Native {
                     .child(
                         v_flex()
                             .gap_1p5()
-                            .child(section_label("Effects"))
+                            .child(section_label(&crate::i18n::t("settings:appearance_effects")))
                             .child(card(
                                 v_flex()
                                     .child(srow(
@@ -5056,47 +5087,40 @@ impl Native {
                     .child(
                         v_flex()
                             .gap_1p5()
-                            .child(section_label("Typography and spacing"))
+                            .child(section_label(&crate::i18n::t("settings:typographyAndSpacing")))
                             .child(card(
                                 v_flex()
-                                    .child(srow(
-                                        "Use system UI font",
+                                    .child(srow(&crate::i18n::t("settings:useSystemUIFont"),
                                         "Ignore the theme's custom UI font and render the interface with the native system font (SF Pro on macOS).",
                                         toggle(true),
                                     ))
                                     .child(divider())
-                                    .child(srow(
-                                        "UI density",
+                                    .child(srow(&crate::i18n::t("settings:changed_uiDensity"),
                                         "Control spacing in the sidebar, composer, chat gutters, and settings rows without changing font size.",
                                         Self::seg_pick(window, cx, "seg-density", "UI density", &["Compact", "Comfortable", "Spacious"], self.ui_density as usize, &theme, Self::set_ui_density),
                                     ))
                                     .child(divider())
-                                    .child(srow(
-                                        "Chat width",
+                                    .child(srow(&crate::i18n::t("settings:chatWidth"),
                                         "Control how wide the chat column grows. Wide and Full give tables and wide content more room.",
                                         Self::seg_pick(window, cx, "seg-chatw", "Chat width", &["Standard", "Wide", "Full"], self.chat_width_mode as usize, &theme, Self::set_chat_width),
                                     ))
                                     .child(divider())
-                                    .child(srow(
-                                        "Base font size",
+                                    .child(srow(&crate::i18n::t("settings:changed_baseFontSize"),
                                         "Adjust the app text base in pixels. Chat and UI typography scale proportionally from this value.",
                                         num_field("13"),
                                     ))
                                     .child(divider())
-                                    .child(srow(
-                                        "Terminal font size",
+                                    .child(srow(&crate::i18n::t("settings:changed_terminalFontSize"),
                                         "Adjust terminal text independently from the app and chat font size.",
                                         num_field("12"),
                                     ))
                                     .child(divider())
-                                    .child(srow(
-                                        "Terminal font",
+                                    .child(srow(&crate::i18n::t("settings:changed_terminalFont"),
                                         "Type any monospace font installed on this device (e.g. Fira Code). Leave empty for the default. Fonts that aren't installed fall back to the system monospace.",
-                                        select_pill("Default (JetBrains Mono)".to_string(), None),
+                                        select_pill(crate::i18n::t("settings:defaultJetBrainsMono").to_string(), None),
                                     ))
                                     .child(divider())
-                                    .child(srow(
-                                        "Font smoothing",
+                                    .child(srow(&crate::i18n::t("settings:changed_fontSmoothing"),
                                         "Use macOS-style antialiasing for lighter, crisper text rendering.",
                                         toggle(true),
                                     ))
@@ -5130,7 +5154,7 @@ impl Native {
                 .pb_2()
                 .text_base()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("Settings"),
+                .child(crate::i18n::t("workspace:toast_settings")),
         );
         settings_nav_el = settings_nav_el.child(
             h_flex()
@@ -5323,14 +5347,14 @@ impl Native {
                             div()
                                 .text_size(px(24.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child("Tasks"),
+                                .child(crate::i18n::t("chat:tasks")),
                         )
                         .child(
                             div()
                                 .mt(px(1.))
                                 .text_size(px(13.))
                                 .text_color(theme.muted_foreground)
-                                .child("Add anything you need to do"),
+                                .child(crate::i18n::t("common:task_emptySummary")),
                         )
                         .child(
                             h_flex()
@@ -5349,7 +5373,7 @@ impl Native {
                                     div()
                                         .text_size(px(14.))
                                         .text_color(theme.muted_foreground)
-                                        .child("Add a task, or press Tab to hand it to an agent"),
+                                        .child(crate::i18n::t("common:task_quickAddPlaceholder")),
                                 ),
                         )
                         .child({
@@ -5604,7 +5628,7 @@ impl Native {
                             div()
                                 .text_size(px(13.))
                                 .text_color(rgb(0xff453a))
-                                .child("Failed"),
+                                .child(crate::i18n::t("chat:runStatus_failed")),
                         );
                     }
                     meta = meta.child(
@@ -5665,7 +5689,7 @@ impl Native {
                 div()
                     .text_size(px(14.))
                     .font_weight(FontWeight::MEDIUM)
-                    .child("Kanban"),
+                    .child(crate::i18n::t("workspace:view_kanban")),
             )
             .child(
                 div()
@@ -5711,7 +5735,7 @@ impl Native {
                         div()
                             .text_size(px(13.))
                             .text_color(theme.foreground.opacity(0.58))
-                            .child("New task"),
+                            .child(crate::i18n::t("common:kanban_newTask")),
                     ),
             );
         let kanban_body = if kanban_count == 0 {
@@ -5727,7 +5751,7 @@ impl Native {
                         .line_height(px(21.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.foreground.opacity(0.85))
-                        .child("Nothing on the board yet"),
+                        .child(crate::i18n::t("common:nothingOnTheBoardYet")),
                 )
                 .child(
                     div()
@@ -5737,7 +5761,7 @@ impl Native {
                         .text_size(px(13.))
                         .line_height(px(18.))
                         .text_color(theme.muted_foreground)
-                        .child("Drafted prompts, running turns, and completed chats will show up here automatically."),
+                        .child(crate::i18n::t("common:draftedPromptsRunningTurnsAndCompletedChatsWillShow")),
                 )
                 .into_any_element()
         } else {
@@ -5761,7 +5785,7 @@ impl Native {
                             div()
                                 .text_size(px(11.))
                                 .text_color(theme.muted_foreground)
-                                .child("Needs review"),
+                                .child(crate::i18n::t("common:list_needsReview")),
                         ),
                 )
                 .child(kanban_cols)
@@ -6075,7 +6099,7 @@ impl Native {
                                         .text_size(px(12.))
                                         .text_color(theme.muted_foreground)
                                         .hover(|h| h.text_color(theme.foreground))
-                                        .child("Show more")
+                                        .child(crate::i18n::t("workspace:timeline_showMore"))
                                         .on_click(cx.listener(move |this, _e, _w, cx| {
                                             let pages = this
                                                 .preview_pages
@@ -6096,7 +6120,7 @@ impl Native {
                                         .text_size(px(12.))
                                         .text_color(theme.muted_foreground)
                                         .hover(|h| h.text_color(theme.foreground))
-                                        .child("Show less")
+                                        .child(crate::i18n::t("workspace:timeline_showLess"))
                                         .on_click(cx.listener(move |this, _e, _w, cx| {
                                             let pages = this
                                                 .preview_pages
@@ -6211,7 +6235,7 @@ impl Native {
                         div()
                             .text_size(px(17.))
                             .font_family("Cal Sans")
-                            .child("Code review"),
+                            .child(crate::i18n::t("workspace:codeReview")),
                     )
                     .child(div().flex_1())
                     .child(
@@ -6285,7 +6309,7 @@ impl Native {
                             .dropdown_menu(move |menu, _, _| {
                                 let weak = gh_actions_weak.clone();
                                 menu.min_w(px(150.))
-                                    .item(PopupMenuItem::new("Refresh").on_click(
+                                    .item(PopupMenuItem::new(crate::i18n::t("chat:list_refreshAriaLabel")).on_click(
                                         move |_, _w, cx| {
                                             let _ = weak.update(cx, |this, cx| {
                                                 this.fetch_github_inbox(cx);
@@ -6341,13 +6365,13 @@ impl Native {
                     div()
                         .text_base()
                         .font_weight(FontWeight::MEDIUM)
-                        .child("Select a pull request or issue"),
+                        .child(crate::i18n::t("git:selectAPullRequestOrIssue")),
                 )
                 .child(
                     div()
                         .text_size(px(13.))
                         .text_color(theme.muted_foreground)
-                        .child("Choose one from the sidebar to review it"),
+                        .child(crate::i18n::t("git:chooseOneFromTheSidebarToReviewIt")),
                 )
                 .into_any_element()
         };
@@ -6366,7 +6390,7 @@ impl Native {
                     .pb_2()
                     .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Automations"),
+                    .child(crate::i18n::t("automation:detail_breadcrumb")),
             )
             .child(
                 h_flex()
@@ -6386,7 +6410,7 @@ impl Native {
                             .size(px(14.))
                             .text_color(theme.foreground),
                     )
-                    .child(div().text_size(px(13.)).child("New automation")),
+                    .child(div().text_size(px(13.)).child(crate::i18n::t("automation:list_newAutomation"))),
             );
         for def in self.autom_defs.clone() {
             let id = str_at(&def, "id").to_string();
@@ -6441,7 +6465,7 @@ impl Native {
                     .text_center()
                     .text_size(px(13.))
                     .text_color(theme.muted_foreground)
-                    .child("No automations yet"),
+                    .child(crate::i18n::t("automation:list_emptyTitle")),
             );
         }
         let autom_sel_def = self.autom_sel.as_ref().and_then(|sel| {
@@ -6640,7 +6664,7 @@ impl Native {
                                 div()
                                     .text_size(px(12.))
                                     .text_color(theme.background)
-                                    .child("Run now"),
+                                    .child(crate::i18n::t("automation:detail_runNow")),
                             )
                             .on_click(cx.listener(move |this, _e, _w, cx| {
                                 this.autom_run_now(id_run.clone(), cx);
@@ -6658,7 +6682,7 @@ impl Native {
                             .border_color(theme.border)
                             .cursor_pointer()
                             .hover(|d| d.bg(theme.secondary))
-                            .child(div().text_size(px(12.)).child("Edit"))
+                            .child(div().text_size(px(12.)).child(crate::i18n::t("desktop:profile_edit")))
                             .on_click(cx.listener(move |this, _e, w, cx| {
                                 this.open_autom_dialog(Some(def_edit.clone()), w, cx);
                             })),
@@ -6679,7 +6703,7 @@ impl Native {
                                 div()
                                     .text_size(px(12.))
                                     .text_color(rgb(0xff453a))
-                                    .child("Delete"),
+                                    .child(crate::i18n::t("computer:detail_delete")),
                             )
                             .on_click(cx.listener(move |this, _e, _w, cx| {
                                 this.autom_delete(id_del.clone(), cx);
@@ -6707,7 +6731,7 @@ impl Native {
                             .text_size(px(20.))
                             .line_height(px(28.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Automations"),
+                            .child(crate::i18n::t("automation:detail_breadcrumb")),
                     )
                     .child(
                         div()
@@ -6740,7 +6764,7 @@ impl Native {
                                 div()
                                     .text_size(px(13.))
                                     .text_color(theme.background)
-                                    .child("New automation"),
+                                    .child(crate::i18n::t("automation:list_newAutomation")),
                             ),
                     ),
             );
@@ -6762,7 +6786,7 @@ impl Native {
                         div()
                             .text_base()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Hubs"),
+                            .child(crate::i18n::t("common:hubs")),
                     )
                     .child(
                         div()
@@ -6790,7 +6814,7 @@ impl Native {
                             .size(px(14.))
                             .text_color(theme.muted_foreground),
                     )
-                    .child(div().text_size(px(13.)).child("New hub")),
+                    .child(div().text_size(px(13.)).child(crate::i18n::t("workspace:newHub"))),
             )
             .child(
                 div()
@@ -6799,7 +6823,7 @@ impl Native {
                     .py_1()
                     .text_size(px(13.))
                     .text_color(theme.muted_foreground)
-                    .child("Hubs"),
+                    .child(crate::i18n::t("common:hubs")),
             )
             .child(
                 div()
@@ -6808,7 +6832,7 @@ impl Native {
                     .text_center()
                     .text_size(px(13.))
                     .text_color(theme.muted_foreground)
-                    .child("No hubs yet"),
+                    .child(crate::i18n::t("common:noHubsYet")),
             );
         let studio_pane = v_flex()
             .flex_1()
@@ -6824,14 +6848,14 @@ impl Native {
                     .text_size(px(20.))
                     .line_height(px(28.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("No hubs yet"),
+                    .child(crate::i18n::t("common:noHubsYet")),
             )
             .child(
                 div()
                     .mt(px(4.))
                     .text_size(px(13.))
                     .text_color(theme.muted_foreground)
-                    .child("Create one from the sidebar to coordinate work across repos."),
+                    .child(crate::i18n::t("common:createOneFromTheSidebarToCoordinateWorkAcross")),
             );
 
         // ---- terminal surface (upstream workspace mode: the Terminal surface
@@ -6916,7 +6940,7 @@ impl Native {
                     .text_size(px(13.))
                     .text_color(theme.muted_foreground)
                     .hover(|d| d.bg(subtle))
-                    .child("Chat")
+                    .child(crate::i18n::t("workspace:editor_chatLabel"))
                     .on_click(cx.listener(|this, _ev, _w, cx| {
                         this.term_active = false;
                         cx.notify();

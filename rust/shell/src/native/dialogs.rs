@@ -154,7 +154,7 @@ impl Native {
 
     pub(super) fn open_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Share details (required)"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("common:shareDetailsRequired")));
         self.feedback_input = Some(input.clone());
         self.feedback_category = None;
         self.feedback_open = true;

@@ -132,7 +132,7 @@ impl Native {
                             .px_1()
                             .text_size(px(17.))
                             .font_family("Cal Sans")
-                            .child("Synara"),
+                            .child(crate::i18n::t("settings:navGroup_synara")),
                     )
                     .child(
                         // Upstream surface picker: active surface ("Synara") plus
@@ -157,12 +157,12 @@ impl Native {
                                             PopupMenuItem::element(|_, _| {
                                                 v_flex()
                                                     .gap_0p5()
-                                                    .child(div().text_size(px(13.)).child("Synara"))
+                                                    .child(div().text_size(px(13.)).child(crate::i18n::t("settings:navGroup_synara")))
                                                     .child(
                                                         div()
                                                             .text_size(px(11.))
                                                             .text_color(rgba(0x777777aa))
-                                                            .child("Build, debug, and ship"),
+                                                            .child(crate::i18n::t("workspace:buildDebugAndShip")),
                                                     )
                                             })
                                             .checked(true)
@@ -172,12 +172,12 @@ impl Native {
                                             PopupMenuItem::element(|_, _| {
                                                 v_flex()
                                                     .gap_0p5()
-                                                    .child(div().text_size(px(13.)).child("Hubs"))
+                                                    .child(div().text_size(px(13.)).child(crate::i18n::t("common:hubs")))
                                                     .child(
                                                         div()
                                                             .text_size(px(11.))
                                                             .text_color(rgba(0x777777aa))
-                                                            .child("Coordinated work across repos"),
+                                                            .child(crate::i18n::t("workspace:coordinatedWorkAcrossRepos")),
                                                     )
                                             })
                                             .on_click(move |_, _w, cx| {
@@ -241,7 +241,7 @@ impl Native {
                         .size(px(16.))
                         .text_color(theme.foreground),
                 )
-                .child(div().text_size(px(13.)).child("New thread"))
+                .child(div().text_size(px(13.)).child(crate::i18n::t("chat:sections_newThread")))
                 .on_click(cx.listener(|this, _ev, _w, cx| this.new_thread(cx))),
         );
         let all_threads: Vec<Value> =
@@ -535,7 +535,7 @@ impl Native {
                     .mt(px(15.))
                     .text_size(px(13.))
                     .text_color(theme.muted_foreground)
-                    .child("Pinned"),
+                    .child(crate::i18n::t("common:app_pinned")),
             );
             for t in &pinned_rows {
                 sidebar = sidebar.child(thread_row(
@@ -578,7 +578,7 @@ impl Native {
                     .px(px(8.))
                     .text_size(px(13.))
                     .text_color(theme.muted_foreground)
-                    .child(div().text_center().child("No projects yet")),
+                    .child(div().text_center().child(crate::i18n::t("common:emptyStates_noProjects"))),
             );
         }
         // Projects: only real (non-chat) projects appear here — chat-kind
@@ -805,7 +805,7 @@ impl Native {
                             .text_size(px(13.))
                             .text_color(theme.muted_foreground)
                             .hover(|d| d.text_color(theme.foreground))
-                            .child("Show more")
+                            .child(crate::i18n::t("workspace:timeline_showMore"))
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 *this.preview_pages.entry(pid_more.clone()).or_insert(0) += 1;
                                 cx.notify();
@@ -820,7 +820,7 @@ impl Native {
                             .text_size(px(13.))
                             .text_color(theme.muted_foreground)
                             .hover(|d| d.text_color(theme.foreground))
-                            .child("Show less")
+                            .child(crate::i18n::t("workspace:timeline_showLess"))
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 if let Some(n) = this.preview_pages.get_mut(&pid_less) {
                                     *n = n.saturating_sub(1);
@@ -900,7 +900,7 @@ impl Native {
                         .py(px(6.))
                         .text_size(px(13.))
                         .text_color(theme.muted_foreground.opacity(0.48))
-                        .child("No chats yet"),
+                        .child(crate::i18n::t("workspace:emptyStates_noChats")),
                 );
             }
             if chat_threads.len() > 5 {
@@ -919,7 +919,7 @@ impl Native {
                             .text_size(px(13.))
                             .text_color(theme.muted_foreground)
                             .hover(|d| d.text_color(theme.foreground))
-                            .child("Show more")
+                            .child(crate::i18n::t("workspace:timeline_showMore"))
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 *this.preview_pages.entry("chats".to_string()).or_insert(0) += 1;
                                 cx.notify();
@@ -934,7 +934,7 @@ impl Native {
                             .text_size(px(13.))
                             .text_color(theme.muted_foreground)
                             .hover(|d| d.text_color(theme.foreground))
-                            .child("Show less")
+                            .child(crate::i18n::t("workspace:timeline_showLess"))
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 if let Some(n) = this.preview_pages.get_mut("chats") {
                                     *n = n.saturating_sub(1);
@@ -1013,7 +1013,7 @@ impl Native {
                         .text_size(px(11.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.muted_foreground)
-                        .child("Local feature flags"),
+                        .child(crate::i18n::t("common:localFeatureFlags")),
                 );
                 // Action row — fires stacked Git-failure toasts.
                 menu = menu.child(
@@ -1099,7 +1099,7 @@ impl Native {
                         .pb(px(4.))
                         .text_size(px(11.))
                         .text_color(theme.muted_foreground)
-                        .child("Stored only in this browser profile."),
+                        .child(crate::i18n::t("common:storedOnlyInThisBrowserProfile")),
                 );
                 footer = footer.child(menu);
             }
@@ -1124,7 +1124,7 @@ impl Native {
                             div()
                                 .text_size(px(13.))
                                 .text_color(theme.muted_foreground)
-                                .child("Feature flags"),
+                                .child(crate::i18n::t("common:featureFlags")),
                         )
                         .on_click(cx.listener(|this, _ev, _w, cx| {
                             this.flags_menu_open = !this.flags_menu_open;
@@ -1389,14 +1389,14 @@ impl Native {
                                                 .text_size(px(14.))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .whitespace_nowrap()
-                                                .child("Support Synara"),
+                                                .child(crate::i18n::t("common:supportSynara")),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(14.))
                                                 .text_color(theme.muted_foreground)
                                                 .whitespace_nowrap()
-                                                .child("Explore sponsorships and help fund development"),
+                                                .child(crate::i18n::t("common:exploreSponsorshipsAndHelpFundDevelopment")),
                                         ),
                                 )
                                 .child(
@@ -1516,10 +1516,10 @@ impl Native {
                         .child(
                             Button::new("save-file")
                                 .primary()
-                                .label("Save")
+                                .label(crate::i18n::t("computer:form_save"))
                                 .on_click(cx.listener(|this, _ev, _w, cx| this.save_file(cx))),
                         )
-                        .child(Button::new("cancel-edit").ghost().label("Cancel").on_click(
+                        .child(Button::new("cancel-edit").ghost().label(crate::i18n::t("common:form_cancel")).on_click(
                             cx.listener(|this, _ev, _w, cx| {
                                 this.editing_file = false;
                                 this.editor_synced = None;
@@ -1536,7 +1536,7 @@ impl Native {
                                 cx.notify();
                             })),
                     );
-                    header = header.child(Button::new("edit-file").ghost().label("Edit").on_click(
+                    header = header.child(Button::new("edit-file").ghost().label(crate::i18n::t("desktop:profile_edit")).on_click(
                         cx.listener(|this, _ev, _w, cx| {
                             this.editing_file = true;
                             cx.notify();
@@ -1779,7 +1779,7 @@ impl Native {
                     .child(
                         Button::new("dev-refresh")
                             .ghost()
-                            .label("Refresh")
+                            .label(crate::i18n::t("chat:list_refreshAriaLabel"))
                             .on_click(cx.listener(|this, _ev, _w, cx| this.fetch_dev_servers(cx))),
                     ),
             );
@@ -1829,7 +1829,7 @@ impl Native {
                         .child(
                             Button::new(ElementId::Name(format!("dev-stop-{pid_key}").into()))
                                 .ghost()
-                                .label("Stop")
+                                .label(crate::i18n::t("chat:stop"))
                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                                     this.dev_stop(pid_key.clone(), cx)
                                 })),
@@ -1899,7 +1899,7 @@ impl Native {
                 Some(
                     Button::new("inbox-mark-all-read")
                         .outline()
-                        .label("Mark all read")
+                        .label(crate::i18n::t("common:markAllRead"))
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             let now = now_iso();
                             for id in &unread_ids {
@@ -1923,7 +1923,7 @@ impl Native {
                         .text_size(px(30.))
                         .line_height(px(36.))
                         .font_weight(FontWeight::MEDIUM)
-                        .child("Inbox"),
+                        .child(crate::i18n::t("workspace:inbox")),
                 )
                 .child(
                     div()
@@ -1956,7 +1956,7 @@ impl Native {
                             div()
                                 .text_size(px(13.))
                                 .text_color(theme.muted_foreground)
-                                .child("All tasks"),
+                                .child(crate::i18n::t("common:allTasks")),
                         ),
                 )
                 .child(
@@ -1973,7 +1973,7 @@ impl Native {
                                 .text_size(px(13.))
                                 .whitespace_nowrap()
                                 .text_color(theme.muted_foreground)
-                                .child("Add a task for today, or press Tab to hand it to an agent"),
+                                .child(crate::i18n::t("common:addATaskForTodayOrPressTabTo")),
                         ),
                 );
             // Task rows (upstream InboxTasks TaskListItem): check toggle,
@@ -2373,7 +2373,7 @@ impl Native {
                         .p_5()
                         .text_size(px(15.))
                         .text_color(theme.muted_foreground)
-                        .child("Nothing ran yet today. This fills in as your agents work.")
+                        .child(crate::i18n::t("common:nothingRanYetTodayThisFillsInAsYour"))
                         .into_any_element(),
                 ));
             } else {
@@ -2463,7 +2463,7 @@ impl Native {
                                                     div()
                                                         .text_size(px(13.))
                                                         .text_color(theme.foreground)
-                                                        .child(", now"),
+                                                        .child(crate::i18n::t("common:now")),
                                                 )
                                             }),
                                     )
@@ -2493,7 +2493,7 @@ impl Native {
                                     div()
                                         .text_size(px(13.))
                                         .text_color(theme.muted_foreground)
-                                        .child("Your day so far"),
+                                        .child(crate::i18n::t("common:yourDaySoFar")),
                                 )
                                 .child(
                                     div()
@@ -3059,7 +3059,7 @@ impl Native {
                                 "Sign in to automatically save private recaps across your devices.",
                             ),
                         )
-                        .child(Button::new("inbox-signin").outline().label("Sign in")),
+                        .child(Button::new("inbox-signin").outline().label(crate::i18n::t("chat:providerModelPicker_signIn"))),
                 );
             }
             inbox_pane = inbox_pane.child(page);
@@ -3144,8 +3144,8 @@ impl Native {
                                 h_flex()
                                     .mt(px(6.))
                                     .gap(px(16.))
-                                    .child(div().text_size(px(13.)).child("Review updates"))
-                                    .child(div().text_size(px(13.)).child("Update all")),
+                                    .child(div().text_size(px(13.)).child(crate::i18n::t("common:providerReviewUpdates")))
+                                    .child(div().text_size(px(13.)).child(crate::i18n::t("common:providerUpdateAll"))),
                             ),
                     )
                     .child(
@@ -3352,7 +3352,7 @@ impl Native {
                     .text_size(px(13.))
                     .line_height(px(21.125))
                     .text_color(theme.foreground.opacity(0.58 * 0.4))
-                    .child("Do anything in Synara"),
+                    .child(crate::i18n::t("chat:doAnythingInSynara")),
             );
         }
         let in_thread = self.selected_thread.is_some();
@@ -3404,7 +3404,7 @@ impl Native {
                     .collect();
                 let weak = extras_weak.clone();
                 let mut m = menu.min_w(px(280.)).item(PopupMenuItem::label("Add")).item(
-                    PopupMenuItem::new("Files and folders")
+                    PopupMenuItem::new(crate::i18n::t("chat:filesAndFolders"))
                         .icon(svg_icon(icons::PAPERCLIP).size(px(14.)))
                         .on_click(move |_, _w, cx| {
                             let _ = weak.update(cx, |this, cx| this.attach(cx));
@@ -3446,7 +3446,7 @@ impl Native {
                 );
                 let weak = extras_weak.clone();
                 m = m.item(
-                    PopupMenuItem::new("Goal")
+                    PopupMenuItem::new(crate::i18n::t("chat:goal"))
                         .icon(svg_icon(icons::GOAL).size(px(14.)))
                         .on_click(move |_, w, cx| {
                             let _ = weak.update(cx, |this, cx| this.insert_goal(w, cx));
@@ -3475,7 +3475,7 @@ impl Native {
                 }
                 let weak = extras_weak.clone();
                 m.item(
-                    PopupMenuItem::new("Fast Mode")
+                    PopupMenuItem::new(crate::i18n::t("chat:fastMode"))
                         .icon(svg_icon(icons::ZAP).size(px(14.)))
                         .checked(fast_on)
                         .on_click(move |_, _w, cx| {
@@ -4285,7 +4285,7 @@ impl Native {
                         .py_2()
                         .text_size(px(13.))
                         .text_color(theme.muted_foreground)
-                        .child("No matching command."),
+                        .child(crate::i18n::t("chat:noMatchingCommand")),
                 );
             }
             composer_col = composer_col.child(menu_card);
@@ -4371,7 +4371,7 @@ impl Native {
                         .py_2()
                         .text_size(px(13.))
                         .text_color(theme.muted_foreground)
-                        .child("No matching files."),
+                        .child(crate::i18n::t("common:workspaceExplorer_noMatchingFiles")),
                 );
             }
             composer_col = composer_col.child(menu_card);
@@ -4410,7 +4410,7 @@ impl Native {
                                 .rounded_md()
                                 .text_size(px(12.))
                                 .hover(|d| d.bg(theme.secondary))
-                                .child("Resume")
+                                .child(crate::i18n::t("chat:detail_resume"))
                                 .on_click(cx.listener(|this, _ev, _w, cx| {
                                     this.queue_paused = false;
                                     cx.notify();
@@ -4479,7 +4479,7 @@ impl Native {
             if self.project_picker_open {
                 if self.project_picker_input.is_none() {
                     let input =
-                        cx.new(|cx| InputState::new(window, cx).placeholder("Search projects"));
+                        cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("workspace:projectPicker_searchProjects")));
                     self.project_picker_input = Some(input);
                 }
                 let query = self
@@ -4528,7 +4528,7 @@ impl Native {
                                 div()
                                     .text_size(px(12.))
                                     .text_color(theme.foreground)
-                                    .child("Don't work in a project"),
+                                    .child(crate::i18n::t("workspace:projectPicker_dontWorkInProject")),
                             ),
                     );
                 }
@@ -4726,7 +4726,7 @@ impl Native {
                                         } else {
                                             theme.muted_foreground
                                         })
-                                        .child("Temporary"),
+                                        .child(crate::i18n::t("chat:temporaryChat_label")),
                                 ),
                         ),
                 );
@@ -5174,7 +5174,7 @@ impl Native {
                                 .min_w_0()
                                 .text_size(px(12.))
                                 .text_color(theme.muted_foreground)
-                                .child("This side chat expired after a period of inactivity. Start a new side chat."),
+                                .child(crate::i18n::t("chat:thisSideChatExpiredAfterAPeriodOfInactivity")),
                         )
                         .child(
                             div()
@@ -5593,7 +5593,7 @@ impl Native {
                             div()
                                 .text_size(px(14.))
                                 .text_color(theme.foreground)
-                                .child("Select a chat"),
+                                .child(crate::i18n::t("chat:selectAChat")),
                         )
                         .child(
                             div()

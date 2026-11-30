@@ -377,7 +377,7 @@ impl Native {
                             .pb_1()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child("This permanently clears conversation history for this thread."),
+                            .child(crate::i18n::t("common:thisPermanentlyClearsConversationHistoryForThisThread")),
                     )
                     .child(
                         h_flex()
@@ -398,7 +398,7 @@ impl Native {
                                     .flex_none()
                                     .text_color(theme.danger.opacity(0.80)),
                             )
-                            .child("Delete")
+                            .child(crate::i18n::t("computer:detail_delete"))
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.ctx_menu = None;
                                 this.ctx_sub = None;
@@ -418,7 +418,7 @@ impl Native {
                             .text_sm()
                             .cursor_pointer()
                             .hover(|d| d.bg(theme.secondary))
-                            .child("Cancel")
+                            .child(crate::i18n::t("common:form_cancel"))
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.ctx_confirm_delete = None;
                                 cx.notify();
@@ -690,7 +690,7 @@ impl Native {
                                     .flex_none()
                                     .text_color(theme.danger.opacity(0.80)),
                             )
-                            .child("Delete")
+                            .child(crate::i18n::t("computer:detail_delete"))
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.ctx_confirm_delete = Some(tid_del_flag.clone());
                                 cx.notify();
@@ -841,7 +841,7 @@ impl Native {
                                         .items_center()
                                         .text_sm()
                                         .text_color(theme.muted_foreground)
-                                        .child("Path"),
+                                        .child(crate::i18n::t("workspace:path")),
                                 );
                             }
                             if let Some(url) = cloud_session_url.clone() {
@@ -1098,7 +1098,7 @@ impl Native {
                             .text_color(theme.danger)
                             .cursor_pointer()
                             .hover(|d| d.bg(theme.secondary))
-                            .child("Remove")
+                            .child(crate::i18n::t("workspace:edit_remove"))
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.proj_ctx_menu = None;
                                 this.proj_ctx_confirm = false;
@@ -1117,7 +1117,7 @@ impl Native {
                             .text_sm()
                             .cursor_pointer()
                             .hover(|d| d.bg(theme.secondary))
-                            .child("Cancel")
+                            .child(crate::i18n::t("common:form_cancel"))
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.proj_ctx_confirm = false;
                                 cx.notify();
@@ -1207,7 +1207,7 @@ impl Native {
                         .text_sm()
                         .cursor_pointer()
                         .hover(|d| d.bg(theme.secondary))
-                        .child(div().flex_1().child("Move to space"))
+                        .child(div().flex_1().child(crate::i18n::t("workspace:moveToSpace")))
                         .child(div().text_color(theme.muted_foreground).child("›"))
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             this.ctx_sub = Some(("pspace".to_string(), my + 130.));
@@ -1273,7 +1273,7 @@ impl Native {
                         .text_color(theme.danger)
                         .cursor_pointer()
                         .hover(|d| d.bg(theme.secondary))
-                        .child("Remove")
+                        .child(crate::i18n::t("workspace:edit_remove"))
                         .on_click(cx.listener(|this, _ev, _w, cx| {
                             this.proj_ctx_confirm = true;
                             cx.notify();
@@ -1723,7 +1723,7 @@ impl Native {
                         .text_color(theme.foreground)
                         .cursor_pointer()
                         .hover(|d| d.bg(theme.secondary))
-                        .child("Edit project")
+                        .child(crate::i18n::t("workspace:editProject"))
                         .on_click(cx.listener(move |this, _ev, w, cx| {
                             this.project_card = None;
                             this.start_project_rename(pid_edit.clone(), name_edit.clone(), w, cx);
@@ -2444,7 +2444,7 @@ impl Native {
                         .py(px(16.))
                         .gap_2()
                         .justify_end()
-                        .child(Button::new("ren-cancel").ghost().label("Cancel").on_click(
+                        .child(Button::new("ren-cancel").ghost().label(crate::i18n::t("common:form_cancel")).on_click(
                             cx.listener(|this, _ev, _w, cx| {
                                 this.renaming = false;
                                 this.rename_input = None;
@@ -2972,7 +2972,7 @@ impl Native {
                                                             .border_1()
                                                             .border_color(theme.border)
                                                             .text_size(px(13.))
-                                                            .child("Cancel"),
+                                                            .child(crate::i18n::t("common:form_cancel")),
                                                     ),
                                             )
                                             .child(
@@ -2995,7 +2995,7 @@ impl Native {
                                                             })
                                                             .text_size(px(13.))
                                                             .text_color(theme.background)
-                                                            .child("Save"),
+                                                            .child(crate::i18n::t("computer:form_save")),
                                                     ),
                                             ),
                                     ),
@@ -3076,7 +3076,7 @@ impl Native {
                                 .text_size(px(20.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .flex_1()
-                                .child("Share feedback"),
+                                .child(crate::i18n::t("common:shareFeedback")),
                         )
                         .child(
                             div()
@@ -3254,7 +3254,7 @@ impl Native {
                                 .text_size(px(15.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .flex_1()
-                                .child("Keybindings"),
+                                .child(crate::i18n::t("common:advanced_keybindings")),
                         )
                         .child(
                             div()
@@ -3354,7 +3354,7 @@ impl Native {
                         .pb(px(4.))
                         .text_size(px(20.))
                         .font_weight(FontWeight::MEDIUM)
-                        .child("Snooze until"),
+                        .child(crate::i18n::t("common:snoozeUntil")),
                 )
                 .child(
                     div()
@@ -3362,7 +3362,7 @@ impl Native {
                         .pb(px(8.))
                         .text_size(px(12.))
                         .text_color(theme.muted_foreground)
-                        .child("The chat returns with a reminder at this time."),
+                        .child(crate::i18n::t("common:theChatReturnsWithAReminderAtThisTime")),
                 );
             if let Some(inp) = self.snooze_dlg_input.clone() {
                 dlg = dlg.child(
@@ -3382,12 +3382,12 @@ impl Native {
                         .py(px(16.))
                         .gap_2()
                         .justify_end()
-                        .child(Button::new("snz-cancel").ghost().label("Cancel").on_click(
+                        .child(Button::new("snz-cancel").ghost().label(crate::i18n::t("common:form_cancel")).on_click(
                             cx.listener(|this, _ev, _w, cx| {
                                 this.close_snooze_dialog(cx);
                             }),
                         ))
-                        .child(Button::new("snz-save").primary().label("Snooze").on_click(
+                        .child(Button::new("snz-save").primary().label(crate::i18n::t("workspace:snooze")).on_click(
                             cx.listener(move |this, _ev, _w, cx| {
                                 if can_save {
                                     this.commit_snooze_dialog(cx);
@@ -3511,7 +3511,7 @@ impl Native {
                                     .mr_1()
                                     .text_size(px(13.))
                                     .hover(|h| h.bg(theme.secondary))
-                                    .child("Back")
+                                    .child(crate::i18n::t("common:app_back"))
                                     .on_click(cx.listener(|this, _e, _w, cx| {
                                         this.tour_step =
                                             Some(this.tour_step.unwrap_or(1).saturating_sub(1));
@@ -3829,7 +3829,7 @@ impl Native {
                             .on_click(cx.listener(|this, _e, _w, cx| {
                                 this.close_git_dialog(cx);
                             }))
-                            .child("Cancel"),
+                            .child(crate::i18n::t("common:form_cancel")),
                     )
                     .child(
                         div()
@@ -3948,7 +3948,7 @@ impl Native {
                 div()
                     .text_size(px(11.))
                     .text_color(theme.muted_foreground)
-                    .child("Project"),
+                    .child(crate::i18n::t("chat:detail_project")),
             );
             for (i, p) in projects.iter().enumerate().take(6) {
                 let sel = form.proj == i;
@@ -3997,7 +3997,7 @@ impl Native {
                 div()
                     .text_size(px(11.))
                     .text_color(theme.muted_foreground)
-                    .child("Schedule"),
+                    .child(crate::i18n::t("automation:schedule_label")),
             );
             let mut chip_row = h_flex().w_full().gap_1();
             for (i, label) in AUTOM_KINDS.iter().enumerate() {
@@ -4146,7 +4146,7 @@ impl Native {
                             .on_click(cx.listener(|this, _e, _w, cx| {
                                 this.close_autom_dialog(cx);
                             }))
-                            .child("Cancel"),
+                            .child(crate::i18n::t("common:form_cancel")),
                     )
                     .child(
                         div()
@@ -4428,7 +4428,7 @@ impl Native {
                                     .on_click(cx.listener(|this, _e, _w, cx| {
                                         this.mark_whats_new_seen(cx);
                                     }))
-                                    .child("Got it"),
+                                    .child(crate::i18n::t("common:whatsNew_gotIt")),
                             ),
                     );
                 } else {
@@ -4463,7 +4463,7 @@ impl Native {
                                         div()
                                             .text_base()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .child("Complete changelog"),
+                                            .child(crate::i18n::t("common:whatsNew_completeChangelog")),
                                     )
                                     .child(
                                         div()
@@ -4671,7 +4671,7 @@ impl Native {
                                     .on_click(cx.listener(|this, _e, _w, cx| {
                                         this.commit_theme_pack_edit(true, cx);
                                     }))
-                                    .child("Reset"),
+                                    .child(crate::i18n::t("common:theme_reset")),
                             )
                             .child(
                                 div()
@@ -4763,7 +4763,7 @@ impl Native {
                                 .on_click(cx.listener(move |this, _e, _w, cx| {
                                     this.commit_theme_pack_import(dark, cx);
                                 }))
-                                .child("Import"),
+                                .child(crate::i18n::t("workspace:theme_import")),
                         ),
                     );
                 tp_overlay = tp_overlay.child(
@@ -5129,7 +5129,7 @@ impl Native {
                                     div()
                                         .text_sm()
                                         .text_color(theme.muted_foreground)
-                                        .child("Include archived"),
+                                        .child(crate::i18n::t("workspace:includeArchived")),
                                 )
                                 .on_click(cx.listener(|this, _ev, _w, cx| {
                                     if let Some(d) = this.import_dlg.as_mut() {
@@ -5540,7 +5540,7 @@ impl Native {
                     btns = btns.child(
                         Button::new("imp-stop")
                             .outline()
-                            .label("Stop after current")
+                            .label(crate::i18n::t("workspace:stopAfterCurrent"))
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 if let Some(d) = this.import_dlg.as_mut() {
                                     d.stop.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -5695,7 +5695,7 @@ impl Native {
                 div()
                     .text_size(px(13.))
                     .font_weight(FontWeight::MEDIUM)
-                    .child("Pull request"),
+                    .child(crate::i18n::t("git:general_environmentPullRequest")),
             );
             if let Some(input) = self.pr_dialog_input.clone() {
                 card = card.child(
@@ -5820,7 +5820,7 @@ impl Native {
                             .border_color(theme.border)
                             .text_size(px(13.))
                             .cursor_pointer()
-                            .child("Cancel")
+                            .child(crate::i18n::t("common:form_cancel"))
                             .on_click(cx.listener(|this, _e, _w, cx| {
                                 if !this.pr_busy {
                                     this.pr_dialog_open = false;

@@ -1,0 +1,224 @@
+//! Interface localization: upstream PR #2311 semantics ported to Rust.
+//!
+//! Keys are upstream's semantic `namespace:key` ids over the same catalog
+//! data (exported verbatim from packages/shared/src/locales). Lookup order:
+//! resolved locale → English → the key itself, matching upstream's fallback
+//! chain. Interpolation uses the i18next `{{var}}` syntax the catalogs use.
+
+use std::collections::HashMap;
+use std::sync::{LazyLock, RwLock};
+
+pub const UI_LOCALES: [&str; 17] = [
+    "ar", "de", "en", "es", "es-419", "fr", "it", "ja", "ko", "pl", "pt-BR", "ru", "th", "tr",
+    "uk", "zh-CN", "zh-TW",
+];
+
+static EN_JSON: &str = include_str!("../assets/locales/en.json");
+static AR_JSON: &str = include_str!("../assets/locales/ar.json");
+static DE_JSON: &str = include_str!("../assets/locales/de.json");
+static ES_JSON: &str = include_str!("../assets/locales/es.json");
+static ES419_JSON: &str = include_str!("../assets/locales/es-419.json");
+static FR_JSON: &str = include_str!("../assets/locales/fr.json");
+static IT_JSON: &str = include_str!("../assets/locales/it.json");
+static JA_JSON: &str = include_str!("../assets/locales/ja.json");
+static KO_JSON: &str = include_str!("../assets/locales/ko.json");
+static PL_JSON: &str = include_str!("../assets/locales/pl.json");
+static PTBR_JSON: &str = include_str!("../assets/locales/pt-BR.json");
+static RU_JSON: &str = include_str!("../assets/locales/ru.json");
+static TH_JSON: &str = include_str!("../assets/locales/th.json");
+static TR_JSON: &str = include_str!("../assets/locales/tr.json");
+static UK_JSON: &str = include_str!("../assets/locales/uk.json");
+static ZHCN_JSON: &str = include_str!("../assets/locales/zh-CN.json");
+static ZHTW_JSON: &str = include_str!("../assets/locales/zh-TW.json");
+
+fn embedded(lang: &str) -> Option<&'static str> {
+    Some(match lang {
+        "en" => EN_JSON,
+        "ar" => AR_JSON,
+        "de" => DE_JSON,
+        "es" => ES_JSON,
+        "es-419" => ES419_JSON,
+        "fr" => FR_JSON,
+        "it" => IT_JSON,
+        "ja" => JA_JSON,
+        "ko" => KO_JSON,
+        "pl" => PL_JSON,
+        "pt-BR" => PTBR_JSON,
+        "ru" => RU_JSON,
+        "th" => TH_JSON,
+        "tr" => TR_JSON,
+        "uk" => UK_JSON,
+        "zh-CN" => ZHCN_JSON,
+        "zh-TW" => ZHTW_JSON,
+        _ => return None,
+    })
+}
+
+static CATALOGS: LazyLock<RwLock<HashMap<String, HashMap<String, String>>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
+fn catalog(lang: &str) -> HashMap<String, String> {
+    if let Some(hit) = CATALOGS.read().ok().and_then(|r| r.get(lang).cloned()) {
+        return hit;
+    }
+    let parsed: HashMap<String, String> = embedded(lang)
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+    if let Ok(mut w) = CATALOGS.write() {
+        w.insert(lang.to_string(), parsed.clone());
+    }
+    parsed
+}
+
+static PREFERENCE: LazyLock<RwLock<String>> = LazyLock::new(|| RwLock::new("system".to_string()));
+static SYSTEM_LANGUAGES: LazyLock<Vec<String>> = LazyLock::new(read_system_languages);
+
+fn read_system_languages() -> Vec<String> {
+    // macOS GUI apps do not inherit LANG; the system preference list lives in
+    // the global domain. Read it once — milliseconds, one time per process.
+    let out = std::process::Command::new("defaults")
+        .args(["read", "-g", "AppleLanguages"])
+        .output()
+        .ok();
+    if let Some(out) = out {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let langs: Vec<String> = text
+                .split(|c: char| c == '"' || c == '(' || c == ')' || c == ',' || c.is_whitespace())
+                .filter(|s| !s.is_empty() && s.chars().any(|c| c.is_ascii_alphabetic()))
+                .map(str::to_string)
+                .collect();
+            if !langs.is_empty() {
+                return langs;
+            }
+        }
+    }
+    if let Ok(lang) = std::env::var("LANG") {
+        if !lang.is_empty() {
+            return vec![lang];
+        }
+    }
+    vec!["en".to_string()]
+}
+
+/// Upstream resolveUiLocale: exact match, then prefix fallback (it-IT → it),
+/// with the Chinese-script special cases.
+fn resolve_locale(preference: &str, languages: &[String]) -> String {
+    let candidates: Vec<String> = if preference == "system" {
+        languages.to_vec()
+    } else {
+        vec![preference.to_string()]
+    };
+    for raw in candidates {
+        let norm = raw.replace('_', "-");
+        if UI_LOCALES.contains(&norm.as_str()) {
+            return norm;
+        }
+        let lower = norm.to_lowercase();
+        if lower.starts_with("zh") {
+            if lower.contains("hant") || lower.contains("tw") || lower.contains("hk") {
+                return "zh-TW".to_string();
+            }
+            return "zh-CN".to_string();
+        }
+        let prefix = norm.split('-').next().unwrap_or("en");
+        if let Some(hit) = UI_LOCALES.iter().find(|l| **l == prefix) {
+            return hit.to_string();
+        }
+        // es-419 style: any es-* regional falls back to es.
+        if let Some(hit) = UI_LOCALES
+            .iter()
+            .find(|l| l.split('-').next() == Some(prefix))
+        {
+            return hit.to_string();
+        }
+    }
+    "en".to_string()
+}
+
+pub fn set_language_preference(pref: &str) {
+    if let Ok(mut w) = PREFERENCE.write() {
+        *w = pref.to_string();
+    }
+}
+
+pub fn language_preference() -> String {
+    PREFERENCE
+        .read()
+        .map(|r| r.clone())
+        .unwrap_or_else(|_| "system".to_string())
+}
+
+pub fn current_locale() -> String {
+    resolve_locale(&language_preference(), &SYSTEM_LANGUAGES)
+}
+
+/// Translate a `namespace:key` id. English fallback, then the key itself.
+pub fn t(key: &str) -> String {
+    let locale = current_locale();
+    if locale != "en" {
+        if let Some(hit) = catalog(&locale).get(key) {
+            return hit.clone();
+        }
+    }
+    if let Some(hit) = catalog("en").get(key) {
+        return hit.clone();
+    }
+    key.to_string()
+}
+
+/// Translate with `{{var}}` interpolation pairs.
+pub fn t_with(key: &str, vars: &[(&str, &str)]) -> String {
+    let mut out = t(key);
+    for (name, value) in vars {
+        out = out.replace(&format!("{{{{{name}}}}}", ), value);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn english_catalog_loads() {
+        let cat = catalog("en");
+        assert!(cat.len() > 5000, "expected the full catalog, got {}", cat.len());
+    }
+
+
+    #[test]
+    fn unknown_key_returns_the_key() {
+        assert_eq!(t("no:such-key-xyz"), "no:such-key-xyz");
+    }
+
+    #[test]
+    fn locale_resolution_falls_back_to_prefix() {
+        assert_eq!(resolve_locale("it", &[]), "it");
+        assert_eq!(resolve_locale("it-IT", &[]), "it");
+        assert_eq!(resolve_locale("zh-Hans", &[]), "zh-CN");
+        assert_eq!(resolve_locale("zh-Hant-TW", &[]), "zh-TW");
+        assert_eq!(resolve_locale("es-MX", &[]), "es");
+        assert_eq!(resolve_locale("xx", &[]), "en");
+        assert_eq!(resolve_locale("system", &["fr-FR".to_string()]), "fr");
+    }
+
+    #[test]
+    fn translation_and_interpolation() {
+        // Single test: the language preference is process-global, so parallel
+        // tests mutating it would race.
+        set_language_preference("it");
+        let cat_en = catalog("en");
+        let sample = cat_en
+            .keys()
+            .find(|k| catalog("it").get(*k).map(|v| v != &cat_en[*k]).unwrap_or(false))
+            .cloned();
+        if let Some(key) = sample {
+            assert_eq!(t(&key), catalog("it")[&key]);
+        }
+        set_language_preference("en");
+        let out = t_with("desktop:quit", &[("app", "Synara")]);
+        assert!(out.contains("Synara"), "got: {out}");
+        set_language_preference("system");
+    }
+}

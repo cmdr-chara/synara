@@ -40,7 +40,7 @@ pub(super) fn load_client_settings() -> Value {
 
 fn is_client_setting_key(key: &str) -> bool {
     // Upstream keeps these in the web client's localStorage, not server settings.
-    matches!(key, "showRateLimitWarnings")
+    matches!(key, "showRateLimitWarnings" | "language")
 }
 
 impl Native {
@@ -956,6 +956,12 @@ impl Native {
     /// AI review model picker: writes settings.reviewModel with the entry's
     /// value ("auto", "<cli>:<model>", "devin:<family>", or the catalog
     /// passthrough "devin:version:<value>").
+    /// Upstream PR #2311 language preference: client-local key, applied live.
+    pub(super) fn set_language(&mut self, pref: &str, cx: &mut Context<Self>) {
+        crate::i18n::set_language_preference(pref);
+        self.set_setting_key("language", serde_json::json!(pref), cx);
+    }
+
     pub(super) fn set_review_provider(&mut self, mode: &str, cx: &mut Context<Self>) {
         self.review_model = mode.to_string();
         if let Some(obj) =

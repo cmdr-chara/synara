@@ -3338,7 +3338,7 @@ impl Native {
             )
             .detach();
             let settings_search =
-                cx.new(|cx| InputState::new(window, cx).placeholder("Search settings..."));
+                cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("settings:settings_searchPlaceholder")));
             cx.subscribe_in(
                 &settings_search,
                 window,
@@ -3368,7 +3368,7 @@ impl Native {
                 },
             )
             .detach();
-            let file_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search files"));
+            let file_search = cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("workspace:editor_searchFiles")));
             cx.subscribe_in(
                 &file_search,
                 window,
@@ -3399,7 +3399,7 @@ impl Native {
             )
             .detach();
             let gh_search =
-                cx.new(|cx| InputState::new(window, cx).placeholder("Search or paste a PR link"));
+                cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("git:searchOrPasteAPRLink")));
             cx.subscribe_in(
                 &gh_search,
                 window,
@@ -3445,13 +3445,13 @@ impl Native {
                 tp_sliders.insert(id, st);
             }
             let vault_master_input =
-                cx.new(|cx| InputState::new(window, cx).placeholder("Master password"));
+                cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("computer:masterPassword")));
             vault_master_input.update(cx, |state, cx| state.set_masked(true, window, cx));
             let vault_confirm_input =
-                cx.new(|cx| InputState::new(window, cx).placeholder("Confirm master password"));
+                cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("computer:confirmMasterPassword")));
             vault_confirm_input.update(cx, |state, cx| state.set_masked(true, window, cx));
             let vault_reveal_input =
-                cx.new(|cx| InputState::new(window, cx).placeholder("Master password"));
+                cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("computer:masterPassword")));
             vault_reveal_input.update(cx, |state, cx| state.set_masked(true, window, cx));
             cx.subscribe_in(
                 &vault_master_input,
@@ -3853,6 +3853,15 @@ impl Native {
             }
             this.refresh(cx);
             this.fetch_settings(cx);
+            // Upstream PR #2311: interface language preference is a client-local
+            // appSettings key ("language"). Apply the persisted value at startup.
+            if let Some(lang) = this
+                .client_settings
+                .get("language")
+                .and_then(serde_json::Value::as_str)
+            {
+                crate::i18n::set_language_preference(lang);
+            }
             // Keep the component theme in step with the system appearance, not
             // only when settings load: the chrome follows it (`dark_ui`), so a
             // late or changed appearance left theme text dark-on-dark.
@@ -4582,7 +4591,7 @@ impl Render for Native {
                                     .detach();
                                 })),
                         )
-                        .child(Button::new("cua-stop").compact().label("Stop").on_click(
+                        .child(Button::new("cua-stop").compact().label(crate::i18n::t("chat:stop")).on_click(
                             cx.listener(move |this, _ev, _w, cx| {
                                 let client_cell = this.client.clone();
                                 let thread = stop_thread.clone();
@@ -4885,7 +4894,7 @@ impl Render for Native {
                                                     cx.notify();
                                                 },
                                             ))
-                                            .child("Cancel"),
+                                            .child(crate::i18n::t("common:form_cancel")),
                                     )
                                     .child(
                                         div()
@@ -5123,7 +5132,7 @@ impl Render for Native {
                         let mut m = menu
                             .min_w(px(256.))
                             .max_h(px(500.))
-                            .item(PopupMenuItem::new("Hubs").on_click({
+                            .item(PopupMenuItem::new(crate::i18n::t("common:hubs")).on_click({
                                 let weak = more_weak.clone();
                                 move |_, _w, cx| {
                                     let _ = weak.update(cx, |this, cx| {
@@ -5132,7 +5141,7 @@ impl Render for Native {
                                 }
                             }))
                             .item(PopupMenuItem::separator())
-                            .item(PopupMenuItem::label("Spaces in the rail"));
+                            .item(PopupMenuItem::label(crate::i18n::t("common:spacesInTheRail")));
                         for (key, label) in &more_spaces {
                             let checked = pinned.iter().any(|k| k == key);
                             let weak = more_weak.clone();
@@ -5149,10 +5158,10 @@ impl Render for Native {
                         }
                         m = m
                             .item(PopupMenuItem::separator())
-                            .item(PopupMenuItem::label("Projects in the rail"));
+                            .item(PopupMenuItem::label(crate::i18n::t("common:projectsInTheRail")));
                         if more_projects.is_empty() {
                             m = m.item(
-                                PopupMenuItem::new("No projects").disabled(true),
+                                PopupMenuItem::new(crate::i18n::t("git:noProjects")).disabled(true),
                             );
                         } else {
                             for (key, label) in &more_projects {
@@ -5171,7 +5180,7 @@ impl Render for Native {
                             }
                         }
                         m.item(PopupMenuItem::separator())
-                            .item(PopupMenuItem::new("Customize").on_click({
+                            .item(PopupMenuItem::new(crate::i18n::t("workspace:customize")).on_click({
                                 let weak = more_weak.clone();
                                 move |_, _w, cx| {
                                     let _ = weak.update(cx, |this, cx| {
@@ -5229,7 +5238,7 @@ impl Render for Native {
                         }
                         m = m
                             .item(
-                                PopupMenuItem::new("Full changelog")
+                                PopupMenuItem::new(crate::i18n::t("workspace:fullChangelog"))
                                     .icon(svg_icon(icons::STAR).size(px(14.)))
                                     .on_click(|_, _w, cx| {
                                         cx.open_url("https://trysynara.com/docs");
@@ -5237,7 +5246,7 @@ impl Render for Native {
                             )
                             .item(PopupMenuItem::separator())
                             .item(
-                                PopupMenuItem::new("Keybindings")
+                                PopupMenuItem::new(crate::i18n::t("common:advanced_keybindings"))
                                     .icon(svg_icon(icons::S_SHORTCUT).size(px(14.)))
                                     .on_click({
                                         let weak = help_weak.clone();
@@ -5255,7 +5264,7 @@ impl Render for Native {
                                     }),
                             )
                             .item(
-                                PopupMenuItem::new("Send feedback")
+                                PopupMenuItem::new(crate::i18n::t("workspace:sendFeedback"))
                                     .icon(svg_icon(icons::PENCIL).size(px(14.)))
                                     .on_click(|_, _w, cx| {
                                         cx.open_url(
@@ -5264,7 +5273,7 @@ impl Render for Native {
                                     }),
                             );
                         m.item(
-                            PopupMenuItem::new("Docs")
+                            PopupMenuItem::new(crate::i18n::t("workspace:docs"))
                                 .icon(svg_icon(icons::FILE_TEXT).size(px(14.)))
                                 .on_click(|_, _w, cx| {
                                     cx.open_url("https://trysynara.com/docs");
@@ -5366,7 +5375,7 @@ impl Render for Native {
                                             div()
                                                 .text_size(px(13.))
                                                 .text_color(rgb(0xffffff))
-                                                .child("Sign in"),
+                                                .child(crate::i18n::t("chat:providerModelPicker_signIn")),
                                         )
                                 })
                                 .on_click({
@@ -5391,7 +5400,7 @@ impl Render for Native {
                                         .w(px(230.))
                                         .items_center()
                                         .justify_between()
-                                        .child(div().text_size(px(13.)).child("Settings"))
+                                        .child(div().text_size(px(13.)).child(crate::i18n::t("workspace:toast_settings")))
                                         .child(
                                             div()
                                                 .text_size(px(11.))
@@ -5644,13 +5653,13 @@ impl Render for Native {
                         .compact()
                         .icon(svg_icon(icons::PLUS))
                         .dropdown_menu(move |menu, _, _| {
-                            menu.item(PopupMenuItem::new("New chat").on_click({
+                            menu.item(PopupMenuItem::new(crate::i18n::t("workspace:sections_newChat")).on_click({
                                 let weak = weak_chat.clone();
                                 move |_, _w, cx| {
                                     let _ = weak.update(cx, |this, cx| this.new_thread(cx));
                                 }
                             }))
-                            .item(PopupMenuItem::new("New terminal").on_click({
+                            .item(PopupMenuItem::new(crate::i18n::t("chat:workspace_newTerminalButton")).on_click({
                                 let weak = weak_term.clone();
                                 move |_, w, cx| {
                                     let _ = weak.update(cx, |this, cx| {
@@ -5806,7 +5815,7 @@ impl Render for Native {
                             div()
                                 .text_size(px(15.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child("Kanban"),
+                                .child(crate::i18n::t("workspace:view_kanban")),
                         )
                         .child(
                             div()
@@ -5850,7 +5859,7 @@ impl Render for Native {
                                     div()
                                         .text_size(px(12.))
                                         .text_color(theme.foreground)
-                                        .child("New task"),
+                                        .child(crate::i18n::t("common:kanban_newTask")),
                                 )
                                 .on_click(cx.listener(|this, _e, _w, cx| this.open_route(1, cx))),
                         ),

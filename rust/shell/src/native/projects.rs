@@ -95,7 +95,7 @@ impl Native {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("workspace:projectName")));
         input.update(cx, |s, cx| {
             s.set_value(current, window, cx);
         });
@@ -146,7 +146,7 @@ impl Native {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/project"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(crate::i18n::t("workspace:pathToProject")));
         input.update(cx, |s, cx| {
             s.set_value(current_root, window, cx);
         });

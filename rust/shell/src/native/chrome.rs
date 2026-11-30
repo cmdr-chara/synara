@@ -552,7 +552,7 @@ impl Native {
                                     .size(px(13.))
                                     .text_color(theme.muted_foreground),
                             )
-                            .child(div().text_size(px(13.)).child("New side chat")),
+                            .child(div().text_size(px(13.)).child(crate::i18n::t("git:newSideChat"))),
                     ),
             );
             let sides: Vec<&Value> = arr(self.snapshot.as_ref().unwrap_or(&Value::Null), "threads")
@@ -1278,7 +1278,7 @@ impl Native {
                                                         cx,
                                                     );
                                                 }))
-                                                .child("Reply"),
+                                                .child(crate::i18n::t("git:reply")),
                                         ),
                                 );
                             }
@@ -1836,7 +1836,7 @@ impl Native {
                                     .border_1()
                                     .border_color(theme.border)
                                     .text_size(px(10.))
-                                    .child("Restore")
+                                    .child(crate::i18n::t("common:app_restore"))
                                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                                         this.restore_canvas_turn(
                                             thread_id.clone(),
@@ -1851,7 +1851,7 @@ impl Native {
                                 div()
                                     .text_size(px(10.))
                                     .text_color(theme.muted_foreground)
-                                    .child("Restored"),
+                                    .child(crate::i18n::t("workspace:restored")),
                             );
                         }
                         turns_el = turns_el.child(row_el);
@@ -1934,7 +1934,7 @@ impl Native {
                         .py_1()
                         .text_size(px(13.))
                         .text_color(theme.muted_foreground.opacity(0.7))
-                        .child("Loading changes..."),
+                        .child(crate::i18n::t("git:gitPanel_loading")),
                 );
             } else if self.changes_unavailable {
                 files_area = files_area.child(
@@ -1945,7 +1945,7 @@ impl Native {
                         .justify_center()
                         .text_size(px(14.))
                         .text_color(theme.muted_foreground.opacity(0.7))
-                        .child("Source control is unavailable for this thread."),
+                        .child(crate::i18n::t("git:gitPanel_unavailableForThread")),
                 );
             } else if self.staged_files.is_empty() && self.unstaged_files.is_empty() {
                 files_area = files_area.child(
@@ -1956,7 +1956,7 @@ impl Native {
                         .justify_center()
                         .text_size(px(14.))
                         .text_color(theme.muted_foreground.opacity(0.7))
-                        .child("No changes in the working tree."),
+                        .child(crate::i18n::t("git:gitPanel_noChanges")),
                 );
             } else {
                 for (sec_title, sec_files, empty_label, unstage, action_all) in [
@@ -2187,7 +2187,7 @@ impl Native {
                         .px_4()
                         .text_size(px(14.))
                         .text_color(theme.muted_foreground.opacity(0.7))
-                        .child("Select a file to view its diff."),
+                        .child(crate::i18n::t("git:gitPanel_selectFileDiff")),
                 );
             }
             changes_pane = changes_pane.child(viewport);

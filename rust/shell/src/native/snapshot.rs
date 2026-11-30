@@ -933,8 +933,30 @@ impl Native {
         } else {
             json!({"type": "text", "id": id, "text": "Text"})
         };
+        // Insert as a child of the frame's first root element so the new
+        // layer participates in the root layout instead of being pushed
+        // below the root container in the frame's flex flow.
+        let parent_id = self
+            .canvas_open
+            .as_ref()
+            .and_then(|w| arr(w, "pages").into_iter().find_map(|pg| {
+                arr(&pg, "frames")
+                    .into_iter()
+                    .find(|fr| str_at(fr, "id") == frame_id)
+                    .map(|fr| {
+                        get(fr, "layers")
+                            .get("roots")
+                            .and_then(Value::as_array)
+                            .and_then(|r| r.first())
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string()
+                    })
+            }))
+            .filter(|s| !s.is_empty());
         let op = json!({
             "type": "insert_layers",
+            "parentId": parent_id,
             "layers": {"roots": [id], "nodes": [node]},
         });
         self.edit_canvas_layer(work_id, page_id, frame_id, op, cx);

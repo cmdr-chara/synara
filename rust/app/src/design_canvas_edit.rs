@@ -622,6 +622,32 @@ mod tests {
         .unwrap();
         assert_eq!(out2["createdNodeIds"], json!(["shell-t1"]));
         assert!(f.layers.roots.iter().any(|r| r == "shell-t1"));
+        // With parentId the layer lands in the parent's children instead of
+        // the forest roots (the shell's creation path inserts into the frame
+        // root so the layer participates in its layout).
+        let out3 = apply_layer_edits(
+            &mut f,
+            &json!({
+                "mutationId": "shell-test-3",
+                "operations": [{
+                    "type": "insert_layers",
+                    "parentId": "root",
+                    "layers": {
+                        "roots": ["shell-c1"],
+                        "nodes": [{"type": "text", "id": "shell-c1", "text": "hi"}],
+                    },
+                }],
+            }),
+        )
+        .unwrap();
+        assert_eq!(out3["createdNodeIds"], json!(["shell-c1"]));
+        assert!(!f.layers.roots.iter().any(|r| r == "shell-c1"));
+        match &f.layers.nodes[0] {
+            DesignLayer::Element { children, .. } => {
+                assert!(children.iter().any(|c| c == "shell-c1"))
+            }
+            _ => panic!("wrong node"),
+        }
     }
 
     #[test]

@@ -4508,6 +4508,19 @@ fn call_mind_tool(name: &str, args: &Value, caller_thread: Option<&str>) -> Resu
     result.map_err(|e| e.0)
 }
 
+fn active_caller_turn(thread_id: &str) -> Option<String> {
+    let conn = crate::orchestration_engine::open_state_rw().ok()?;
+    conn.query_row(
+        "SELECT active_turn_id FROM projection_thread_sessions WHERE thread_id=?1 AND active_turn_id IS NOT NULL",
+        [thread_id], |r| r.get::<_,Option<String>>(0),
+    ).ok().flatten().or_else(|| {
+        conn.query_row(
+            "SELECT turn_id FROM projection_turns WHERE thread_id=?1 AND state IN ('pending','running') AND turn_id IS NOT NULL ORDER BY row_id DESC LIMIT 1",
+            [thread_id], |r| r.get::<_,String>(0),
+        ).ok()
+    })
+}
+
 pub(crate) fn call_synara_tool(
     name: &str,
     args: &Value,
@@ -4537,7 +4550,10 @@ pub(crate) fn call_synara_tool(
         "synara_hub_list_work" => hub_list_work(caller_thread),
         "synara_hub_update_progress" => hub_update_progress(args, caller_thread),
         "synara_hub_cancel_work" => hub_cancel_work(args),
-        "synara_bots_list" | "synara_bot_delegate" | "synara_bot_delegations" | "synara_bot_create" | "synara_bot_propose" | "synara_bot_suggest" | "synara_bot_add_project" => crate::bots::tool_call(name, args, caller_thread, None),
+        "synara_bots_list" | "synara_bot_delegate" | "synara_bot_delegations" | "synara_bot_create" | "synara_bot_propose" | "synara_bot_suggest" | "synara_bot_add_project" => {
+            let caller_turn = caller_thread.and_then(active_caller_turn);
+            crate::bots::tool_call(name, args, caller_thread, caller_turn.as_deref())
+        }
         "synara_create_thread" => create_thread_tool(args, caller_thread),
         "synara_send_message" => send_message_tool(args, caller_thread),
         "synara_interrupt_thread" => interrupt_thread_tool(args),

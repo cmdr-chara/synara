@@ -23,6 +23,14 @@ use gpui_kit::*;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
+const BOT_TEMPLATE_DATA: [(&str, &str, &str); 5] = [
+    ("Frontend", "Interfaces, components and styles", "You own the user interface. Match the existing components and design tokens, keep it accessible, and check your change in light and dark. Small steps; test what you touch."),
+    ("Backend", "APIs, data and services", "You own the server side: APIs, data, jobs. Keep interfaces stable, migrations reversible and errors explicit. Add a test for every behavior you change."),
+    ("QA", "Tests and reviews", "You keep the work honest: write and fix tests, and review what other bots change for bugs and regressions. Report what fails with the command that shows it."),
+    ("Docs", "Docs and release notes", "You keep the docs true: READMEs, guides, release notes. Short sentences, plain words, examples that run."),
+    ("iOS", "The iPhone app", "You own the iPhone app. Follow the Human Interface Guidelines and the existing SwiftUI patterns; run the tests in the simulator before you finish."),
+];
+
 /// Review model menu entries as (label, value): the local CLI agents are
 /// static, the Devin Cloud section mirrors the live ACP `devin_version`
 /// catalog fetched into settings_data.catalog — models Devin ships later
@@ -7671,6 +7679,27 @@ impl Native {
                         .child(setting_row("Parallel tasks", max_parallel.to_string())),
                 );
         }
+        let mut template_row = crate::rtl::h_flex_dir().gap_1().flex_wrap();
+        for (index, (template_name, template_role, template_instructions)) in BOT_TEMPLATE_DATA.iter().enumerate() {
+            template_row = template_row.child(
+                div()
+                    .id(SharedString::from(format!("bot-template-{index}")))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .text_size(px(11.))
+                    .text_color(theme.foreground)
+                    .hover(|d| d.bg(subtle))
+                    .child(*template_name)
+                    .on_click(cx.listener(move |this, _ev, w, cx| {
+                        this.bot_name_input.update(cx, |s, cx| s.set_value((*template_name).to_string(), w, cx));
+                        this.bot_role_input.update(cx, |s, cx| s.set_value((*template_role).to_string(), w, cx));
+                        this.bot_instructions_input.update(cx, |s, cx| s.set_value((*template_instructions).to_string(), w, cx));
+                        cx.notify();
+                    })),
+            );
+        }
         let studio_panel = v_flex()
             .flex_1()
             .h_full()
@@ -7752,6 +7781,7 @@ impl Native {
                                 .text_color(theme.muted_foreground)
                                 .child(if self.bot_editing_id.is_some() { "Edit bot" } else { "Create a specialist bot" }),
                         )
+                        .when(self.bot_editing_id.is_none(), |d| d.child(template_row))
                         .child(Input::new(&self.bot_name_input).appearance(false))
                         .child(Input::new(&self.bot_role_input).appearance(false))
                         .child(Input::new(&self.bot_instructions_input).appearance(false))

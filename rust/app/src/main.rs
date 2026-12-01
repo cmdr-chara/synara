@@ -16,6 +16,7 @@ mod automation_executor;
 mod automation_schedule;
 mod beta_import;
 mod beta_operational_issue;
+mod bots;
 mod browser_automation;
 mod browser_frame;
 mod canvas_asset_http;
@@ -499,6 +500,7 @@ async fn main() {
         crate::pull_requests::spawn_auto_fix_watcher();
         crate::sidechat_expiry::spawn_expiry_watcher();
         crate::hub_work::spawn_admission_loop();
+        crate::bots::spawn_settlement_loop();
         std::thread::spawn(|| {
             loop {
                 crate::remote_connections::retry_reconnecting_once();

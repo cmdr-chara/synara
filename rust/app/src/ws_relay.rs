@@ -779,6 +779,7 @@ async fn intercept_todo(
         && !text.contains("automation.")
         && !text.contains("studio.")
         && !text.contains("projectAgent.")
+        && !text.contains("bots.")
         && !text.contains("provider.")
         && !text.contains("computer.")
         && !text.contains("account.")
@@ -886,6 +887,8 @@ async fn intercept_todo(
         && tag != "projectAgent.subscribe"
         && !crate::studio::handles(tag)
         && !crate::project_agent::handles(tag)
+        && !crate::bots::handles(tag)
+        && tag != "bots.subscribe"
         && !tag.starts_with("stats.")
         && !tag.starts_with("terminal.")
     {
@@ -2087,6 +2090,10 @@ async fn intercept_todo(
             .map_err(error_json)
     } else if crate::project_agent::handles(tag) {
         crate::project_agent::handle(tag, &payload)
+            .map(Some)
+            .map_err(error_json)
+    } else if crate::bots::handles(tag) {
+        crate::bots::handle(tag, &payload)
             .map(Some)
             .map_err(error_json)
     } else if crate::automation::handles(tag) {

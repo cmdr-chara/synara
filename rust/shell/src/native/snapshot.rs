@@ -2046,6 +2046,37 @@ impl Native {
         })
     }
 
+    pub(super) fn fetch_bots(&self, cx: &mut Context<Self>) {
+        let cell = self.client.clone();
+        let provider = self.composer_model.0.clone();
+        let model = self.composer_model.1.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.bots_loading = true;
+                cx.notify();
+            });
+            let snapshot = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(c) = ensure_client(&cell) else {
+                        return Value::Null;
+                    };
+                    let _ = c.call(
+                        "bots.ensureMain",
+                        json!({"modelSelection":{"provider":provider,"model":model,"options":{}}}),
+                    );
+                    c.call("bots.snapshot", json!({})).unwrap_or(Value::Null)
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.bots_snapshot = snapshot;
+                this.bots_loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn fetch_mind(&self, cx: &mut Context<Self>) {
         let cell = self.client.clone();
         let query = self.mind_query.trim().to_string();

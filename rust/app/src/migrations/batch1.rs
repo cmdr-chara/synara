@@ -3041,6 +3041,72 @@ fn m147(conn: &Connection) -> Result<(), WsErr> {
     Ok(())
 }
 
+// 148 SynBot
+fn m148(conn: &Connection) -> Result<(), WsErr> {
+    execute(
+        conn,
+        "CREATE TABLE IF NOT EXISTS bot_profiles (
+      project_id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('main','bot')),
+      role TEXT NOT NULL,
+      mascot_shape TEXT NOT NULL,
+      mascot_color TEXT NOT NULL,
+      scope_json TEXT NOT NULL,
+      autonomy TEXT NOT NULL CHECK (autonomy IN ('auto','ask')),
+      pinned_skills_json TEXT NOT NULL,
+      pinned INTEGER NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )",
+    )?;
+    execute_lenient(
+        conn,
+        "CREATE UNIQUE INDEX idx_bot_profiles_one_main ON bot_profiles(kind) WHERE kind='main'",
+    )?;
+    execute(
+        conn,
+        "CREATE TABLE IF NOT EXISTS bot_delegations (
+      delegation_id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL,
+      root_id TEXT NOT NULL,
+      depth INTEGER NOT NULL,
+      chain_json TEXT NOT NULL,
+      from_project_id TEXT NOT NULL,
+      from_thread_id TEXT NOT NULL,
+      from_turn_id TEXT,
+      to_project_id TEXT NOT NULL,
+      to_thread_id TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      brief TEXT NOT NULL,
+      source_messages_json TEXT NOT NULL,
+      human_rooted INTEGER NOT NULL,
+      state TEXT NOT NULL,
+      result_summary TEXT,
+      task_ids_json TEXT NOT NULL,
+      reported_at TEXT,
+      report_message_id TEXT,
+      created_at TEXT NOT NULL,
+      started_at TEXT,
+      settled_at TEXT,
+      updated_at TEXT NOT NULL
+    )",
+    )?;
+    execute_lenient(conn, "CREATE UNIQUE INDEX idx_bot_delegations_message ON bot_delegations(message_id)")?;
+    execute_lenient(conn, "CREATE INDEX idx_bot_delegations_target ON bot_delegations(to_thread_id,state)")?;
+    execute_lenient(conn, "CREATE INDEX idx_bot_delegations_requester ON bot_delegations(from_thread_id,from_turn_id)")?;
+    execute_lenient(conn, "CREATE INDEX idx_bot_delegations_request ON bot_delegations(request_id)")?;
+    execute(
+        conn,
+        "CREATE TABLE IF NOT EXISTS bot_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      settings_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )",
+    )?;
+    Ok(())
+}
+
 pub fn migrations() -> Vec<(u32, &'static str, MigrationFn)> {
     vec![
         (1, "OrchestrationEvents", m001),
@@ -3190,5 +3256,6 @@ pub fn migrations() -> Vec<(u32, &'static str, MigrationFn)> {
         (145, "ProjectionThreadSessionSteering", m145),
         (146, "AgentGatewayOperationWaves", m146),
         (147, "MindProjectMemory", m147),
+        (148, "SynBot", m148),
     ]
 }

@@ -7415,7 +7415,99 @@ impl Native {
             );
         }
 
-        // /hubs (studio rail icon) — hubs list panel + empty pane.
+        // /hubs (studio rail icon) — SynBot/bots list backed by bots.snapshot.
+        let bots_snap = self.bots_snapshot.clone();
+        let bot_rows = arr(&bots_snap, "bots");
+        let mut bot_list = v_flex().gap(px(2.));
+        if self.bots_loading && bot_rows.is_empty() {
+            bot_list = bot_list.child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_size(px(13.))
+                    .text_color(theme.muted_foreground)
+                    .child("Loading SynBot…"),
+            );
+        } else if bot_rows.is_empty() {
+            bot_list = bot_list.child(
+                div()
+                    .mt(px(24.))
+                    .w_full()
+                    .text_center()
+                    .text_size(px(13.))
+                    .text_color(theme.muted_foreground)
+                    .child(crate::i18n::t("common:noHubsYet")),
+            );
+        } else {
+            for bot in bot_rows {
+                let bot_id = str_at(bot, "id").to_string();
+                let thread_id = str_at(bot, "threadId").to_string();
+                let name = str_at(bot, "name").to_string();
+                let role = str_at(bot, "role").to_string();
+                let status = str_at(bot, "status").to_string();
+                let kind = str_at(bot, "kind").to_string();
+                let selected = self
+                    .selected_thread
+                    .as_deref()
+                    .is_some_and(|id| id == thread_id);
+                let status_color = match status.as_str() {
+                    "working" => theme.accent,
+                    "waiting" => theme.accent,
+                    "paused" => theme.muted_foreground,
+                    _ => theme.muted_foreground,
+                };
+                bot_list = bot_list.child(
+                    crate::rtl::h_flex_dir()
+                        .id(SharedString::from(format!("bot-row-{bot_id}")))
+                        .px_2()
+                        .py(px(7.))
+                        .gap_2()
+                        .items_center()
+                        .rounded(px(7.))
+                        .cursor_pointer()
+                        .when(selected, |d| d.bg(subtle))
+                        .hover(|d| d.bg(subtle))
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            if !thread_id.is_empty() {
+                                this.open_thread(thread_id.clone(), cx);
+                            }
+                        }))
+                        .child(
+                            svg_icon(icons::ROBOT)
+                                .size(px(17.))
+                                .text_color(theme.accent),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .gap(px(1.))
+                                .child(
+                                    crate::rtl::h_flex_dir()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_size(px(13.))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .child(name),
+                                        )
+                                        .child(
+                                            div()
+                                                .size(px(6.))
+                                                .rounded_full()
+                                                .bg(status_color),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(theme.muted_foreground)
+                                        .child(if role.is_empty() { status.clone() } else { role }),
+                                ),
+                        ),
+                );
+            }
+        }
         let studio_panel = v_flex()
             .flex_1()
             .h_full()
@@ -7431,14 +7523,14 @@ impl Native {
                         div()
                             .text_base()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(crate::i18n::t("common:hubs")),
+                            .child("SynBot"),
                     )
                     .child(
                         div()
                             .pl_1()
                             .text_size(px(13.))
                             .text_color(theme.muted_foreground)
-                            .child("\u{2304}"),
+                            .child("⌄"),
                     )
                     .child(div().flex_1())
                     .child(
@@ -7472,42 +7564,79 @@ impl Native {
                     .py_1()
                     .text_size(px(13.))
                     .text_color(theme.muted_foreground)
-                    .child(crate::i18n::t("common:hubs")),
+                    .child("Bots"),
             )
-            .child(
-                div()
-                    .mt(px(24.))
-                    .w_full()
-                    .text_center()
-                    .text_size(px(13.))
-                    .text_color(theme.muted_foreground)
-                    .child(crate::i18n::t("common:noHubsYet")),
-            );
+            .child(bot_list);
+        let main_bot = arr(&bots_snap, "bots")
+            .iter()
+            .find(|bot| str_at(bot, "kind") == "main")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let bot_count = arr(&bots_snap, "bots").len();
+        let delegation_count = arr(&bots_snap, "delegations")
+            .iter()
+            .filter(|d| !matches!(str_at(d, "state"), "completed" | "failed" | "cancelled"))
+            .count();
         let studio_pane = v_flex()
             .flex_1()
             .h_full()
             .items_center()
             .justify_center()
-            // Upstream <Empty>: title font-heading semibold text-xl (20/28),
-            // desc mt-1 13px muted; the optical center sits ~33px above the
-            // geometric pane center in the reference capture.
             .pb(px(60.))
             .child(
+                svg_icon(icons::ROBOT)
+                    .size(px(44.))
+                    .text_color(theme.accent),
+            )
+            .child(
                 div()
+                    .mt(px(12.))
                     .text_size(px(20.))
                     .line_height(px(28.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(crate::i18n::t("common:noHubsYet")),
+                    .child(if bot_count == 0 { crate::i18n::t("common:noHubsYet") } else { "SynBot".to_string() }),
             )
             .child(
                 div()
                     .mt(px(4.))
                     .text_size(px(13.))
                     .text_color(theme.muted_foreground)
-                    .child(crate::i18n::t(
-                        "common:createOneFromTheSidebarToCoordinateWorkAcross",
-                    )),
-            );
+                    .child(if bot_count == 0 {
+                        crate::i18n::t("common:createOneFromTheSidebarToCoordinateWorkAcross")
+                    } else {
+                        format!(
+                            "{} bot{} · {} active delegation{}",
+                            bot_count,
+                            if bot_count == 1 { "" } else { "s" },
+                            delegation_count,
+                            if delegation_count == 1 { "" } else { "s" },
+                        )
+                    }),
+            )
+            .when(!str_at(&main_bot, "threadId").is_empty(), |d| {
+                let thread_id = str_at(&main_bot, "threadId").to_string();
+                d.child(
+                    div()
+                        .id("open-synbot-main")
+                        .mt(px(16.))
+                        .h(px(30.))
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .rounded(px(8.))
+                        .bg(theme.foreground)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.open_thread(thread_id.clone(), cx);
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(theme.background)
+                                .child("Open SynBot"),
+                        ),
+                )
+            });
 
         // ---- terminal surface (upstream workspace mode: the Terminal surface
         // replaces transcript + composer; TerminalWorkspaceTabs switches surfaces) ----

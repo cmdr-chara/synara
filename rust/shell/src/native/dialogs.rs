@@ -80,6 +80,9 @@ impl Native {
         if self.view_mind {
             self.fetch_mind(cx);
         }
+        if self.view_studio {
+            self.fetch_bots(cx);
+        }
         if self.view_tasks || self.view_kanban {
             self.fetch_inbox(cx);
         }

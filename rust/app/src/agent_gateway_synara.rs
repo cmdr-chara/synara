@@ -363,6 +363,53 @@ pub(crate) fn synara_tool_definitions() -> Vec<Value> {
             ),
         ),
         def(
+            "synara_bots_list",
+            "List the SynBot bots: id, name, role, scope, status and autonomy. Use a botId with synara_bot_delegate.",
+            schema(json!({}), &[]),
+        ),
+        def(
+            "synara_bot_delegate",
+            "Hand work to another bot. It receives your brief in its own bot chat and Synara reports the result back automatically; do not poll. Reuse requestId when retrying.",
+            schema(
+                json!({
+                    "botId": {"type":"string"},
+                    "brief": {"type":"string","maxLength":8000},
+                    "requestId": {"type":"string","maxLength":256},
+                }),
+                &["botId","brief","requestId"],
+            ),
+        ),
+        def(
+            "synara_bot_delegations",
+            "Read the delegations sent or received by this bot: state and results. Only for answering the user; results arrive on their own.",
+            schema(json!({}), &[]),
+        ),
+        def(
+            "synara_bot_propose",
+            "Offer the user a new bot when similar work keeps recurring. The user decides before the bot exists.",
+            schema(
+                json!({
+                    "name": {"type":"string","maxLength":80},
+                    "role": {"type":"string","maxLength":120},
+                    "instructions": {"type":"string","maxLength":4000},
+                    "projectIds": {"type":"array","items":{"type":"string"}},
+                    "paths": {"type":"array","items":{"type":"string"}},
+                    "reason": {"type":"string","maxLength":400},
+                }),
+                &["name","role"],
+            ),
+        ),
+        def(
+            "synara_bot_suggest",
+            "Suggest 1-3 useful bots for a project without making a model call.",
+            schema(json!({"projectId":{"type":"string"}}), &["projectId"]),
+        ),
+        def(
+            "synara_bot_add_project",
+            "Add a folder as a Synara project so bot tasks can run there.",
+            schema(json!({"path":{"type":"string"}}), &["path"]),
+        ),
+        def(
             "synara_create_thread",
             "Create a new thread. Pass prompt to start it immediately, or omit it for a draft. requestId is the idempotency key: retries with the same requestId replay the original result exactly once.",
             schema(
@@ -4465,6 +4512,7 @@ pub(crate) fn call_synara_tool(
         "synara_hub_list_work" => hub_list_work(caller_thread),
         "synara_hub_update_progress" => hub_update_progress(args, caller_thread),
         "synara_hub_cancel_work" => hub_cancel_work(args),
+        "synara_bots_list" | "synara_bot_delegate" | "synara_bot_delegations" | "synara_bot_propose" | "synara_bot_suggest" | "synara_bot_add_project" => crate::bots::tool_call(name, args, caller_thread, None),
         "synara_create_thread" => create_thread_tool(args, caller_thread),
         "synara_send_message" => send_message_tool(args, caller_thread),
         "synara_interrupt_thread" => interrupt_thread_tool(args),

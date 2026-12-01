@@ -3041,6 +3041,17 @@ fn m147(conn: &Connection) -> Result<(), WsErr> {
     Ok(())
 }
 
+// 149 SynBotTaskModelSelection
+fn m149(conn: &Connection) -> Result<(), WsErr> {
+    if !column_exists(conn, "bot_profiles", "task_model_selection_json") {
+        execute(
+            conn,
+            "ALTER TABLE bot_profiles ADD COLUMN task_model_selection_json TEXT",
+        )?;
+    }
+    Ok(())
+}
+
 // 148 SynBot
 fn m148(conn: &Connection) -> Result<(), WsErr> {
     execute(
@@ -3257,5 +3268,6 @@ pub fn migrations() -> Vec<(u32, &'static str, MigrationFn)> {
         (146, "AgentGatewayOperationWaves", m146),
         (147, "MindProjectMemory", m147),
         (148, "SynBot", m148),
+        (149, "SynBotTaskModelSelection", m149),
     ]
 }

@@ -163,6 +163,7 @@ fn bot_from_row(conn: &Connection, row: &rusqlite::Row<'_>) -> rusqlite::Result<
         "instructions": conn.query_row("SELECT COALESCE(goal,'') FROM project_agent_configs WHERE project_id=?1", [strv(row, 0)], |r| r.get::<_, String>(0)).unwrap_or_default(),
         "scope": jsonv(row, 5),
         "modelSelection": model,
+        "taskModelSelection": jsonv(row, 12),
         "autonomy": strv(row, 6),
         "pinnedSkills": jsonv(row, 7),
         "pinned": row.get::<_, i64>(8).unwrap_or(0) != 0,
@@ -174,7 +175,7 @@ fn bot_from_row(conn: &Connection, row: &rusqlite::Row<'_>) -> rusqlite::Result<
     }))
 }
 
-const BOT_COLUMNS: &str = "project_id,kind,role,mascot_shape,mascot_color,scope_json,autonomy,pinned_skills_json,pinned,revision,created_at,updated_at";
+const BOT_COLUMNS: &str = "project_id,kind,role,mascot_shape,mascot_color,scope_json,autonomy,pinned_skills_json,pinned,revision,created_at,updated_at,task_model_selection_json";
 
 fn load_bot(conn: &Connection, id_or_thread: &str) -> Result<Value, WsErr> {
     let by_id = conn.query_row(
@@ -366,6 +367,20 @@ fn validate_pinned_skills(skills: &Value) -> Result<(), WsErr> {
     Ok(())
 }
 
+fn valid_task_model_selection(value: &Value) -> Result<Option<Value>, WsErr> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    if !value.is_object()
+        || value.get("provider").and_then(Value::as_str).map(str::trim).is_none_or(str::is_empty)
+        || value.get("model").and_then(Value::as_str).map(str::trim).is_none_or(str::is_empty)
+    {
+        return Err(err("Task model selection needs provider and model."));
+    }
+    validate_model_binary(value)?;
+    Ok(Some(value.clone()))
+}
+
 fn create_bot_record(payload: &Value, kind: &str) -> Result<Value, WsErr> {
     let name = payload
         .get("name")
@@ -415,6 +430,10 @@ fn create_bot_record(payload: &Value, kind: &str) -> Result<Value, WsErr> {
         .filter(|v| matches!(*v, "auto" | "ask"))
         .unwrap_or("auto");
     validate_model_binary(&model)?;
+    let task_model = match payload.get("taskModelSelection") {
+        Some(value) => valid_task_model_selection(value)?,
+        None => None,
+    };
     let project_id = format!("bot-{}", uuid_v4());
     let slug = slugify(name);
     let suffix = &project_id.replace("bot-", "")[..8];
@@ -452,8 +471,8 @@ fn create_bot_record(payload: &Value, kind: &str) -> Result<Value, WsErr> {
     )?;
     let conn = conn()?;
     conn.execute(
-        "INSERT INTO bot_profiles (project_id,kind,role,mascot_shape,mascot_color,scope_json,autonomy,pinned_skills_json,pinned,revision,created_at,updated_at) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,0,?10,?10)",
+        "INSERT INTO bot_profiles (project_id,kind,role,mascot_shape,mascot_color,scope_json,autonomy,pinned_skills_json,pinned,revision,created_at,updated_at,task_model_selection_json) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,0,?10,?10,?11)",
         params![
             project_id,
             kind,
@@ -465,6 +484,7 @@ fn create_bot_record(payload: &Value, kind: &str) -> Result<Value, WsErr> {
             payload.get("pinnedSkills").cloned().unwrap_or(json!([])).to_string(),
             if payload.get("pinned").and_then(Value::as_bool).unwrap_or(false) {1} else {0},
             stamp,
+            task_model.as_ref().map(Value::to_string),
         ],
     )
     .map_err(|e| err(format!("save bot profile: {e}")))?;
@@ -504,12 +524,17 @@ fn update_bot(payload: &Value) -> Result<Value, WsErr> {
     let skills = payload.get("pinnedSkills").cloned().unwrap_or_else(|| existing.get("pinnedSkills").cloned().unwrap_or(json!([])));
     let pinned = payload.get("pinned").and_then(Value::as_bool).unwrap_or_else(|| existing.get("pinned").and_then(Value::as_bool).unwrap_or(false));
     let instructions = payload.get("instructions").and_then(Value::as_str).map(str::to_string);
+    let task_model = if payload.get("taskModelSelection").is_some() {
+        valid_task_model_selection(payload.get("taskModelSelection").unwrap_or(&Value::Null))?
+    } else {
+        existing.get("taskModelSelection").cloned().filter(|v| v.is_object())
+    };
     validate_scope(&scope)?;
     validate_mascot(&mascot)?;
     validate_pinned_skills(&skills)?;
     conn.execute(
-        "UPDATE bot_profiles SET role=?2,mascot_shape=?3,mascot_color=?4,scope_json=?5,autonomy=?6,pinned_skills_json=?7,pinned=?8,revision=revision+1,updated_at=?9 WHERE project_id=?1",
-        params![id,role,mascot.get("shape").and_then(Value::as_str).unwrap_or("circle"),mascot.get("color").and_then(Value::as_str).unwrap_or("#ff6b0d"),scope.to_string(),autonomy,skills.to_string(),if pinned{1}else{0},now()],
+        "UPDATE bot_profiles SET role=?2,mascot_shape=?3,mascot_color=?4,scope_json=?5,autonomy=?6,pinned_skills_json=?7,pinned=?8,task_model_selection_json=?10,revision=revision+1,updated_at=?9 WHERE project_id=?1",
+        params![id,role,mascot.get("shape").and_then(Value::as_str).unwrap_or("circle"),mascot.get("color").and_then(Value::as_str).unwrap_or("#ff6b0d"),scope.to_string(),autonomy,skills.to_string(),if pinned{1}else{0},now(),task_model.as_ref().map(Value::to_string)],
     ).map_err(|e| err(format!("update bot profile: {e}")))?;
     let mut configure = json!({
         "projectId": id,

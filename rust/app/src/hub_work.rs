@@ -568,6 +568,15 @@ pub(crate) fn admit_next(project_id: &str) -> Result<bool, crate::todo::WsErr> {
         .to_string();
     let thread_id = format!("{}-worker", work_item_id);
     let now = crate::todo::iso_now_ms();
+    let task_model_selection: Option<Value> = state_conn().ok().and_then(|conn| {
+        conn.query_row(
+            "SELECT COALESCE(bp.task_model_selection_json, pac.coordinator_model_selection_json) \
+             FROM project_agent_configs pac LEFT JOIN bot_profiles bp ON bp.project_id=pac.project_id \
+             WHERE pac.project_id=?1",
+            [project_id],
+            |r| r.get::<_, Option<String>>(0),
+        ).ok().flatten().and_then(|raw| serde_json::from_str::<Value>(&raw).ok()).filter(|v| v.is_object())
+    });
     let mut create = json!({
         "type": "thread.create",
         "commandId": format!("{work_item_id}-thread-create"),
@@ -576,13 +585,16 @@ pub(crate) fn admit_next(project_id: &str) -> Result<bool, crate::todo::WsErr> {
         "title": title,
         "createdAt": now,
     });
+    if let Some(model) = task_model_selection.clone() {
+        create.as_object_mut().map(|o| o.insert("modelSelection".into(), model));
+    }
     if let Err(e) = crate::orchestration_engine::handle("orchestration.dispatchCommand", &create) {
         if !e.0.contains("UNIQUE") && !e.0.contains("already exists") {
             release_failed(&work_item_id);
             return Err(err(format!("hub worker thread create: {}", e.0)));
         }
     }
-    let turn = json!({
+    let mut turn = json!({
         "type": "thread.turn.start",
         "commandId": format!("{work_item_id}-turn-start"),
         "threadId": thread_id,
@@ -595,6 +607,9 @@ pub(crate) fn admit_next(project_id: &str) -> Result<bool, crate::todo::WsErr> {
             "attachments": [],
         },
     });
+    if let Some(model) = task_model_selection {
+        turn.as_object_mut().map(|o| o.insert("modelSelection".into(), model));
+    }
     if let Err(e) = crate::orchestration_engine::handle("orchestration.dispatchCommand", &turn) {
         release_failed(&work_item_id);
         return Err(err(format!("hub worker turn start: {}", e.0)));

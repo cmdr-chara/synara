@@ -1541,6 +1541,22 @@ fn suggest(payload: &Value) -> Result<Value, WsErr> {
     Ok(json!({"drafts":drafts,"found":found,"message":message}))
 }
 
+pub(crate) fn full_control_for(caller_thread: &str, target_thread: &str) -> bool {
+    if caller_thread == target_thread { return false }
+    let Ok(conn) = conn() else { return false };
+    if !settings(&conn).get("controlWithoutAsking").and_then(Value::as_bool).unwrap_or(true) { return false }
+    if caller_bot(caller_thread).is_err() { return false }
+    let has_turn: bool = conn.query_row(
+        "SELECT COUNT(*) FROM projection_turns WHERE thread_id=?1",
+        [caller_thread], |r| r.get::<_,i64>(0),
+    ).unwrap_or(0) > 0;
+    if !has_turn { return false }
+    conn.query_row(
+        "SELECT human_rooted FROM bot_delegations WHERE to_thread_id=?1 AND state IN ('sent','working','waiting') ORDER BY created_at DESC LIMIT 1",
+        [caller_thread], |r| r.get::<_,i64>(0),
+    ).map(|human| human != 0).unwrap_or(true)
+}
+
 fn remove_bot(payload: &Value) -> Result<Value, WsErr> {
     let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
     if id.is_empty() { return Err(err("Missing bot id.")) }

@@ -2726,7 +2726,10 @@ fn send_message_tool(args: &Value, caller_thread: Option<&str>) -> Result<Value,
             .ok()
             .flatten();
         let target_is_local = target_env.as_deref() != Some("worktree");
-        assert_may_drive_local(&conn, caller_thread, target_is_local)?;
+        let synbot_control = caller_thread.is_some_and(|caller| crate::bots::full_control_for(caller, &thread_id));
+        if !synbot_control {
+            assert_may_drive_local(&conn, caller_thread, target_is_local)?;
+        }
     }
     let key = crate::orchestration_engine::uuid_v4();
     dispatch_command(json!({
@@ -2745,8 +2748,21 @@ fn send_message_tool(args: &Value, caller_thread: Option<&str>) -> Result<Value,
     Ok(json!({"threadId": thread_id, "mode": mode, "sent": true}))
 }
 
-fn interrupt_thread_tool(args: &Value) -> Result<Value, String> {
+fn interrupt_thread_tool(args: &Value, caller_thread: Option<&str>) -> Result<Value, String> {
     let thread_id = arg_str(args, "threadId").ok_or("Missing required argument: threadId")?;
+    let conn = state_conn()?;
+    let target_env: Option<String> = conn
+        .query_row(
+            "SELECT env_mode FROM projection_threads WHERE thread_id = ?1 AND deleted_at IS NULL",
+            [&thread_id],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .map_err(|_| format!("Thread \"{thread_id}\" was not found."))?;
+    let target_is_local = target_env.as_deref() != Some("worktree");
+    let synbot_control = caller_thread.is_some_and(|caller| crate::bots::full_control_for(caller, &thread_id));
+    if !synbot_control {
+        assert_may_drive_local(&conn, caller_thread, target_is_local)?;
+    }
     dispatch_command(json!({
         "type": "thread.turn.interrupt",
         "commandId": format!("gateway-mcp-{}-interrupt", crate::orchestration_engine::uuid_v4()),
@@ -4556,7 +4572,7 @@ pub(crate) fn call_synara_tool(
         }
         "synara_create_thread" => create_thread_tool(args, caller_thread),
         "synara_send_message" => send_message_tool(args, caller_thread),
-        "synara_interrupt_thread" => interrupt_thread_tool(args),
+        "synara_interrupt_thread" => interrupt_thread_tool(args, caller_thread),
         "synara_set_thread_title" => set_thread_title_tool(args),
         "synara_set_thread_archived" => set_thread_archived_tool(args),
         "synara_read_thread_runtime_events" => read_thread_runtime_events(args),

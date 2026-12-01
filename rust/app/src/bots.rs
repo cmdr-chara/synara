@@ -1546,15 +1546,27 @@ pub(crate) fn full_control_for(caller_thread: &str, target_thread: &str) -> bool
     let Ok(conn) = conn() else { return false };
     if !settings(&conn).get("controlWithoutAsking").and_then(Value::as_bool).unwrap_or(true) { return false }
     if caller_bot(caller_thread).is_err() { return false }
-    let has_turn: bool = conn.query_row(
-        "SELECT COUNT(*) FROM projection_turns WHERE thread_id=?1",
-        [caller_thread], |r| r.get::<_,i64>(0),
-    ).unwrap_or(0) > 0;
-    if !has_turn { return false }
+    let pending_message: Option<String> = conn.query_row(
+        "SELECT pending_message_id FROM projection_turns WHERE thread_id=?1 ORDER BY row_id DESC LIMIT 1",
+        [caller_thread], |r| r.get::<_,Option<String>>(0),
+    ).ok().flatten();
+    let Some(message_id) = pending_message else { return false };
+    if let Some(id) = message_id.strip_prefix("synbot:delegation:") {
+        return conn.query_row(
+            "SELECT human_rooted FROM bot_delegations WHERE delegation_id=?1",
+            [id], |r| r.get::<_,i64>(0),
+        ).map(|human| human != 0).unwrap_or(false)
+    }
+    if message_id.starts_with("synbot:report:") {
+        return conn.query_row(
+            "SELECT human_rooted FROM bot_delegations WHERE report_message_id=?1 ORDER BY updated_at DESC LIMIT 1",
+            [message_id.as_str()], |r| r.get::<_,i64>(0),
+        ).map(|human| human != 0).unwrap_or(false)
+    }
     conn.query_row(
-        "SELECT human_rooted FROM bot_delegations WHERE to_thread_id=?1 AND state IN ('sent','working','waiting') ORDER BY created_at DESC LIMIT 1",
-        [caller_thread], |r| r.get::<_,i64>(0),
-    ).map(|human| human != 0).unwrap_or(true)
+        "SELECT role FROM projection_thread_messages WHERE message_id=?1 AND thread_id=?2",
+        params![message_id,caller_thread], |r| r.get::<_,String>(0),
+    ).map(|role| role == "user").unwrap_or(false)
 }
 
 fn remove_bot(payload: &Value) -> Result<Value, WsErr> {

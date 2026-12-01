@@ -1048,7 +1048,8 @@ fn normalize_devin_fast_context_update(provider: &str, update: &mut Value) {
         return;
     }
     if update
-        .pointer("/_meta/cognition.ai/inferenceToolName")
+        .get("_meta")
+        .and_then(|meta| meta.get("cognition.ai/inferenceToolName"))
         .and_then(Value::as_str)
         != Some("find_code_context")
     {
@@ -5571,6 +5572,19 @@ mod tests {
             std::env::remove_var("SYNARA_DEVIN_CLI");
         }
         let _ = std::fs::remove_file(script);
+    }
+
+    #[test]
+    fn devin_fast_context_title_is_prefixed() {
+        let mut update = json!({
+            "sessionUpdate": "tool_call",
+            "title": "Searched for AuthStore",
+            "_meta": {"cognition.ai/inferenceToolName": "find_code_context"}
+        });
+        normalize_devin_fast_context_update("devin", &mut update);
+        assert_eq!(update["title"], "Fast Context: Searched for AuthStore");
+        normalize_devin_fast_context_update("devin", &mut update);
+        assert_eq!(update["title"], "Fast Context: Searched for AuthStore");
     }
 
     #[test]

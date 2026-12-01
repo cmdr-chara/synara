@@ -7469,6 +7469,11 @@ impl Native {
                 let scope_paths = arr(get(bot, "scope"), "paths").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
                 let task_provider = str_at(get(bot, "taskModelSelection"), "provider").to_string();
                 let task_model = str_at(get(bot, "taskModelSelection"), "model").to_string();
+                let pinned_skills = arr(bot, "pinnedSkills").iter().filter_map(|skill| {
+                    let name = str_at(skill, "name");
+                    let path = str_at(skill, "path");
+                    if name.is_empty() || path.is_empty() { None } else { Some(format!("{name}={path}")) }
+                }).collect::<Vec<_>>().join(", ");
                 let pinned = bot.get("pinned").and_then(Value::as_bool).unwrap_or(false);
                 let revision = bot.get("revision").and_then(Value::as_i64).unwrap_or(0);
                 let status = str_at(bot, "status").to_string();
@@ -7568,6 +7573,7 @@ impl Native {
                                     this.bot_paths_input.update(cx, |s, cx| s.set_value(scope_paths.clone(), w, cx));
                                     this.bot_task_provider_input.update(cx, |s, cx| s.set_value(task_provider.clone(), w, cx));
                                     this.bot_task_model_input.update(cx, |s, cx| s.set_value(task_model.clone(), w, cx));
+                                    this.bot_skills_input.update(cx, |s, cx| s.set_value(pinned_skills.clone(), w, cx));
                                     cx.notify();
                                 }))
                                 .child(
@@ -7801,6 +7807,7 @@ impl Native {
                         this.bot_paths_input.update(cx, |s, cx| s.set_value("", w, cx));
                         this.bot_task_provider_input.update(cx, |s, cx| s.set_value("", w, cx));
                         this.bot_task_model_input.update(cx, |s, cx| s.set_value("", w, cx));
+                        this.bot_skills_input.update(cx, |s, cx| s.set_value("", w, cx));
                         cx.notify();
                     }))
                     .child(
@@ -7865,6 +7872,7 @@ impl Native {
                         .child(Input::new(&self.bot_paths_input).appearance(false))
                         .child(Input::new(&self.bot_task_provider_input).appearance(false))
                         .child(Input::new(&self.bot_task_model_input).appearance(false))
+                        .child(Input::new(&self.bot_skills_input).appearance(false))
                         .child(
                             crate::rtl::h_flex_dir()
                                 .items_center()

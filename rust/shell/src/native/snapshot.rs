@@ -2280,6 +2280,27 @@ impl Native {
         .detach();
     }
 
+    fn parse_bot_skills_input(&mut self, cx: &mut Context<Self>) -> Option<Value> {
+        let raw = self.bot_skills_input.read(cx).value();
+        let mut skills = Vec::new();
+        for part in raw.split(',').map(str::trim).filter(|part| !part.is_empty()) {
+            let Some((name, path)) = part.split_once('=') else {
+                self.bot_create_error = Some("Pinned skills use name=path, separated by commas.".to_string());
+                cx.notify();
+                return None;
+            };
+            let name = name.trim();
+            let path = path.trim();
+            if name.is_empty() || path.is_empty() {
+                self.bot_create_error = Some("Pinned skills need both a name and a path.".to_string());
+                cx.notify();
+                return None;
+            }
+            skills.push(json!({"name":name,"path":path}));
+        }
+        Some(Value::Array(skills))
+    }
+
     pub(super) fn save_bot(&mut self, cx: &mut Context<Self>) {
         let name = self.bot_name_input.read(cx).value().trim().to_string();
         let role = self.bot_role_input.read(cx).value().trim().to_string();
@@ -2299,6 +2320,7 @@ impl Native {
         } else {
             json!({"provider":task_provider,"model":task_model,"options":{}})
         };
+        let Some(pinned_skills) = self.parse_bot_skills_input(cx) else { return };
         if name.is_empty() || role.is_empty() {
             return;
         }
@@ -2335,6 +2357,7 @@ impl Native {
                             "modelSelection": {"provider":provider,"model":model,"options":{}},
                             "autonomy": autonomy,
                             "taskModelSelection": task_model_selection,
+                            "pinnedSkills": pinned_skills,
                         }),
                     )
                     .unwrap_or(Value::Null)
@@ -2437,6 +2460,7 @@ impl Native {
         } else {
             json!({"provider":task_provider,"model":task_model,"options":{}})
         };
+        let Some(pinned_skills) = self.parse_bot_skills_input(cx) else { return };
         if role.is_empty() {
             return;
         }
@@ -2455,7 +2479,7 @@ impl Native {
                     let Some(c) = ensure_client(&cell) else { return Value::Null };
                     c.call(
                         "bots.update",
-                        json!({"id":id,"expectedRevision":revision,"role":role,"instructions":instructions,"autonomy":autonomy,"mascot":{"shape":mascot_shape,"color":mascot_color},"scope":{"projects":"all","paths":scope_paths},"taskModelSelection":task_model_selection}),
+                        json!({"id":id,"expectedRevision":revision,"role":role,"instructions":instructions,"autonomy":autonomy,"mascot":{"shape":mascot_shape,"color":mascot_color},"scope":{"projects":"all","paths":scope_paths},"taskModelSelection":task_model_selection,"pinnedSkills":pinned_skills}),
                     )
                     .unwrap_or(Value::Null)
                 })

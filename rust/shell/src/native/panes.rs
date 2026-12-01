@@ -7537,7 +7537,7 @@ impl Native {
             let card_id = str_at(card, "id").to_string();
             let title = str_at(card, "title").to_string();
             let body = str_at(card, "body").to_string();
-            let mut actions_row = crate::rtl::h_flex_dir().justify_end().gap_2();
+            let mut actions_row = crate::rtl::h_flex_dir().justify_end().gap_2().flex_wrap();
             for option in arr(card, "options") {
                 let option_id = str_at(option, "id").to_string();
                 let label = str_at(option, "label").to_string();

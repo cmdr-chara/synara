@@ -31,6 +31,8 @@ const HANDLED: &[&str] = &[
     "git.workingTreeDiffStats",
     "git.listBranches",
     "git.listRecentCommits",
+    "git.listCommitHistory",
+    "git.readCommitDiff",
     "git.stashInfo",
     "git.pull",
     "git.init",
@@ -661,6 +663,314 @@ pub(crate) fn list_branches(cwd: &str) -> Result<Value, WsErr> {
     }))
 }
 
+const COMMIT_HISTORY_FIELD_SEPARATOR: char = '\u{1f}';
+const COMMIT_HISTORY_RECORD_SEPARATOR: char = '\u{1e}';
+const COMMIT_HISTORY_LIST_FORMAT: &str = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%cI%x1f%D%x1f%s%x1e";
+const COMMIT_HISTORY_DETAIL_FORMAT: &str =
+    "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%cI%x1f%D%x1f%s%x1f%B%x1e";
+
+fn strip_ref_prefix<'a>(ref_name: &'a str, prefix: &str) -> &'a str {
+    ref_name.strip_prefix(prefix).map(str::trim).unwrap_or("")
+}
+
+fn push_commit_ref(refs: &mut Vec<Value>, name: &str, kind: &str, checked_out: bool) {
+    if name.is_empty()
+        || refs.iter().any(|r| {
+            r.get("name").and_then(Value::as_str) == Some(name)
+                && r.get("kind").and_then(Value::as_str) == Some(kind)
+        })
+    {
+        return;
+    }
+    refs.push(json!({"name": name, "kind": kind, "checkedOut": checked_out}));
+}
+
+fn parse_commit_ref_decorations(decoration: &str) -> Vec<Value> {
+    let mut refs = Vec::new();
+    for raw in decoration.split(", ") {
+        let entry = raw.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        if let Some(tag_ref) = entry.strip_prefix("tag: ") {
+            let name = strip_ref_prefix(tag_ref, "refs/tags/");
+            push_commit_ref(&mut refs, name, "tag", false);
+            continue;
+        }
+        if let Some((source, target)) = entry.split_once(" -> ") {
+            if source.trim() == "HEAD" {
+                push_commit_ref(&mut refs, "HEAD", "head", false);
+                let local = strip_ref_prefix(target.trim(), "refs/heads/");
+                if !local.is_empty() {
+                    push_commit_ref(&mut refs, local, "branch", true);
+                } else {
+                    let remote = strip_ref_prefix(target.trim(), "refs/remotes/");
+                    push_commit_ref(&mut refs, remote, "remote", false);
+                }
+            }
+            continue;
+        }
+        if entry == "HEAD" {
+            push_commit_ref(&mut refs, "HEAD", "head", false);
+            continue;
+        }
+        let local = strip_ref_prefix(entry, "refs/heads/");
+        if !local.is_empty() {
+            push_commit_ref(&mut refs, local, "branch", false);
+            continue;
+        }
+        let remote = strip_ref_prefix(entry, "refs/remotes/");
+        if !remote.is_empty() {
+            push_commit_ref(&mut refs, remote, "remote", false);
+            continue;
+        }
+        let tag = strip_ref_prefix(entry, "refs/tags/");
+        push_commit_ref(&mut refs, tag, "tag", false);
+    }
+    refs
+}
+
+fn starts_with_commit_id(record: &str) -> bool {
+    let fields: Vec<&str> = record.split(COMMIT_HISTORY_FIELD_SEPARATOR).collect();
+    fields.len() > 2
+        && fields[0].len() == 40
+        && fields[0].chars().all(|c| c.is_ascii_hexdigit())
+        && fields[1].len() >= 4
+        && fields[1].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn split_commit_records(output: &str) -> Vec<String> {
+    let mut records: Vec<String> = Vec::new();
+    for part in output.split(COMMIT_HISTORY_RECORD_SEPARATOR) {
+        let record = part.trim_start_matches(['\r', '\n']);
+        if record.trim().is_empty() {
+            continue;
+        }
+        if !records.is_empty() && !starts_with_commit_id(record) {
+            if let Some(previous) = records.last_mut() {
+                previous.push(COMMIT_HISTORY_RECORD_SEPARATOR);
+                previous.push_str(record);
+            }
+            continue;
+        }
+        records.push(record.to_string());
+    }
+    records
+}
+
+fn parse_parents(value: &str) -> Vec<Value> {
+    value
+        .split(' ')
+        .map(str::trim)
+        .filter(|sha| !sha.is_empty())
+        .map(|sha| json!(sha))
+        .collect()
+}
+
+fn parse_commit_history_log(output: &str) -> Vec<Value> {
+    let mut commits = Vec::new();
+    for record in split_commit_records(output) {
+        let fields: Vec<&str> = record.split(COMMIT_HISTORY_FIELD_SEPARATOR).collect();
+        if fields.len() < 8 || fields[0].is_empty() || fields[1].is_empty() {
+            continue;
+        }
+        commits.push(json!({
+            "sha": fields[0],
+            "shortSha": fields[1],
+            "parents": parse_parents(fields[2]),
+            "authorName": fields[3],
+            "authorEmail": fields[4],
+            "committedAt": fields[5],
+            "refs": parse_commit_ref_decorations(fields[6]),
+            "subject": fields[7..].join(&COMMIT_HISTORY_FIELD_SEPARATOR.to_string()),
+        }));
+    }
+    commits
+}
+
+fn parse_commit_detail_log(output: &str) -> Option<(Value, String)> {
+    let record = split_commit_records(output).into_iter().next()?;
+    let fields: Vec<&str> = record.split(COMMIT_HISTORY_FIELD_SEPARATOR).collect();
+    if fields.len() < 9 || fields[0].is_empty() || fields[1].is_empty() {
+        return None;
+    }
+    let body = fields[8..].join(&COMMIT_HISTORY_FIELD_SEPARATOR.to_string());
+    let message = if body.trim().is_empty() {
+        fields[7].to_string()
+    } else {
+        body.trim_end().to_string()
+    };
+    Some((
+        json!({
+            "sha": fields[0],
+            "shortSha": fields[1],
+            "parents": parse_parents(fields[2]),
+            "authorName": fields[3],
+            "authorEmail": fields[4],
+            "committedAt": fields[5],
+            "refs": parse_commit_ref_decorations(fields[6]),
+            "subject": fields[7],
+        }),
+        message,
+    ))
+}
+
+fn empty_commit_history(stderr: &str) -> bool {
+    let normalized = stderr.to_lowercase();
+    normalized.contains("does not have any commits yet")
+        || normalized.contains("not a git repository")
+}
+
+fn list_commit_history(cwd: &str, payload: &Value) -> Result<Value, WsErr> {
+    require_repo(cwd)?;
+    let limit = payload
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(100)
+        .clamp(1, 200);
+    let skip = payload.get("skip").and_then(Value::as_u64).unwrap_or(0);
+    let include_remote = payload
+        .get("includeRemoteBranches")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let refs: Vec<String> = payload
+        .get("refs")
+        .and_then(Value::as_array)
+        .map(|refs| {
+            refs.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|r| rev_ok(r))
+                .take(32)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let single_ref = payload
+        .get("ref")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|r| rev_ok(r))
+        .map(str::to_string);
+
+    let mut args: Vec<String> = vec![
+        "log".into(),
+        "--date-order".into(),
+        "--decorate=full".into(),
+        "--no-color".into(),
+        "--no-show-signature".into(),
+        format!("--format={COMMIT_HISTORY_LIST_FORMAT}"),
+        "-n".into(),
+        (limit + 1).to_string(),
+        "--skip".into(),
+        skip.to_string(),
+    ];
+    if !refs.is_empty() {
+        args.extend(refs);
+    } else if let Some(reference) = single_ref {
+        args.push(reference);
+    } else {
+        args.extend([
+            "--exclude=refs/stash".into(),
+            "--exclude=refs/synara/checkpoints/*".into(),
+            "--exclude=refs/notes/*".into(),
+            "--exclude=refs/replace/*".into(),
+            "--exclude=refs/bisect/*".into(),
+        ]);
+        if !include_remote {
+            args.push("--exclude=refs/remotes/*".into());
+        }
+        args.push("--all".into());
+    }
+    args.push("--".into());
+    let refs_args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = run(cwd, &refs_args)?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if empty_commit_history(&stderr) {
+            return Ok(json!({"commits": [], "hasMore": false}));
+        }
+        return Err(err(format!(
+            "git log failed: {}",
+            stderr.trim().lines().next().unwrap_or("git failed")
+        )));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let parsed = parse_commit_history_log(&text);
+    let has_more = parsed.len() as u64 > limit;
+    Ok(json!({
+        "commits": parsed.into_iter().take(limit as usize).collect::<Vec<_>>(),
+        "hasMore": has_more,
+    }))
+}
+
+fn read_commit_diff(cwd: &str, payload: &Value) -> Result<Value, WsErr> {
+    require_repo(cwd)?;
+    let sha = str_arg(payload, "sha")?;
+    if !rev_ok(sha) {
+        return Err(err("invalid commit revision"));
+    }
+    let detail_format = format!("--format={COMMIT_HISTORY_DETAIL_FORMAT}");
+    let detail_out = stdout(
+        cwd,
+        &[
+            "log",
+            "-1",
+            "--decorate=full",
+            "--no-color",
+            "--no-show-signature",
+            &detail_format,
+            sha,
+            "--",
+        ],
+        "git commit metadata failed",
+    )?;
+    let (commit, message) = parse_commit_detail_log(&detail_out)
+        .ok_or_else(|| err(format!("commit {sha} could not be read")))?;
+    let merge = commit
+        .get("parents")
+        .and_then(Value::as_array)
+        .map(|parents| parents.len() > 1)
+        .unwrap_or(false);
+    let first_parent_range = format!("{sha}^1");
+    let patch_args: Vec<&str> = if merge {
+        vec![
+            "diff",
+            "--patch",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            &first_parent_range,
+            sha,
+            "--",
+        ]
+    } else {
+        vec![
+            "show",
+            "--format=",
+            "--patch",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-show-signature",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            sha,
+            "--",
+        ]
+    };
+    let patch = stdout(cwd, &patch_args, "git commit diff failed")?;
+    let truncated = patch.len() > DIFF_MAX_BYTES;
+    let patch = if truncated {
+        patch.chars().take(DIFF_MAX_BYTES).collect::<String>()
+    } else {
+        patch
+    };
+    Ok(json!({"commit": commit, "message": message, "patch": patch, "truncated": truncated}))
+}
+
 fn list_recent_commits(cwd: &str, payload: &Value) -> Result<Value, WsErr> {
     require_repo(cwd)?;
     let limit = payload
@@ -1031,6 +1341,8 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Option<Value>, WsErr> {
         "git.workingTreeDiffStats" => working_tree_diff_stats(&cwd_of(payload)?, payload).map(Some),
         "git.listBranches" => list_branches(&cwd_of(payload)?).map(Some),
         "git.listRecentCommits" => list_recent_commits(&cwd_of(payload)?, payload).map(Some),
+        "git.listCommitHistory" => list_commit_history(&cwd_of(payload)?, payload).map(Some),
+        "git.readCommitDiff" => read_commit_diff(&cwd_of(payload)?, payload).map(Some),
         "git.stashInfo" => stash_info(&cwd_of(payload)?).map(Some),
         "git.pull" => pull(&cwd_of(payload)?).map(Some),
         "git.init" => init(&cwd_of(payload)?),
@@ -1044,5 +1356,61 @@ pub fn handle(tag: &str, payload: &Value) -> Result<Option<Value>, WsErr> {
         "git.createWorktree" => create_worktree(&cwd_of(payload)?, payload).map(Some),
         "git.removeWorktree" => remove_worktree(&cwd_of(payload)?, payload),
         _ => Err(err(format!("unhandled git tag {tag}"))),
+    }
+}
+
+#[cfg(test)]
+mod commit_history_tests {
+    use super::*;
+
+    #[test]
+    fn commit_ref_decorations_map_head_branch_remote_and_tag() {
+        let refs = parse_commit_ref_decorations(
+            "HEAD -> refs/heads/main, refs/remotes/origin/main, tag: refs/tags/v1.0.0",
+        );
+        assert!(
+            refs.iter()
+                .any(|r| r["kind"] == "head" && r["name"] == "HEAD")
+        );
+        assert!(
+            refs.iter()
+                .any(|r| r["kind"] == "branch" && r["name"] == "main" && r["checkedOut"] == true)
+        );
+        assert!(
+            refs.iter()
+                .any(|r| r["kind"] == "remote" && r["name"] == "origin/main")
+        );
+        assert!(
+            refs.iter()
+                .any(|r| r["kind"] == "tag" && r["name"] == "v1.0.0")
+        );
+    }
+
+    #[test]
+    fn commit_history_parser_reads_parents_and_separator_in_subject() {
+        let f = COMMIT_HISTORY_FIELD_SEPARATOR;
+        let r = COMMIT_HISTORY_RECORD_SEPARATOR;
+        let sha = "a".repeat(40);
+        let parent = "b".repeat(40);
+        let output = format!(
+            "{sha}{f}aaaaaaa{f}{parent}{f}A{f}a@x{f}2026-01-01T00:00:00Z{f}HEAD -> refs/heads/main{f}subject{f}tail{r}"
+        );
+        let commits = parse_commit_history_log(&output);
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0]["parents"][0], parent);
+        assert_eq!(commits[0]["subject"], format!("subject{f}tail"));
+    }
+
+    #[test]
+    fn commit_detail_parser_prefers_full_body() {
+        let f = COMMIT_HISTORY_FIELD_SEPARATOR;
+        let r = COMMIT_HISTORY_RECORD_SEPARATOR;
+        let sha = "a".repeat(40);
+        let output = format!(
+            "{sha}{f}aaaaaaa{f}{f}A{f}a@x{f}2026-01-01T00:00:00Z{f}{f}Subject{f}Subject\n\nBody{r}"
+        );
+        let (commit, message) = parse_commit_detail_log(&output).unwrap();
+        assert_eq!(commit["subject"], "Subject");
+        assert_eq!(message, "Subject\n\nBody");
     }
 }

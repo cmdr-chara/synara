@@ -357,6 +357,26 @@ fn validate_scope_project_ids(conn: &Connection, scope: &Value) -> Result<(), Ws
     Ok(())
 }
 
+fn sync_scope_links(conn: &Connection, bot_id: &str, scope: &Value) -> Result<(), WsErr> {
+    let desired: Vec<String> = if scope.get("projects").and_then(Value::as_str) == Some("all") {
+        let mut stmt = conn.prepare("SELECT project_id FROM projection_projects WHERE deleted_at IS NULL AND COALESCE(kind,'project')='project'").map_err(|e| err(e.to_string()))?;
+        stmt.query_map([], |row| row.get::<_, String>(0)).map_err(|e| err(e.to_string()))?.filter_map(|row| row.ok()).collect()
+    } else {
+        scope.get("projects").and_then(Value::as_array).cloned().unwrap_or_default().iter().filter_map(Value::as_str).map(str::to_string).collect()
+    };
+    let existing: Vec<String> = {
+        let mut stmt = conn.prepare("SELECT linked_project_id FROM project_agent_linked_projects WHERE project_id=?1").map_err(|e| err(e.to_string()))?;
+        stmt.query_map([bot_id], |row| row.get::<_, String>(0)).map_err(|e| err(e.to_string()))?.filter_map(|row| row.ok()).collect()
+    };
+    for old in existing.iter().filter(|id| !desired.iter().any(|wanted| wanted == *id)) {
+        conn.execute("DELETE FROM project_agent_linked_projects WHERE project_id=?1 AND linked_project_id=?2", params![bot_id, old]).map_err(|e| err(e.to_string()))?;
+    }
+    for id in desired.iter().filter(|id| !existing.iter().any(|old| old == *id)) {
+        conn.execute("INSERT INTO project_agent_linked_projects (project_id,linked_project_id,created_at) VALUES (?1,?2,?3) ON CONFLICT(project_id,linked_project_id) DO NOTHING", params![bot_id, id, now()]).map_err(|e| err(e.to_string()))?;
+    }
+    Ok(())
+}
+
 fn validate_mascot(mascot: &Value) -> Result<(), WsErr> {
     let shape = mascot.get("shape").and_then(Value::as_str).unwrap_or("circle");
     if !matches!(shape, "synara"|"circle"|"square"|"pill"|"triangle"|"hexagon"|"gem"|"clover"|"star"|"drop") {
@@ -512,6 +532,7 @@ fn create_bot_record(payload: &Value, kind: &str) -> Result<Value, WsErr> {
         ],
     )
     .map_err(|e| err(format!("save bot profile: {e}")))?;
+    sync_scope_links(&conn, &project_id, &scope)?;
     load_bot(&conn, &project_id)
 }
 
@@ -575,6 +596,7 @@ fn update_bot(payload: &Value) -> Result<Value, WsErr> {
     // revision is separate, so omit expectedRevision entirely.
     configure.as_object_mut().map(|o| o.remove("expectedRevision"));
     let _ = crate::project_agent::handle("projectAgent.configure", &configure);
+    sync_scope_links(&conn, id, &scope)?;
     load_bot(&conn, id)
 }
 

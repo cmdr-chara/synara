@@ -825,6 +825,78 @@ impl Native {
         .detach();
     }
 
+
+    /// Saves a user-registered external ACP agent as a provider instance.
+    /// Args are intentionally simple whitespace-separated beta UI input; the
+    /// backend stores them as the upstream argv array without shell expansion.
+    pub(super) fn save_acp_agent(&mut self, cx: &mut Context<Self>) {
+        let name = self.acp_agent_name_input.read(cx).value().trim().to_string();
+        let command = self
+            .acp_agent_command_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        let args = self
+            .acp_agent_args_input
+            .read(cx)
+            .value()
+            .split_whitespace()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        if name.is_empty() || command.is_empty() {
+            return;
+        }
+        let mut slug = name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+            .collect::<String>()
+            .split('-')
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("-");
+        if slug.is_empty() {
+            slug = "agent".to_string();
+        }
+        if slug == "acp" || crate::native::provider_instances_reserved_id(&slug) {
+            slug = format!("{slug}-agent");
+        }
+        let settings = get(&self.settings_data, "settings").clone();
+        let instances = get(&settings, "providerInstances");
+        if !get(instances, &slug).is_null() {
+            slug = format!("{slug}-{}", uuid::Uuid::new_v4().simple().to_string()[..6].to_string());
+        }
+        let entry = json!({
+            "driver": "acp",
+            "enabled": true,
+            "displayName": name,
+            "config": {
+                "command": command,
+                "args": args,
+                "modelConfigId": "model",
+                "effortConfigId": "thinking",
+            }
+        });
+        let patch = json!({"providerInstances": {slug.clone(): entry.clone()}});
+        if let Some(obj) = get_mut(&mut self.settings_data, "settings").and_then(Value::as_object_mut) {
+            let instances = obj.entry("providerInstances".to_string()).or_insert_with(|| json!({}));
+            if let Some(map) = instances.as_object_mut() {
+                map.insert(slug.clone(), entry);
+            }
+        }
+        self.acp_agent_form_open = false;
+        cx.notify();
+        let cell = self.client.clone();
+        cx.spawn(async move |_this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = ensure_client(&cell).and_then(|c| c.call("server.updateSettings", patch));
+                })
+                .await;
+        })
+        .detach();
+    }
+
     /// Settings key read with the upstream default (ChatsSettingsView rows).
     pub(super) fn setting_bool(&self, key: &str, default: bool) -> bool {
         if is_client_setting_key(key) {

@@ -1465,6 +1465,11 @@ pub(crate) struct OpenFile {
     pub lsp: Option<(std::sync::Arc<crate::lsp::LspClient>, String, i32)>,
 }
 
+
+pub(crate) fn provider_instances_reserved_id(id: &str) -> bool {
+    PROVIDER_ORDER.iter().any(|provider| *provider == id)
+}
+
 pub struct Native {
     focus_handle: FocusHandle,
     client: SharedClient,
@@ -1775,6 +1780,11 @@ pub struct Native {
     settings_nav_scroll: ScrollHandle,
     dock_tabs_scroll: ScrollHandle,
     settings_data: Value,
+    /// Inline external ACP agent registration form in Settings → Accounts.
+    acp_agent_form_open: bool,
+    acp_agent_name_input: Entity<InputState>,
+    acp_agent_command_input: Entity<InputState>,
+    acp_agent_args_input: Entity<InputState>,
     /// Shell-local equivalents of upstream web `localStorage` app settings.
     /// Server-owned settings stay in `settings_data`; client-only keys live here.
     client_settings: Value,
@@ -3596,6 +3606,9 @@ impl Native {
                 },
             )
             .detach();
+            let acp_agent_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Display name"));
+            let acp_agent_command_input = cx.new(|cx| InputState::new(window, cx).placeholder("Executable, e.g. agent-cli"));
+            let acp_agent_args_input = cx.new(|cx| InputState::new(window, cx).placeholder("Arguments (space-separated), e.g. acp --verbose"));
             let file_search = cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder(crate::i18n::t("workspace:editor_searchFiles"))
@@ -3947,6 +3960,10 @@ impl Native {
                 settings_nav_scroll: ScrollHandle::new(),
                 dock_tabs_scroll: ScrollHandle::new(),
                 settings_data: Value::Null,
+                acp_agent_form_open: false,
+                acp_agent_name_input,
+                acp_agent_command_input,
+                acp_agent_args_input,
                 client_settings: settings::load_client_settings(),
                 settings_loading: false,
                 vault_snapshot: None,

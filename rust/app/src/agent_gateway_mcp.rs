@@ -162,7 +162,7 @@ async fn handle_mcp(
             "instructions": "Computer tools act on the user's desktop. Verify identity and effect; never replay uncertain input."
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": tool_definitions()})),
+        "tools/list" => Ok(json!({"tools": advertised_tool_definitions(caller_provider(caller_thread.as_deref()).as_str())})),
         "resources/list" => Ok(json!({"resources": []})),
         "prompts/list" => Ok(json!({"prompts": []})),
         "tools/call" => {
@@ -174,12 +174,35 @@ async fn handle_mcp(
                 .pointer("/params/arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            match call_tool(name, &args, caller_thread.as_deref()).await {
-                Ok(value) => Ok(tool_json(value)),
-                Err(message) => Ok(json!({
-                    "content": [{"type": "text", "text": message}],
-                    "isError": true,
-                })),
+            if name == FIND_TOOLS_TOOL_NAME {
+                match find_tools_result(&args) {
+                    Ok(value) => Ok(tool_json(value)),
+                    Err(message) => Ok(tool_error_result(&message)),
+                }
+            } else if name == CALL_TOOL_TOOL_NAME {
+                let target = args.get("name").and_then(Value::as_str).unwrap_or("").trim();
+                if target.is_empty() {
+                    Ok(tool_error_result(&format!(
+                        r#"{CALL_TOOL_TOOL_NAME} needs the exact tool name in "name"."#
+                    )))
+                } else if is_tool_fallback_name(target) {
+                    Ok(tool_error_result(&format!(
+                        "{CALL_TOOL_TOOL_NAME} cannot call {target}."
+                    )))
+                } else {
+                    let target_args = args.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                    match call_tool(target, &target_args, caller_thread.as_deref()).await {
+                        Ok(value) => Ok(tool_json(value)),
+                        Err(message) => Ok(tool_error_result(&format!(
+                            "{message} Call {FIND_TOOLS_TOOL_NAME} to list tool names."
+                        ))),
+                    }
+                }
+            } else {
+                match call_tool(name, &args, caller_thread.as_deref()).await {
+                    Ok(value) => Ok(tool_json(value)),
+                    Err(message) => Ok(tool_error_result(&message)),
+                }
             }
         }
         _ => Err(json!({"code": -32601, "message": format!("Method not found: {method}")})),
@@ -229,6 +252,133 @@ fn tool_json(value: Value) -> Value {
         "content": mcp_content(&value),
         "structuredContent": value,
     })
+}
+
+
+const FIND_TOOLS_TOOL_NAME: &str = "synara_find_tools";
+const CALL_TOOL_TOOL_NAME: &str = "synara_call_tool";
+const FIND_TOOLS_MAX_MATCHES: usize = 5;
+
+fn tool_error_result(message: &str) -> Value {
+    json!({
+        "content": [{"type": "text", "text": message}],
+        "isError": true,
+    })
+}
+
+fn caller_provider(thread: Option<&str>) -> String {
+    let Some(thread_id) = thread else {
+        return String::new();
+    };
+    let Ok(conn) = crate::orchestration_engine::open_state_rw() else {
+        return String::new();
+    };
+    conn.query_row(
+        "SELECT COALESCE(json_extract(model_selection_json, '$.provider'), '') FROM projection_threads WHERE thread_id = ?1",
+        rusqlite::params![thread_id],
+        |row| row.get::<_, String>(0),
+    )
+    .unwrap_or_default()
+}
+
+fn is_tool_fallback_name(name: &str) -> bool {
+    name == FIND_TOOLS_TOOL_NAME || name == CALL_TOOL_TOOL_NAME
+}
+
+/// Deliberately tiny discovery/dispatch definitions for MCP clients such as
+/// Antigravity that hide large catalog tools behind a per-session byte budget.
+fn tool_fallback_definitions() -> Vec<Value> {
+    vec![
+        tool(
+            FIND_TOOLS_TOOL_NAME,
+            "Find Synara tools missing from your tool list. No query lists every name; a query or exact name returns full schemas. Call them with synara_call_tool.",
+            object_schema(json!({"query":{"type":"string"}}), &[]),
+        ),
+        tool(
+            CALL_TOOL_TOOL_NAME,
+            "Call any Synara tool by exact name, including ones missing from your tool list. Get its schema from synara_find_tools first.",
+            object_schema(
+                json!({"name":{"type":"string"},"arguments":{"type":"object"}}),
+                &["name"],
+            ),
+        ),
+    ]
+}
+
+fn match_tools_for_query(definitions: &[Value], query: &str) -> Vec<Value> {
+    let normalized = query.trim().to_ascii_lowercase();
+    if normalized.is_empty() {
+        return Vec::new();
+    }
+    if let Some(exact) = definitions.iter().find(|definition| {
+        definition
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+            == Some(normalized.as_str())
+    }) {
+        return vec![exact.clone()];
+    }
+    let words: Vec<&str> = normalized
+        .split([',', ' ', '\t', '\n'])
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut scored: Vec<(usize, Value)> = definitions
+        .iter()
+        .filter_map(|definition| {
+            let name = definition
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let description = definition
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let text = format!("{name} {description}");
+            if !words.iter().all(|word| text.contains(word)) {
+                return None;
+            }
+            let score = words.iter().filter(|word| name.contains(*word)).count();
+            Some((score, definition.clone()))
+        })
+        .collect();
+    scored.sort_by(|left, right| right.0.cmp(&left.0));
+    scored
+        .into_iter()
+        .take(FIND_TOOLS_MAX_MATCHES)
+        .map(|(_, definition)| definition)
+        .collect()
+}
+
+fn advertised_tool_definitions(provider: &str) -> Vec<Value> {
+    let mut tools = tool_definitions();
+    if provider == "antigravity" {
+        tools.extend(tool_fallback_definitions());
+    }
+    tools
+}
+
+fn find_tools_result(args: &Value) -> Result<Value, String> {
+    let definitions = tool_definitions();
+    let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim();
+    if query.is_empty() {
+        return Ok(json!({
+            "names": definitions.iter().filter_map(|definition| definition.get("name").cloned()).collect::<Vec<_>>(),
+        }));
+    }
+    let matches = match_tools_for_query(&definitions, query);
+    if matches.is_empty() {
+        return Err(format!(
+            r#"No Synara tool matches "{query}". Call {FIND_TOOLS_TOOL_NAME} without a query to list every name."#
+        ));
+    }
+    Ok(json!({"tools": matches}))
 }
 
 fn object_schema(properties: Value, required: &[&str]) -> Value {
@@ -1929,6 +2079,45 @@ async fn computer_wait(args: &Value, thread: Option<&str>) -> Result<Value, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn fallback_definitions_stay_inside_antigravity_budget() {
+        for definition in tool_fallback_definitions() {
+            assert!(serde_json::to_string(&definition).unwrap().len() < 600);
+        }
+    }
+
+    #[test]
+    fn fallback_is_advertised_only_to_antigravity() {
+        let base = advertised_tool_definitions("codex");
+        assert!(!base.iter().any(|definition| {
+            definition
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(is_tool_fallback_name)
+        }));
+        let agy = advertised_tool_definitions("antigravity");
+        assert_eq!(agy.len(), base.len() + 2);
+        assert!(agy.iter().any(|definition| {
+            definition.get("name").and_then(Value::as_str) == Some(FIND_TOOLS_TOOL_NAME)
+        }));
+    }
+
+    #[test]
+    fn tool_query_exact_wins_and_words_match_catalog_text() {
+        let definitions = vec![
+            json!({"name":"synara_create_threads","description":"Create an exact batch of threads."}),
+            json!({"name":"synara_create_thread","description":"Create one thread."}),
+            json!({"name":"synara_read_thread","description":"Read a thread transcript."}),
+        ];
+        let exact = match_tools_for_query(&definitions, " SYNARA_CREATE_THREAD ");
+        assert_eq!(exact.len(), 1);
+        assert_eq!(exact[0]["name"], "synara_create_thread");
+        let batch = match_tools_for_query(&definitions, "create batch");
+        assert_eq!(batch[0]["name"], "synara_create_threads");
+        assert!(match_tools_for_query(&definitions, "kanban").is_empty());
+    }
 
     #[test]
     fn playbook_topics_are_normalized() {

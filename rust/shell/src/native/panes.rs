@@ -153,6 +153,132 @@ pub(super) struct NativePanes {
     pub(super) kanban_count: usize,
 }
 
+pub(super) fn bot_proof_panel(
+    proof: &Value,
+    worker: &str,
+    id_prefix: &str,
+    confirming: bool,
+    theme: &Theme,
+    subtle: Rgba,
+    cx: &mut Context<Native>,
+) -> gpui::AnyElement {
+    let ready = proof.get("ready").and_then(Value::as_bool).unwrap_or(false);
+    let open = str_at(proof, "state") == "open";
+    let behind = proof.get("behind").and_then(Value::as_bool).unwrap_or(false);
+    let conflicts = proof.get("conflicts").and_then(Value::as_bool).unwrap_or(false);
+    let checks = str_at(proof, "checks").to_string();
+    let flags = arr(proof, "redFlags").len();
+    let status_color = if ready { theme.success } else if conflicts || checks == "failing" { theme.danger } else { theme.muted_foreground };
+    let status = if ready {
+        "Ready to merge".to_string()
+    } else if str_at(proof, "state") == "merged" {
+        "Merged".to_string()
+    } else if str_at(proof, "state") == "closed" {
+        "Closed".to_string()
+    } else {
+        let mut parts = vec![format!("checks {checks}")];
+        if behind { parts.push("behind base".into()) }
+        if conflicts { parts.push("conflicts".into()) }
+        if flags > 0 { parts.push(format!("{flags} red flag{}", if flags == 1 { "" } else { "s" })) }
+        parts.join(" · ")
+    };
+    let mut proof_actions = crate::rtl::h_flex_dir().items_center().gap_2();
+    if open {
+        if confirming {
+            let merge_thread = worker.to_string();
+            proof_actions = proof_actions.child(
+                div()
+                    .id(SharedString::from(format!("confirm-merge-{id_prefix}")))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .text_size(px(11.))
+                    .text_color(theme.danger)
+                    .hover(|d| d.bg(subtle))
+                    .child("Confirm merge")
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.merge_bot_pr(merge_thread.clone(), cx);
+                    })),
+            );
+        } else {
+            let confirm_thread = worker.to_string();
+            proof_actions = proof_actions.child(
+                div()
+                    .id(SharedString::from(format!("merge-{id_prefix}")))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .text_size(px(11.))
+                    .text_color(if ready { theme.foreground } else { theme.muted_foreground })
+                    .when(ready, |d| d.hover(|d| d.bg(subtle)).on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.bot_merge_confirm = Some(confirm_thread.clone());
+                        cx.notify();
+                    })))
+                    .child("Merge"),
+            );
+        }
+    }
+    if open && behind {
+        let update_thread = worker.to_string();
+        proof_actions = proof_actions.child(
+            div()
+                .id(SharedString::from(format!("update-branch-{id_prefix}")))
+                .px_2()
+                .py_1()
+                .rounded(px(5.))
+                .cursor_pointer()
+                .text_size(px(11.))
+                .text_color(theme.foreground)
+                .hover(|d| d.bg(subtle))
+                .child("Update branch")
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.update_bot_branch(update_thread.clone(), cx);
+                })),
+        );
+    }
+    let refresh_thread = worker.to_string();
+    proof_actions = proof_actions.child(
+        div()
+            .id(SharedString::from(format!("refresh-proof-{id_prefix}")))
+            .px_2()
+            .py_1()
+            .rounded(px(5.))
+            .cursor_pointer()
+            .text_size(px(11.))
+            .text_color(theme.muted_foreground)
+            .hover(|d| d.bg(subtle))
+            .child("Refresh")
+            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                this.fetch_bot_merge_proof(refresh_thread.clone(), cx);
+            })),
+    );
+    v_flex()
+        .w_full()
+        .rounded(px(7.))
+        .bg(subtle)
+        .px_2()
+        .py_2()
+        .gap_1()
+        .child(
+            crate::rtl::h_flex_dir()
+                .items_center()
+                .gap_2()
+                .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(if ready { "Merge it?" } else { "Merge proof" }))
+                .child(div().text_size(px(11.)).text_color(status_color).child(status))
+        )
+        .child(div().text_size(px(11.)).text_color(theme.muted_foreground).child(format!(
+            "PR #{} · +{} −{} · {} files",
+            proof.get("prNumber").and_then(Value::as_i64).unwrap_or(0),
+            proof.get("additions").and_then(Value::as_i64).unwrap_or(0),
+            proof.get("deletions").and_then(Value::as_i64).unwrap_or(0),
+            proof.get("changedFiles").and_then(Value::as_i64).unwrap_or(0),
+        )))
+        .child(proof_actions)
+        .into_any_element()
+}
+
 impl Native {
     pub(super) fn build_panes(
         &mut self,
@@ -8116,6 +8242,9 @@ impl Native {
                         .child("Open")
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             this.open_split_thread(worker_open.clone(), cx);
+                            if merge_proof_enabled && !pr_url.is_empty() {
+                                this.fetch_bot_merge_proof(worker_open.clone(), cx);
+                            }
                         })),
                 );
             }
@@ -8163,122 +8292,16 @@ impl Native {
                 task_body = task_body.child(div().text_size(px(11.)).text_color(theme.danger).child(error.clone()));
             }
             if let Some(proof) = self.bot_proofs.get(&worker).cloned() {
-                let ready = proof.get("ready").and_then(Value::as_bool).unwrap_or(false);
-                let open = str_at(&proof, "state") == "open";
-                let behind = proof.get("behind").and_then(Value::as_bool).unwrap_or(false);
-                let conflicts = proof.get("conflicts").and_then(Value::as_bool).unwrap_or(false);
-                let checks = str_at(&proof, "checks").to_string();
-                let flags = arr(&proof, "redFlags").len();
-                let status_color = if ready { theme.success } else if conflicts || checks == "failing" { theme.danger } else { theme.muted_foreground };
-                let status = if ready {
-                    "Ready to merge".to_string()
-                } else if str_at(&proof, "state") == "merged" {
-                    "Merged".to_string()
-                } else if str_at(&proof, "state") == "closed" {
-                    "Closed".to_string()
-                } else {
-                    let mut parts = vec![format!("checks {checks}")];
-                    if behind { parts.push("behind base".into()) }
-                    if conflicts { parts.push("conflicts".into()) }
-                    if flags > 0 { parts.push(format!("{flags} red flag{}", if flags == 1 { "" } else { "s" })) }
-                    parts.join(" · ")
-                };
-                let mut proof_actions = crate::rtl::h_flex_dir().items_center().gap_2();
-                if open {
-                    if self.bot_merge_confirm.as_deref() == Some(worker.as_str()) {
-                        let merge_thread = worker.clone();
-                        proof_actions = proof_actions.child(
-                            div()
-                                .id(SharedString::from(format!("confirm-merge-bot-task-{index}")))
-                                .px_2()
-                                .py_1()
-                                .rounded(px(5.))
-                                .cursor_pointer()
-                                .text_size(px(11.))
-                                .text_color(theme.danger)
-                                .hover(|d| d.bg(subtle))
-                                .child("Confirm merge")
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    this.merge_bot_pr(merge_thread.clone(), cx);
-                                })),
-                        );
-                    } else {
-                        let confirm_thread = worker.clone();
-                        proof_actions = proof_actions.child(
-                            div()
-                                .id(SharedString::from(format!("merge-bot-task-{index}")))
-                                .px_2()
-                                .py_1()
-                                .rounded(px(5.))
-                                .cursor_pointer()
-                                .text_size(px(11.))
-                                .text_color(if ready { theme.foreground } else { theme.muted_foreground })
-                                .when(ready, |d| d.hover(|d| d.bg(subtle)).on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    this.bot_merge_confirm = Some(confirm_thread.clone());
-                                    cx.notify();
-                                })))
-                                .child("Merge"),
-                        );
-                    }
-                }
-                if open && behind {
-                    let update_thread = worker.clone();
-                    proof_actions = proof_actions.child(
-                        div()
-                            .id(SharedString::from(format!("update-bot-branch-{index}")))
-                            .px_2()
-                            .py_1()
-                            .rounded(px(5.))
-                            .cursor_pointer()
-                            .text_size(px(11.))
-                            .text_color(theme.foreground)
-                            .hover(|d| d.bg(subtle))
-                            .child("Update branch")
-                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                this.update_bot_branch(update_thread.clone(), cx);
-                            })),
-                    );
-                }
-                let refresh_thread = worker.clone();
-                proof_actions = proof_actions.child(
-                    div()
-                        .id(SharedString::from(format!("refresh-bot-proof-{index}")))
-                        .px_2()
-                        .py_1()
-                        .rounded(px(5.))
-                        .cursor_pointer()
-                        .text_size(px(11.))
-                        .text_color(theme.muted_foreground)
-                        .hover(|d| d.bg(subtle))
-                        .child("Refresh")
-                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                            this.fetch_bot_merge_proof(refresh_thread.clone(), cx);
-                        })),
-                );
-                task_body = task_body.child(
-                    v_flex()
-                        .w_full()
-                        .rounded(px(7.))
-                        .bg(subtle)
-                        .px_2()
-                        .py_2()
-                        .gap_1()
-                        .child(
-                            crate::rtl::h_flex_dir()
-                                .items_center()
-                                .gap_2()
-                                .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(if ready { "Merge it?" } else { "Merge proof" }))
-                                .child(div().text_size(px(11.)).text_color(status_color).child(status))
-                        )
-                        .child(div().text_size(px(11.)).text_color(theme.muted_foreground).child(format!(
-                            "PR #{} · +{} −{} · {} files",
-                            proof.get("prNumber").and_then(Value::as_i64).unwrap_or(0),
-                            proof.get("additions").and_then(Value::as_i64).unwrap_or(0),
-                            proof.get("deletions").and_then(Value::as_i64).unwrap_or(0),
-                            proof.get("changedFiles").and_then(Value::as_i64).unwrap_or(0),
-                        )))
-                        .child(proof_actions)
-                );
+                let confirming = self.bot_merge_confirm.as_deref() == Some(worker.as_str());
+                task_body = task_body.child(bot_proof_panel(
+                    &proof,
+                    &worker,
+                    &format!("bot-task-{index}"),
+                    confirming,
+                    &theme,
+                    subtle,
+                    cx,
+                ));
             }
             task_list = task_list.child(task_body);
         }

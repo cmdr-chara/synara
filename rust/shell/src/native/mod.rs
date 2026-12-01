@@ -4923,6 +4923,7 @@ impl Render for Native {
                                     .child(format!("{bot_name} · {title}")),
                             );
                         if !pr_url.is_empty() {
+                            let pr_url_open = pr_url.clone();
                             row = row.child(
                                 div()
                                     .id("synbot-task-open-pr")
@@ -4931,11 +4932,51 @@ impl Render for Native {
                                     .text_color(theme.accent)
                                     .child("PR")
                                     .on_click(cx.listener(move |_this, _ev, _w, cx| {
-                                        cx.open_url(&pr_url);
+                                        cx.open_url(&pr_url_open);
                                     })),
                             );
                         }
                         task_meta = task_meta.child(row);
+                        let merge_proof_enabled = get(&self.bots_snapshot, "settings")
+                            .get("mergeProofEnabled")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        if merge_proof_enabled && !pr_url.is_empty() {
+                            if self.bot_proof_loading.as_deref() == Some(worker.as_str()) {
+                                task_meta = task_meta.child(
+                                    div()
+                                        .px_3()
+                                        .py_2()
+                                        .text_size(px(11.))
+                                        .text_color(theme.muted_foreground)
+                                        .child("Reading merge proof…"),
+                                );
+                            } else if let Some(error) = self.bot_proof_errors.get(&worker).cloned() {
+                                task_meta = task_meta.child(
+                                    div()
+                                        .px_3()
+                                        .py_2()
+                                        .text_size(px(11.))
+                                        .text_color(theme.danger)
+                                        .child(error),
+                                );
+                            } else if let Some(proof) = self.bot_proofs.get(&worker).cloned() {
+                                let confirming = self.bot_merge_confirm.as_deref() == Some(worker.as_str());
+                                task_meta = task_meta.child(
+                                    div().px_2().py_2().border_b_1().border_color(theme.border).child(
+                                        panes::bot_proof_panel(
+                                            &proof,
+                                            &worker,
+                                            "synbot-task-pane",
+                                            confirming,
+                                            &theme,
+                                            subtle,
+                                            cx,
+                                        ),
+                                    ),
+                                );
+                            }
+                        }
                     }
                 }
                 let right = v_flex()

@@ -1417,6 +1417,7 @@ pub(crate) fn sanitize_provider_options(value: &Value) -> Value {
         "pi",
         "omp",
         "copilot",
+        "acp",
         "commandcode",
     ];
     let mut out = obj.clone();
@@ -2439,6 +2440,43 @@ fn resolve_workspace_fields(
     )
 }
 
+fn validate_selected_provider_instance(model_selection: &Value) -> Result<(), WsErr> {
+    let Some(instance_id) = model_selection
+        .get("instanceId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(());
+    };
+    let provider = model_selection
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("codex");
+    let settings = crate::server_settings::current();
+    let Some(instance) = crate::provider_instances::resolve_instance(
+        &settings,
+        Some(instance_id),
+        Some(provider),
+    ) else {
+        return Err(err(format!(
+            "Unknown provider instance '{instance_id}'."
+        )));
+    };
+    if instance.driver != provider {
+        return Err(err(format!(
+            "Unknown provider instance '{instance_id}' for provider '{provider}'."
+        )));
+    }
+    if !instance.enabled {
+        return Err(err(format!(
+            "Provider instance '{}' is disabled.",
+            instance.instance_id
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) fn thread_create(command: &Map<String, Value>) -> Result<Value, WsErr> {
     let command_id =
         s(command, "commandId").ok_or_else(|| err("thread.create missing commandId"))?;
@@ -2517,6 +2555,7 @@ pub(crate) fn thread_create(command: &Map<String, Value>) -> Result<Value, WsErr
         .filter(|v| v.is_object())
         .map(model_selection_with_provider_default)
         .unwrap_or_else(|| default_model_selection());
+    validate_selected_provider_instance(&model_selection)?;
     let runtime_mode = command
         .get("runtimeMode")
         .and_then(|v| v.as_str())
@@ -2840,6 +2879,9 @@ fn thread_turn_start(command: &Map<String, Value>) -> Result<Value, WsErr> {
     } else {
         opt(command, "interactionMode")
     };
+    if let Some(ms) = command.get("modelSelection").filter(|v| v.is_object()) {
+        validate_selected_provider_instance(ms)?;
+    }
     let active_provider: Option<String> = command
         .get("modelSelection")
         .and_then(|m| m.get("provider"))
@@ -2876,7 +2918,7 @@ fn thread_turn_start(command: &Map<String, Value>) -> Result<Value, WsErr> {
         && provider_turn_live
         && matches!(
             active_provider.as_deref(),
-            Some("codex" | "claudeAgent" | "pi" | "opencode")
+            Some("codex" | "claudeAgent" | "pi" | "opencode" | "devin" | "devinCloud")
         );
     let should_queue = row.parent_thread_id.is_none()
         && (row.claude_cache_review.is_some() || (provider_turn_live && !native_steer));

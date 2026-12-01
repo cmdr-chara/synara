@@ -4016,7 +4016,7 @@ impl Native {
                                 if let Some(client) = ensure_client(&this.client) {
                                     let mut out: Vec<(String, String, String)> = Vec::new();
                                     this.model_efforts.clear();
-                                    for prov in ["codex", "devin", "devinCloud", "claudeAgent", "pi", "copilot", "commandcode"] {
+                                    for prov in ["codex", "devin", "devinCloud", "claudeAgent", "pi", "copilot", "commandcode", "acp"] {
                                         if let Some(v) = client.call(
                                 "provider.listModels",
                                 json!({"provider": prov, "instanceId": prov, "cwd": null}),

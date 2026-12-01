@@ -2080,6 +2080,7 @@ impl Native {
                                 ("pi", icons::P_PI),
                                 ("copilot", icons::P_COPILOT),
                                 ("commandcode", icons::ZAP),
+                                ("acp", icons::S_PLUGIN),
                             ]
                             .into_iter()
                             .map(|(prov, icon)| {

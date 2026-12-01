@@ -66,6 +66,7 @@ fn default_settings() -> Value {
             "copilot": {"enabled": true, "binaryPath": "copilot", "customModels": []},
             "omp": {"enabled": true, "binaryPath": "omp", "customModels": [], "agentDir": ""},
             "commandcode": {"enabled": true, "binaryPath": if cfg!(windows) { "cmdc" } else { "cmd" }, "customModels": []},
+            "acp": {"enabled": false, "command": "", "args": ["acp"], "customModels": []},
         },
         "providerInstances": {},
         "providerFailover": {"enabled": false, "fallbackProvider": ""},

@@ -2278,7 +2278,7 @@ const AUTOM_KINDS: &[&str] = &["Once", "Interval", "Daily", "Weekdays", "Weekly"
 const AUTOM_DAYS: &[&str] = &["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 // Upstream DEFAULT_PROVIDER_ORDER (PROVIDER_DESCRIPTORS order).
-const PROVIDER_ORDER: [&str; 12] = [
+const PROVIDER_ORDER: [&str; 13] = [
     "codex",
     "claudeAgent",
     "cursor",
@@ -2291,6 +2291,7 @@ const PROVIDER_ORDER: [&str; 12] = [
     "devinCloud",
     "omp",
     "copilot",
+    "acp",
 ];
 
 const SETTINGS_SEARCH_ORDER: &[(&str, &str)] = &[

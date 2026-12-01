@@ -657,7 +657,7 @@ fn select_auth_method(provider: &str, methods: &[Value]) -> Option<String> {
 
 #[derive(Clone, Debug)]
 struct AcpLaunchProfile {
-    display_name: &'static str,
+    display_name: String,
     binary: String,
     args: Vec<String>,
     env: Vec<(&'static str, &'static str)>,
@@ -941,7 +941,7 @@ fn acp_launch_profile_ex(
         match provider {
             "devin" => (
                 "Devin",
-                "devin",
+                "devin".to_string(),
                 &["SYNARA_DEVIN_CLI", "DEVIN_BINARY_PATH"][..],
                 &[".local/bin/devin", ".devin/bin/devin"][..],
                 vec!["acp".to_string()],
@@ -949,7 +949,7 @@ fn acp_launch_profile_ex(
             ),
             "devinCloud" => (
                 "Devin Cloud",
-                "devin",
+                "devin".to_string(),
                 &["SYNARA_DEVIN_CLI", "DEVIN_BINARY_PATH"][..],
                 &[".local/bin/devin", ".devin/bin/devin"][..],
                 vec!["acp".to_string(), "--cloud".to_string()],
@@ -957,7 +957,7 @@ fn acp_launch_profile_ex(
             ),
             "omp" => (
                 "Oh My Pi",
-                "omp",
+                "omp".to_string(),
                 &["SYNARA_OMP_CLI", "OMP_BINARY_PATH"][..],
                 &[".local/bin/omp"][..],
                 vec!["acp".to_string()],
@@ -965,7 +965,7 @@ fn acp_launch_profile_ex(
             ),
             "cursor" => (
                 "Cursor",
-                "cursor-agent",
+                "cursor-agent".to_string(),
                 &[
                     "SYNARA_CURSOR_CLI",
                     "CURSOR_AGENT_BINARY_PATH",
@@ -977,7 +977,7 @@ fn acp_launch_profile_ex(
             ),
             "grok" => (
                 "Grok",
-                "grok",
+                "grok".to_string(),
                 &["SYNARA_GROK_CLI", "GROK_BINARY_PATH"][..],
                 &[".local/bin/grok"][..],
                 vec![
@@ -990,7 +990,7 @@ fn acp_launch_profile_ex(
             ),
             "droid" => (
                 "Factory Droid",
-                "droid",
+                "droid".to_string(),
                 &["SYNARA_DROID_CLI", "DROID_BINARY_PATH"][..],
                 &[".local/bin/droid"][..],
                 vec!["exec".into(), "--output-format".into(), "acp".into()],
@@ -998,15 +998,48 @@ fn acp_launch_profile_ex(
             ),
             "copilot" => (
                 "GitHub Copilot",
-                "copilot",
+                "copilot".to_string(),
                 &["SYNARA_COPILOT_CLI", "COPILOT_BINARY_PATH"][..],
                 &[".local/bin/copilot"][..],
                 vec!["--acp".to_string()],
                 vec![("NO_BROWSER", "true")],
             ),
+            "acp" => {
+                let config = crate::server_settings::current()
+                    .get("providers")
+                    .and_then(|providers| providers.get("acp"))
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                let command = config
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .or_else(|| config.get("binaryPath").and_then(Value::as_str))
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let args = config
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .map(|args| {
+                        args.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect::<Vec<_>>()
+                    })
+                    .filter(|args| !args.is_empty())
+                    .unwrap_or_else(|| vec!["acp".to_string()]);
+                (
+                    "ACP agent",
+                    command,
+                    &["SYNARA_ACP_CLI", "ACP_BINARY_PATH"][..],
+                    &[][..],
+                    args,
+                    Vec::new(),
+                )
+            }
             "antigravity" => (
                 "Antigravity",
-                "agy",
+                "agy".to_string(),
                 &[
                     "SYNARA_ANTIGRAVITY_CLI",
                     "ANTIGRAVITY_BINARY_PATH",
@@ -1055,8 +1088,8 @@ fn acp_launch_profile_ex(
         args.push("stdio".into());
     }
     Some(AcpLaunchProfile {
-        display_name,
-        binary: resolve_provider_binary(default_binary, override_keys, home_candidates),
+        display_name: display_name.to_string(),
+        binary: resolve_provider_binary(&default_binary, override_keys, home_candidates),
         args,
         env,
     })
@@ -1156,8 +1189,21 @@ fn discover_acp_config_models(
     reasoning_config_id: &str,
     source: &str,
 ) -> Result<Value, WsErr> {
-    let launch = acp_launch_profile_ex(provider, "full-access", None, None, &[])
+    discover_acp_config_models_for_instance(provider, cwd, reasoning_config_id, source, None)
+}
+
+fn discover_acp_config_models_for_instance(
+    provider: &str,
+    cwd: &str,
+    reasoning_config_id: &str,
+    source: &str,
+    instance_id: Option<&str>,
+) -> Result<Value, WsErr> {
+    let mut launch = acp_launch_profile_ex(provider, "full-access", None, None, &[])
         .ok_or_else(|| err(format!("{provider} does not support ACP discovery")))?;
+    if provider == "acp" {
+        apply_generic_acp_instance_launch(&mut launch, instance_id)?;
+    }
     ensure_devin_cloud_cli_ready(provider, &launch)?;
     let mut launch_wrapped = {
         let mut b = launch.binary.clone();
@@ -1173,7 +1219,7 @@ fn discover_acp_config_models(
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     crate::provider_env::sanitize_provider_child(&mut command);
-    crate::provider_instances::apply_instance_environment(&mut command, "cursor");
+    crate::provider_instances::apply_instance_environment_for(&mut command, provider, instance_id);
     for (key, value) in &launch.env {
         command.env(key, value);
     }
@@ -1233,7 +1279,12 @@ fn discover_acp_config_models(
             })?
             .to_string();
         let initial_options = acp_config_options(&setup_result);
-        let model_config = find_acp_select_config(&initial_options, "model", "model")
+        let discovery_model_config_id = if provider == "acp" {
+            generic_acp_config_string(instance_id, "modelConfigId", "model")
+        } else {
+            "model".to_string()
+        };
+        let model_config = find_acp_select_config(&initial_options, &discovery_model_config_id, "model")
             .cloned()
             .ok_or_else(|| {
                 err(format!(
@@ -1251,14 +1302,14 @@ fn discover_acp_config_models(
         let model_options =
             flatten_acp_config_options(model_config.get("options").unwrap_or(&Value::Null));
         if model_options.is_empty() {
-            return Err(err("Droid ACP model discovery returned no models"));
+            return Err(err(format!("{provider} ACP model discovery returned no models")));
         }
         let mut models = Vec::new();
         for model in &model_options {
             let model_value = model.get("value").and_then(Value::as_str).unwrap_or("");
             let updated_options = match rpc.call(
                 "session/set_config_option",
-                json!({"sessionId": session_id, "configId": "model", "value": model_value}),
+                json!({"sessionId": session_id, "configId": discovery_model_config_id, "value": model_value}),
             ) {
                 Ok(response) => {
                     let options = acp_config_options(&response);
@@ -1551,7 +1602,7 @@ pub fn read_devin_cloud_transcript(
 pub fn supports_provider(provider: &str) -> bool {
     matches!(
         provider,
-        "devin" | "devinCloud" | "omp" | "cursor" | "grok" | "droid" | "antigravity" | "copilot"
+        "devin" | "devinCloud" | "omp" | "cursor" | "grok" | "droid" | "antigravity" | "copilot" | "acp"
     )
 }
 
@@ -1833,6 +1884,15 @@ pub fn prewarm_thread(provider: &str, thread_id: &str) -> Result<bool, WsErr> {
             apply_antigravity_session_configuration(
                 &mut rpc,
                 &session_id,
+                selected_model.as_deref(),
+                reasoning_effort.as_deref(),
+            )?;
+        }
+        if provider == "acp" {
+            apply_generic_acp_session_configuration(
+                &mut rpc,
+                &session_id,
+                model_value.get("instanceId").and_then(Value::as_str),
                 selected_model.as_deref(),
                 reasoning_effort.as_deref(),
             )?;
@@ -2487,6 +2547,52 @@ pub(crate) fn discover_acp_commands(provider: &str, cwd: &str) -> Result<Vec<Val
     let _ = child.kill();
     let _ = child.wait();
     result
+}
+
+pub(crate) fn discover_generic_acp_models(cwd: &str, instance_id: Option<&str>) -> Result<Value, WsErr> {
+    if let Some(config) = generic_acp_instance_config(instance_id) {
+        let static_models = config
+            .get("models")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|model| {
+                let slug = model
+                    .get("slug")
+                    .and_then(Value::as_str)
+                    .or_else(|| model.get("value").and_then(Value::as_str))?
+                    .trim();
+                if slug.is_empty() {
+                    return None;
+                }
+                let name = model
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .or_else(|| model.get("label").and_then(Value::as_str))
+                    .unwrap_or(slug);
+                let mut descriptor = json!({"slug": slug, "name": name});
+                let efforts = model
+                    .get("reasoningEfforts")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|value| json!({"value": value, "label": value}))
+                    .collect::<Vec<_>>();
+                if !efforts.is_empty() {
+                    descriptor["supportedReasoningEfforts"] = json!(efforts);
+                }
+                Some(descriptor)
+            })
+            .collect::<Vec<_>>();
+        if !static_models.is_empty() {
+            return Ok(json!({"models": static_models, "source": "acp.static", "cached": false}));
+        }
+    }
+    let effort_id = generic_acp_config_string(instance_id, "effortConfigId", "thinking");
+    discover_acp_config_models_for_instance("acp", cwd, &effort_id, "acp.live", instance_id)
 }
 
 pub(crate) fn discover_droid_models(cwd: &str) -> Result<Value, WsErr> {
@@ -3694,6 +3800,85 @@ fn resolve_acp_mode(
     }
 }
 
+fn generic_acp_instance_config(instance_id: Option<&str>) -> Option<Value> {
+    let settings = crate::server_settings::current();
+    crate::provider_instances::resolve_instance(&settings, instance_id, Some("acp"))
+        .map(|instance| instance.config)
+}
+
+fn apply_generic_acp_instance_launch(
+    launch: &mut AcpLaunchProfile,
+    instance_id: Option<&str>,
+) -> Result<(), WsErr> {
+    let Some(config) = generic_acp_instance_config(instance_id) else {
+        return Err(err("Provider instance for generic ACP was not found."));
+    };
+    let command = config
+        .get("command")
+        .and_then(Value::as_str)
+        .or_else(|| config.get("binaryPath").and_then(Value::as_str))
+        .unwrap_or("")
+        .trim();
+    if command.is_empty() {
+        return Err(err(
+            "Generic ACP provider instance needs a `command` (or legacy `binaryPath`).",
+        ));
+    }
+    launch.binary = resolve_provider_binary(command, &["SYNARA_ACP_CLI", "ACP_BINARY_PATH"], &[]);
+    launch.args = config
+        .get("args")
+        .and_then(Value::as_array)
+        .map(|args| {
+            args.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .filter(|args| !args.is_empty())
+        .unwrap_or_else(|| vec!["acp".to_string()]);
+    Ok(())
+}
+
+fn generic_acp_config_string(instance_id: Option<&str>, key: &str, default: &str) -> String {
+    generic_acp_instance_config(instance_id)
+        .and_then(|config| {
+            config
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| default.to_string())
+}
+
+fn apply_generic_acp_session_configuration(
+    rpc: &mut Rpc,
+    session_id: &str,
+    instance_id: Option<&str>,
+    model: Option<&str>,
+    reasoning_effort: Option<&str>,
+) -> Result<(), WsErr> {
+    if let Some(model) = model.map(str::trim).filter(|value| !value.is_empty()) {
+        let config_id = generic_acp_config_string(instance_id, "modelConfigId", "model");
+        rpc.call(
+            "session/set_config_option",
+            json!({"sessionId": session_id, "configId": config_id, "value": model}),
+        )?;
+    }
+    if let Some(effort) = reasoning_effort
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let config_id = generic_acp_config_string(instance_id, "effortConfigId", "thinking");
+        rpc.call(
+            "session/set_config_option",
+            json!({"sessionId": session_id, "configId": config_id, "value": effort}),
+        )?;
+    }
+    Ok(())
+}
+
 fn run_turn(
     provider: &str,
     thread_id: &str,
@@ -3824,6 +4009,14 @@ fn run_turn(
             "Provider \"{provider}\" does not support ACP stdio"
         ))
     })?;
+    let mut launch = launch;
+    if provider == "acp" {
+        apply_generic_acp_instance_launch(
+            &mut launch,
+            model_value.get("instanceId").and_then(Value::as_str),
+        )?;
+    }
+
     let auto_engine = crate::server_settings::current()
         .get("autoEngine")
         .and_then(Value::as_str)
@@ -3899,7 +4092,11 @@ fn run_turn(
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null());
             crate::provider_env::sanitize_provider_child(&mut command);
-            crate::provider_instances::apply_instance_environment(&mut command, provider);
+            crate::provider_instances::apply_instance_environment_for(
+                &mut command,
+                provider,
+                model_value.get("instanceId").and_then(Value::as_str),
+            );
             for (key, value) in &launch.env {
                 command.env(key, value);
             }
@@ -4059,7 +4256,16 @@ fn run_turn(
             let (session_id, mode_state, setup_plan_path) = match try_setup(&mut rpc) {
                 Ok(ok) => ok,
                 Err(e) if is_auth_required_error(&e) && !auth_methods.is_empty() => {
-                    let Some(method) = select_auth_method(provider, &auth_methods) else {
+                    let configured = (provider == "acp")
+                        .then(|| {
+                            generic_acp_config_string(
+                                model_value.get("instanceId").and_then(Value::as_str),
+                                "authMethodId",
+                                "",
+                            )
+                        })
+                        .filter(|value| !value.is_empty());
+                    let Some(method) = configured.or_else(|| select_auth_method(provider, &auth_methods)) else {
                         return Err(e);
                     };
                     rpc.call("authenticate", json!({"methodId": method}))?;
@@ -4763,7 +4969,7 @@ mod tests {
             ],
             "currentModeId": "bypass",
         });
-        for provider in ["devin", "omp", "cursor", "grok", "droid", "antigravity"] {
+        for provider in ["devin", "omp", "cursor", "grok", "droid", "antigravity", "copilot", "acp"] {
             assert_eq!(
                 resolve_acp_mode(provider, &modes, "auto", "", "local").unwrap(),
                 Some("accept-edits".to_string())

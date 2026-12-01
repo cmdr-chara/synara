@@ -21,6 +21,7 @@ pub const BUILT_IN_PROVIDER_KINDS: &[&str] = &[
     "pi",
     "omp",
     "commandcode",
+    "acp",
 ];
 
 const UNRESOLVED_AUTOMATION_INSTANCE_PREFIX: &str = "synara_unresolved_automation_";
@@ -149,6 +150,23 @@ pub(crate) fn derive_instances(settings: &Value) -> Vec<ResolvedInstance> {
             );
         }
     }
+    // The canonical `acp` row is only a template for user-registered agents:
+    // with no configured command it must not surface as a bare disabled
+    // provider. Explicit custom `driver: "acp"` instances remain available.
+    let acp_template_explicit = settings
+        .get("providerInstances")
+        .and_then(Value::as_object)
+        .is_some_and(|map| map.contains_key("acp"));
+    let acp_template_enabled = settings
+        .get("providers")
+        .and_then(|providers| providers.get("acp"))
+        .and_then(|config| config.get("enabled"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    if !acp_template_enabled && !acp_template_explicit {
+        merged.remove("acp");
+    }
+
     let mut out = Vec::new();
     for (instance_id, (driver, enabled, config, raw)) in merged {
         out.push(ResolvedInstance {
@@ -298,7 +316,7 @@ mod tests {
             "mystery": { "driver": "notAProvider" },
         }));
         let instances = derive_instances(&settings);
-        assert_eq!(instances.len(), BUILT_IN_PROVIDER_KINDS.len());
+        assert_eq!(instances.len(), BUILT_IN_PROVIDER_KINDS.len() - 1);
         let codex = instances
             .iter()
             .find(|instance| instance.instance_id == "codex")
@@ -347,6 +365,35 @@ mod tests {
         assert!(!resolved.is_default);
         let fallback = resolve_instance(&settings, None, Some("codex")).unwrap();
         assert_eq!(fallback.instance_id, "codex");
+    }
+
+    #[test]
+    fn acp_template_is_hidden_until_enabled_or_explicit() {
+        let hidden = derive_instances(&settings_with(json!({})));
+        assert!(!hidden.iter().any(|instance| instance.driver == "acp" && instance.is_default));
+        let explicit = derive_instances(&settings_with(json!({
+            "acp": {"driver": "acp", "config": {"command": "agent-cli"}},
+        })));
+        assert!(explicit.iter().any(|instance| instance.instance_id == "acp"));
+    }
+
+    #[test]
+    fn generic_acp_instances_resolve_with_command_args() {
+        let settings = settings_with(json!({
+            "agent-work": {
+                "driver": "acp",
+                "config": {
+                    "command": "agent-cli",
+                    "args": ["acp", "--verbose"],
+                    "modelConfigId": "model",
+                    "effortConfigId": "thinking"
+                }
+            },
+        }));
+        let instance = resolve_instance(&settings, Some("agent-work"), Some("acp")).unwrap();
+        assert_eq!(instance.driver, "acp");
+        assert_eq!(instance.config["command"], json!("agent-cli"));
+        assert_eq!(instance.config["args"], json!(["acp", "--verbose"]));
     }
 
     #[test]

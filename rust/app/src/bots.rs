@@ -1661,7 +1661,9 @@ pub(crate) fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
                 }
             }
             save_settings(&conn, &current)?;
-            Ok(current)
+            let mut public = current.clone();
+            public.as_object_mut().map(|o| o.remove("proposalCards"));
+            Ok(public)
         }
         "bots.delegate" => delegate(
             payload,

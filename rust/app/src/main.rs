@@ -334,6 +334,10 @@ async fn main() {
                 Err(e) => eprintln!("host identity unreadable: {e}"),
             }
         }
+        let cancelled_secret_requests = secret_requests::resolve_orphaned_secret_requests();
+        if cancelled_secret_requests > 0 {
+            eprintln!("startup recovery: cancelled {cancelled_secret_requests} orphaned secret request(s)");
+        }
         let orphans = orchestration_engine::recover_orphaned_turns();
         if !orphans.is_empty() {
             let crash_resumed = orchestration_engine::resume_orphaned_turns(&orphans);

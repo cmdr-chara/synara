@@ -235,6 +235,63 @@ fn write_secret_file(files_dir: &str, value: &str) -> Result<String, WsErr> {
     Ok(file.to_string_lossy().to_string())
 }
 
+/// Secret requests live in memory while their agent turn waits. A backend
+/// restart therefore strands every durable `secret.requested` row: the user
+/// could otherwise answer a card whose agent no longer exists. Mark those
+/// orphans cancelled once during startup recovery; already-resolved rows are
+/// left untouched, making the recovery replay-safe.
+pub fn resolve_orphaned_secret_requests() -> usize {
+    let Ok(conn) = crate::orchestration_engine::open_state_rw() else {
+        return 0;
+    };
+    let mut stmt = match conn.prepare(
+        "SELECT thread_id, turn_id, payload_json FROM projection_thread_activities          WHERE kind = 'secret.requested'",
+    ) {
+        Ok(stmt) => stmt,
+        Err(_) => return 0,
+    };
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .ok()
+        .map(|rows| rows.flatten().collect::<Vec<_>>())
+        .unwrap_or_default();
+    let mut resolved = 0;
+    for (thread_id, turn_id, payload_json) in rows {
+        let Ok(payload) = serde_json::from_str::<Value>(&payload_json) else {
+            continue;
+        };
+        let Some(request_id) = payload.get("requestId").and_then(Value::as_str) else {
+            continue;
+        };
+        let already: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projection_thread_activities                  WHERE thread_id = ?1 AND kind = 'secret.resolved'                  AND json_extract(payload_json, '$.requestId') = ?2)",
+                rusqlite::params![thread_id, request_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|value| value != 0)
+            .unwrap_or(false);
+        if already {
+            continue;
+        }
+        append_secret_activity(
+            &thread_id,
+            &turn_id,
+            "secret.resolved",
+            "Secret request cancelled",
+            json!({"requestId": request_id, "status": "cancelled"}),
+        );
+        resolved += 1;
+    }
+    resolved
+}
+
 pub fn answer_secret_request(payload: &Value) -> Result<Value, WsErr> {
     let request_id = payload
         .get("requestId")

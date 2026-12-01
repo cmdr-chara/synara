@@ -1638,6 +1638,8 @@ pub struct Native {
     /// True while a thread drag hovers the composer (ring highlight).
     composer_thread_over: bool,
     transcript_scroll: ScrollHandle,
+    sidebar_scroll: ScrollHandle,
+    sidebar_scroll_y: f32,
     editing_message_id: Option<String>,
     pending_revert: Option<(String, i64)>,
     /// Appearance settings (upstream appSettings, persisted under
@@ -3918,6 +3920,8 @@ impl Native {
                 tab_drop_target: None,
                 composer_thread_over: false,
                 transcript_scroll: ScrollHandle::new(),
+                sidebar_scroll: ScrollHandle::new(),
+                sidebar_scroll_y: 0.0,
                 editing_message_id: None,
                 pending_revert: None,
                 appearance_mode: 0,

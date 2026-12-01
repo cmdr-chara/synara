@@ -1661,6 +1661,14 @@ impl Native {
                             this.project_card = None;
                             cx.notify();
                         }
+                    }))
+                    .on_scroll(cx.listener(|this, _ev, _w, cx| {
+                        if this.project_card.is_some() || this.hover_project.is_some() {
+                            this.project_card = None;
+                            this.hover_project = None;
+                            this.project_card_seq += 1;
+                            cx.notify();
+                        }
                     })),
             );
             let projects_arr = arr(self.snapshot.as_ref().unwrap_or(&Value::Null), "projects");

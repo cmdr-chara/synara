@@ -104,6 +104,15 @@ impl Native {
         };
 
         // ---- sidebar ----
+        let sidebar_y = f32::from(self.sidebar_scroll.offset().y);
+        if sidebar_y != self.sidebar_scroll_y {
+            self.sidebar_scroll_y = sidebar_y;
+            if self.project_card.is_some() || self.hover_project.is_some() {
+                self.project_card = None;
+                self.hover_project = None;
+                self.project_card_seq += 1;
+            }
+        }
         let mut sidebar = v_flex()
             .w_full()
             .h_full()
@@ -113,15 +122,10 @@ impl Native {
             // Card interior below the top strip — the first row lands ~4px
             // under the card's top edge like the upstream panel.
             .pt(px(4.))
-            .on_scroll(cx.listener(|this, _ev: &gpui::ScrollEvent, _w, cx| {
-                if this.project_card.is_some() || this.hover_project.is_some() {
-                    this.project_card = None;
-                    this.hover_project = None;
-                    this.project_card_seq += 1;
-                    cx.notify();
-                }
-            }))
-            .overflow_y_scrollbar();
+            .id("workspace-sidebar")
+            .track_scroll(&self.sidebar_scroll)
+            .overflow_y_scroll()
+            .vertical_scrollbar(&self.sidebar_scroll);
         let query = self.search.read(cx).value().to_string().to_lowercase();
         // Header: bold wordmark + chevron (workspace switcher), search +
         // new-thread icon buttons on the right — mirrors the web sidebar.

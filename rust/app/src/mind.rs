@@ -267,12 +267,39 @@ fn effective_weight(
     (peak * (-idle_days(last_accessed, now) / stability).exp()).clamp(0.0, 1.0)
 }
 
+fn invalid_memory_column(index: usize) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(
+        index,
+        rusqlite::types::Type::Text,
+        Box::new(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "invalid Mind memory row",
+        )),
+    )
+}
+
 fn memory_json(row: &rusqlite::Row<'_>, now: &str) -> rusqlite::Result<Value> {
     let kind: String = row.get(2)?;
     let peak: f64 = row.get(3)?;
     let access_count: i64 = row.get(4)?;
     let pinned_i: i64 = row.get(5)?;
+    let created_at: String = row.get(6)?;
     let last_accessed: String = row.get(7)?;
+    if !valid_type(&kind) {
+        return Err(invalid_memory_column(2));
+    }
+    if !peak.is_finite() || !(0.0..=1.0).contains(&peak) {
+        return Err(invalid_memory_column(3));
+    }
+    if access_count < 0 {
+        return Err(invalid_memory_column(4));
+    }
+    if chrono::DateTime::parse_from_rfc3339(&created_at).is_err() {
+        return Err(invalid_memory_column(6));
+    }
+    if chrono::DateTime::parse_from_rfc3339(&last_accessed).is_err() {
+        return Err(invalid_memory_column(7));
+    }
     let pinned = pinned_i != 0;
     let weight = effective_weight(&kind, peak, access_count, pinned, &last_accessed, now);
     let source_thread_id: Option<String> = row.get(9)?;
@@ -302,7 +329,7 @@ fn memory_json(row: &rusqlite::Row<'_>, now: &str) -> rusqlite::Result<Value> {
         "peakWeight": peak,
         "accessCount": access_count,
         "pinned": pinned,
-        "createdAt": row.get::<_, String>(6)?,
+        "createdAt": created_at,
         "lastAccessedAt": last_accessed,
         "provenance": provenance,
     }))
@@ -759,6 +786,19 @@ pub(crate) fn status(project_id: &str) -> Result<Value, WsErr> {
     Ok(result)
 }
 
+fn count_fts_matches(conn: &Connection, query: &str) -> Result<i64, WsErr> {
+    let match_expr = fts_match_expr(query);
+    if !fts_expr_queryable(&match_expr) {
+        return Ok(0);
+    }
+    conn.query_row(
+        "SELECT COUNT(*) FROM mind_memories_fts WHERE mind_memories_fts MATCH ?1",
+        params![match_expr],
+        |row| row.get(0),
+    )
+    .map_err(|e| err(format!("count Mind FTS matches: {e}")))
+}
+
 pub(crate) fn list(
     project_id: Option<&str>,
     query: Option<&str>,
@@ -769,7 +809,7 @@ pub(crate) fn list(
     let limit = limit.clamp(1, 200);
     let query = query.map(str::trim).filter(|q| !q.is_empty());
     let mut rows = if let Some(query) = query {
-        rank_fts_rows(fts_candidates(&conn, project_id, query, 1000, &now)?)
+        rank_fts_rows(fts_candidates(&conn, project_id, query, PROJECT_CAP, &now)?)
     } else {
         let mut sql = format!("SELECT {MEMORY_COLUMNS} FROM mind_memories");
         let mut values: Vec<String> = Vec::new();
@@ -791,8 +831,9 @@ pub(crate) fn list(
         sort_by_weight(&mut rows);
         rows
     };
+    let total = rows.len();
     rows.truncate(limit);
-    Ok(json!({"memories": rows, "total": rows.len()}))
+    Ok(json!({"memories": rows, "total": total}))
 }
 
 pub(crate) fn set_pinned(project_id: &str, memory_id: &str, pinned: bool) -> Result<Value, WsErr> {
@@ -1101,7 +1142,8 @@ pub(crate) fn handle_rpc(tag: &str, payload: &Value) -> Result<Option<Value>, Ws
                 payload.get("limit").and_then(Value::as_u64).unwrap_or(200) as usize,
             )?;
             let count = if project.is_empty() {
-                result.get("total").cloned().unwrap_or(json!(0))
+                let conn = conn()?;
+                json!(conn.query_row("SELECT COUNT(*) FROM mind_memories", [], |r| r.get::<_, i64>(0)).unwrap_or(0))
             } else {
                 let conn = conn()?;
                 json!(conn.query_row("SELECT COUNT(*) FROM mind_memories WHERE project_id=?1", params![project], |r| r.get::<_, i64>(0)).unwrap_or(0))
@@ -1113,12 +1155,21 @@ pub(crate) fn handle_rpc(tag: &str, payload: &Value) -> Result<Option<Value>, Ws
         }
         "mind.search" => {
             let project = str_arg("projectId");
+            let query = str_arg("query").trim().chars().take(200).collect::<String>();
+            if query.is_empty() {
+                return Ok(Some(json!({"memories": [], "count": 0, "cap": PROJECT_CAP})));
+            }
             let mut out = list(
                 if project.is_empty() { None } else { Some(project) },
-                Some(str_arg("query")),
+                Some(&query),
                 payload.get("limit").and_then(Value::as_u64).unwrap_or(200) as usize,
             )?;
-            let count = out.get("total").cloned().unwrap_or(json!(0));
+            let count = if project.is_empty() {
+                let conn = conn()?;
+                json!(count_fts_matches(&conn, &query)?)
+            } else {
+                out.get("total").cloned().unwrap_or(json!(0))
+            };
             out["count"] = count;
             out["cap"] = json!(PROJECT_CAP);
             Ok(Some(out))

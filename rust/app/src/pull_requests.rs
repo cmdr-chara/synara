@@ -330,12 +330,23 @@ pub(crate) fn resolve_repositories(cwd: &str) -> Result<Vec<String>, WsErr> {
         if !seen.insert(name.clone()) || !urls.contains_key(&name) {
             continue;
         }
-        let mut repo = urls.get(&name).and_then(|u| repo_from_remote_url(u));
+        let mut repo = urls
+            .get(&name)
+            .and_then(|u| repo_from_remote_url(u))
+            .or_else(|| {
+                urls.get(&name)
+                    .and_then(|u| crate::gitlab_mrs::repo_from_gitlab_remote(u))
+            });
         if repo.is_none() {
             // Alias expansion: `git remote get-url` resolves insteadOf/shortnames.
             if let Ok(out) = git(cwd, &["remote", "get-url", &name]) {
                 if out.status.success() {
-                    repo = repo_from_remote_url(&String::from_utf8_lossy(&out.stdout));
+                    repo = repo_from_remote_url(&String::from_utf8_lossy(&out.stdout))
+                        .or_else(|| {
+                            crate::gitlab_mrs::repo_from_gitlab_remote(&String::from_utf8_lossy(
+                                &out.stdout,
+                            ))
+                        });
                 }
             }
         }
@@ -803,8 +814,20 @@ fn read_merge_caps(repo: &str, cwd: &str) -> Result<Value, WsErr> {
 
 fn detail(payload: &Value) -> Result<Value, WsErr> {
     let project = find_project(&str_field(payload, "projectId")?)?;
-    let repo = validate_project_repository(&project, &str_field(payload, "repository")?)?;
+    let repo_raw = str_field(payload, "repository")?;
     let number = int_field(payload, "number")?;
+    // GitLab-encoded repos (host/group/.../name, 3+ segments) dispatch to the
+    // glab-backed implementation; everything else stays on the gh path.
+    if crate::gitlab_mrs::is_gitlab_repo(&repo_raw) {
+        return crate::gitlab_mrs::detail(
+            &repo_raw,
+            number,
+            &project.workspace_root,
+            &project.id,
+            &project.title,
+        );
+    }
+    let repo = validate_project_repository(&project, &repo_raw)?;
     let cwd = project.workspace_root.clone();
     let pr_view = |fields: &str| {
         gh_json_v(
@@ -1019,8 +1042,12 @@ fn local_pr_diff(repo: &str, number: i64, cwd: &str) -> Result<String, WsErr> {
 
 fn diff(payload: &Value) -> Result<Value, WsErr> {
     let project = find_project(&str_field(payload, "projectId")?)?;
-    let repo = validate_project_repository(&project, &str_field(payload, "repository")?)?;
+    let repo_raw = str_field(payload, "repository")?;
     let number = int_field(payload, "number")?;
+    if crate::gitlab_mrs::is_gitlab_repo(&repo_raw) {
+        return crate::gitlab_mrs::diff(&repo_raw, number, &project.workspace_root);
+    }
+    let repo = validate_project_repository(&project, &repo_raw)?;
     let cwd = project.workspace_root.clone();
     let args = [
         "pr".into(),
@@ -1167,9 +1194,27 @@ fn refresh_reopened_link(thread_id: &str, repo: &str, number: i64) {
 
 fn action(payload: &Value) -> Result<Value, WsErr> {
     let project = find_project(&str_field(payload, "projectId")?)?;
-    let repo = validate_project_repository(&project, &str_field(payload, "repository")?)?;
+    let repo_raw = str_field(payload, "repository")?;
     let number = int_field(payload, "number")?;
     let action_kind = str_field(payload, "action")?;
+    // GitLab merge requests support the merge action only (squash maps to
+    // GitLab's native squash-on-merge); close/reopen/edit stay GitHub-only.
+    if crate::gitlab_mrs::is_gitlab_repo(&repo_raw) {
+        if action_kind == "merge" {
+            let squash = opt_str(get(payload, "mergeMethod")).as_deref() == Some("squash");
+            return crate::gitlab_mrs::merge(&repo_raw, number, squash, &project.workspace_root)
+                .map(|_| json!({
+                    "projectId": project.id,
+                    "repository": repo_raw,
+                    "number": number,
+                    "action": "merge",
+                }));
+        }
+        return Err(err(format!(
+            "action {action_kind} is not available for GitLab merge requests"
+        )));
+    }
+    let repo = validate_project_repository(&project, &repo_raw)?;
     let cwd = project.workspace_root.clone();
     let mut merge_outcome: Option<String> = None;
     match action_kind.as_str() {
@@ -1234,9 +1279,18 @@ fn action(payload: &Value) -> Result<Value, WsErr> {
 
 fn comment(payload: &Value) -> Result<Value, WsErr> {
     let project = find_project(&str_field(payload, "projectId")?)?;
-    let repo = validate_project_repository(&project, &str_field(payload, "repository")?)?;
+    let repo_raw = str_field(payload, "repository")?;
     let number = int_field(payload, "number")?;
     let body = str_field(payload, "body")?;
+    if crate::gitlab_mrs::is_gitlab_repo(&repo_raw) {
+        return crate::gitlab_mrs::comment(&repo_raw, number, &body, &project.workspace_root)
+            .map(|_| json!({
+                "projectId": project.id,
+                "repository": repo_raw,
+                "number": number,
+            }));
+    }
+    let repo = validate_project_repository(&project, &repo_raw)?;
     if body.chars().count() > 65536 {
         return Err(err("body exceeds GitHub's 65536 character limit"));
     }

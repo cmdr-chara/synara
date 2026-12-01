@@ -1541,6 +1541,35 @@ fn suggest(payload: &Value) -> Result<Value, WsErr> {
     Ok(json!({"drafts":drafts,"found":found,"message":message}))
 }
 
+pub(crate) fn note_control(caller_thread: &str, target_thread: &str, action: &str) {
+    if caller_thread == target_thread { return }
+    let Ok(conn) = conn() else { return };
+    let Ok(bot) = caller_bot(caller_thread) else { return };
+    let bot_id = bot.get("id").and_then(Value::as_str).unwrap_or("");
+    let owned_project: Option<String> = conn.query_row(
+        "SELECT project_id FROM project_agent_work_items WHERE worker_thread_id=?1 ORDER BY sequence DESC LIMIT 1",
+        [target_thread], |r| r.get(0),
+    ).ok();
+    if owned_project.as_deref() == Some(bot_id) { return }
+    let bot_name = bot.get("name").and_then(Value::as_str).unwrap_or("A bot");
+    let stamp = now();
+    let next_seq: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(sequence),0)+1 FROM projection_thread_activities WHERE thread_id=?1",
+        [target_thread], |r| r.get(0),
+    ).unwrap_or(1);
+    let _ = conn.execute(
+        "INSERT OR REPLACE INTO projection_thread_activities (activity_id,thread_id,turn_id,tone,kind,summary,payload_json,created_at,sequence) VALUES (?1,?2,NULL,'info','synbot.control',?3,?4,?5,?6)",
+        params![
+            format!("synbot:control:{bot_id}:{target_thread}:{}",uuid_v4()),
+            target_thread,
+            format!("From {bot_name}"),
+            json!({"botId":bot_id,"botName":bot_name,"action":action,"createdAt":stamp}).to_string(),
+            stamp,
+            next_seq,
+        ],
+    );
+}
+
 pub(crate) fn full_control_for(caller_thread: &str, target_thread: &str) -> bool {
     if caller_thread == target_thread { return false }
     let Ok(conn) = conn() else { return false };

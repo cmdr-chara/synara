@@ -2745,6 +2745,7 @@ fn send_message_tool(args: &Value, caller_thread: Option<&str>) -> Result<Value,
             "attachments": [],
         },
     }))?;
+    if let Some(caller) = caller_thread { crate::bots::note_control(caller, &thread_id, "message"); }
     Ok(json!({"threadId": thread_id, "mode": mode, "sent": true}))
 }
 
@@ -2776,6 +2777,7 @@ fn interrupt_thread_tool(args: &Value, caller_thread: Option<&str>) -> Result<Va
         "threadId": thread_id,
         "createdAt": crate::todo::iso_now_ms(),
     }))?;
+    if let Some(caller) = caller_thread { crate::bots::note_control(caller, &thread_id, "interrupt"); }
     Ok(json!({"threadId": thread_id, "interruptRequested": true, "hadActiveTurn": active_turn.is_some(), "activeTurnId": active_turn}))
 }
 

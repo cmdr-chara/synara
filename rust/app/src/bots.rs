@@ -241,8 +241,42 @@ fn prepare_workspace(path: &str) -> Result<(), WsErr> {
     Ok(())
 }
 
+fn provider_binary_available(provider: &str) -> bool {
+    let settings = crate::server_settings::current();
+    let pcfg = &settings["providers"][provider];
+    if pcfg.is_object() && pcfg["enabled"].as_bool() == Some(false) {
+        return false;
+    }
+    let fallback = match provider {
+        "claudeAgent" => "claude",
+        other => other,
+    };
+    let binary = pcfg["binaryPath"].as_str().unwrap_or(fallback).to_string();
+    if binary.contains('/') {
+        std::path::Path::new(&binary).exists()
+    } else {
+        std::env::var_os("PATH")
+            .map(|paths| std::env::split_paths(&paths).any(|p| p.join(&binary).exists()))
+            .unwrap_or(false)
+    }
+}
+
 fn default_model_selection() -> Value {
-    json!({"provider":"codex","model":"gpt-6.2-codex","options":{}})
+    // Strong local providers first, then the CLIs this port already runs.
+    // The fallback stays Codex so the validation error names the missing tool.
+    for (provider, model) in [
+        ("codex", "gpt-6.2-sol"),
+        ("claudeAgent", "claude-opus-5-5"),
+        ("commandcode", "gpt-5.2-codex"),
+        ("opencode", "opencode"),
+        ("pi", "pi"),
+        ("devin", "auto"),
+    ] {
+        if provider_binary_available(provider) {
+            return json!({"provider":provider,"model":model,"options":{}});
+        }
+    }
+    json!({"provider":"codex","model":"gpt-6.2-sol","options":{}})
 }
 
 fn validate_model_binary(model: &Value) -> Result<(), WsErr> {
@@ -265,7 +299,8 @@ fn validate_model_binary(model: &Value) -> Result<(), WsErr> {
     if pcfg.is_object() && pcfg["enabled"].as_bool() == Some(false) {
         return Err(err(format!("{display} is disabled in Settings > Providers.")));
     }
-    let binary = pcfg["binaryPath"].as_str().unwrap_or(provider).to_string();
+    let fallback_binary = if provider == "claudeAgent" { "claude" } else { provider };
+    let binary = pcfg["binaryPath"].as_str().unwrap_or(fallback_binary).to_string();
     let on_path = if binary.contains('/') {
         std::path::Path::new(&binary).exists()
     } else {

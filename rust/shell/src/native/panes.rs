@@ -1149,6 +1149,14 @@ impl Native {
                 let sidechat = self.setting_str("sidechatExpiry", "1h");
                 let title_words = self.setting_str("threadTitleMaxWords", "6");
                 let voice_enter = self.setting_str("voiceEnterBehavior", "stop");
+                let transcript_detail = {
+                    let configured = self.setting_str("transcriptDetail", "standard");
+                    if configured == "standard" && !self.setting_bool("collapseFinishedTurns", true) {
+                        "full".to_string()
+                    } else {
+                        configured
+                    }
+                };
                 let diff_mode = self.setting_str("diffRenderMode", "split");
                 let link_target = self.setting_str("githubLinkOpenTarget", "app");
                 let link_label = match link_target.as_str() {
@@ -1221,9 +1229,10 @@ impl Native {
                         sw(cx, "formatAgentFiles", false),
                     ))
                     .child(divider())
-                    .child(srow(&crate::i18n::t("settings:foldFinishedTurns"),
-                        "Hide a finished turn's tool calls and intermediate messages behind a single \"Worked for…\" line. A turn stays open while it runs or while its background subagents are still working. Turn this off to keep every step visible.",
-                        sw(cx, "collapseFinishedTurns", true),
+                    .child(srow(
+                        "Transcript detail",
+                        "Choose how much agent work appears between messages: only actionable items, the standard collapsed work log, or every step expanded.",
+                        Self::setting_seg(cx, "transcriptDetail", &[("messages", "Messages"), ("standard", "Standard"), ("full", "Full")], &transcript_detail, &theme),
                     ))
                     .child(divider())
                     .child(srow(&crate::i18n::t("settings:moveSentMessagesToTop"),

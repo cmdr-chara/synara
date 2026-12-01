@@ -1696,9 +1696,31 @@ impl Native {
 
         // Activities grouped in a collapsible tool-call card (web parity):
         // a single activity stays a plain row; several collapse into a card.
+        fn actionable_activity(a: &Value) -> bool {
+            let kind = str_at(a, "kind").to_ascii_lowercase();
+            let payload = get(a, "payload");
+            str_at(a, "tone") == "error"
+                || kind.contains("approval")
+                || kind.contains("user-input")
+                || kind.contains("proposed-plan")
+                || kind.contains("connector")
+                || kind.contains("automation")
+                || kind.contains("computer")
+                || !get(payload, "turnFailure").is_null()
+        }
+        let transcript_detail = {
+            let configured = self.setting_str("transcriptDetail", "standard");
+            if configured == "standard" && !self.setting_bool("collapseFinishedTurns", true) {
+                "full".to_string()
+            } else {
+                configured
+            }
+        };
         let activities: Vec<Value> = arr(thread_v, "activities")
             .iter()
             .filter(|a| !str_at(a, "kind").is_empty() || !str_at(a, "summary").is_empty())
+            .filter(|a| str_at(a, "kind") != "turn.started" && str_at(a, "kind") != "turn.completed")
+            .filter(|a| transcript_detail != "messages" || actionable_activity(a))
             .cloned()
             .collect();
         // Background tasks owned by this transcript (upstream workLog fold).
@@ -1788,8 +1810,11 @@ impl Native {
                 })
         };
         let open_acts = self.activity_open.clone();
+        let detail_level = transcript_detail.clone();
         let activity_row = |a: &Value| {
             let kind = str_at(a, "kind");
+            let payload_for_kind = get(a, "payload");
+            let reasoning_row = str_at(payload_for_kind, "itemType") == "reasoning";
             let summary = str_at(a, "summary");
             let color = match str_at(a, "tone") {
                 "error" => theme.danger,
@@ -1797,7 +1822,9 @@ impl Native {
             };
             // Upstream work rows render the activity summary only (the kind
             // is an internal discriminator, never user-facing).
-            let label = if summary.is_empty() {
+            let label = if reasoning_row {
+                "Thinking".to_string()
+            } else if summary.is_empty() {
                 kind.to_string()
             } else {
                 summary.to_string()
@@ -1819,25 +1846,36 @@ impl Native {
                         .text_color(color)
                         .child(crate::i18n::t_text(label)),
                 );
-            if !detail.is_empty() {
+            if !detail.is_empty() && !reasoning_row {
                 row = row.child(
                     div()
                         .text_xs()
                         .text_color(theme.muted_foreground)
                         .overflow_hidden()
                         .whitespace_nowrap()
-                        .child(detail),
+                        .child(detail.clone()),
                 );
             }
             // Click-to-expand detail: payload locations, content text, and
             // status — the native counterpart of upstream's per-entry detail
             // surface, rendered inline.
             let aid = str_at(a, "id").to_string();
-            if !open_acts.iter().any(|x| x == &aid) {
+            let payload = get(a, "payload");
+            let reasoning_live = str_at(payload, "status") == "inProgress";
+            let detail_open = open_acts.iter().any(|x| x == &aid)
+                || (reasoning_row && (reasoning_live || detail_level == "full"));
+            if !detail_open {
                 return v_flex().w_full().child(row).into_any_element();
             }
-            let payload = get(a, "payload");
             let mut det = v_flex().w_full().gap(px(2.)).psd(px(16.)).py(px(2.));
+            if reasoning_row && !detail.is_empty() {
+                det = det.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(detail.clone()),
+                );
+            }
             let status = str_at(payload, "status");
             let stext = str_at(a, "status");
             let status_line = if !status.is_empty() { status } else { stext };
@@ -1890,7 +1928,8 @@ impl Native {
         let mut segments: Vec<Vec<Value>> = Vec::new();
         let mut run: Vec<Value> = Vec::new();
         for a in activities {
-            if ui_exchanges.contains_key(str_at(&a, "id")) {
+            let reasoning_boundary = str_at(get(&a, "payload"), "itemType") == "reasoning";
+            if ui_exchanges.contains_key(str_at(&a, "id")) || reasoning_boundary {
                 if !run.is_empty() {
                     segments.push(std::mem::take(&mut run));
                 }
@@ -2013,7 +2052,7 @@ impl Native {
                 // works, whatever the disclosure toggle says; it falls back
                 // to the toggle once the run settles.
                 let is_live_card = working && seen_cards + 1 == n_plain_cards;
-                let expanded = self.tools_expanded || is_live_card;
+                let expanded = self.tools_expanded || is_live_card || transcript_detail == "full";
                 let n_failed = seg.iter().filter(|a| str_at(a, "tone") == "error").count();
                 let mut summary = tool_group_verb_summary(seg);
                 if n_failed > 0 {

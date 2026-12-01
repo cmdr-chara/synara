@@ -583,6 +583,9 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
 
         let mut reader = BufReader::new(stdout);
         let mut saw_assistant = false;
+        let mut reasoning_buf = String::new();
+        let mut reasoning_open = false;
+        let mut reasoning_segment = 0usize;
         let mut provider_session = stored_session.clone();
         let mut final_subtype = String::new();
         let mut final_error = String::new();
@@ -623,7 +626,77 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                     }
                 }
                 match event_type {
+                    "thinking_start" => {
+                        if reasoning_open && !reasoning_buf.is_empty() {
+                            if let Ok(c) = open_state_rw() {
+                                let item_id = format!("commandcode-reasoning-{reasoning_segment}");
+                                let _ = crate::acp_runner::upsert_reasoning_activity(
+                                    &c,
+                                    thread_id,
+                                    &turn_id,
+                                    &item_id,
+                                    &reasoning_buf,
+                                    "completed",
+                                );
+                            }
+                        }
+                        reasoning_segment += 1;
+                        reasoning_buf.clear();
+                        reasoning_open = true;
+                    }
+                    "thinking_delta" => {
+                        if let Some(delta) = event.get("delta").and_then(Value::as_str) {
+                            reasoning_buf.push_str(delta);
+                        }
+                        if reasoning_open && !reasoning_buf.is_empty() {
+                            if let Ok(c) = open_state_rw() {
+                                let item_id = format!("commandcode-reasoning-{reasoning_segment}");
+                                let _ = crate::acp_runner::upsert_reasoning_activity(
+                                    &c,
+                                    thread_id,
+                                    &turn_id,
+                                    &item_id,
+                                    &reasoning_buf,
+                                    "inProgress",
+                                );
+                            }
+                        }
+                    }
+                    "thinking_end" => {
+                        let final_text = event.get("text").and_then(Value::as_str).unwrap_or("");
+                        if !final_text.is_empty() {
+                            reasoning_buf = final_text.to_string();
+                        }
+                        if reasoning_open && !reasoning_buf.is_empty() {
+                            if let Ok(c) = open_state_rw() {
+                                let item_id = format!("commandcode-reasoning-{reasoning_segment}");
+                                let _ = crate::acp_runner::upsert_reasoning_activity(
+                                    &c,
+                                    thread_id,
+                                    &turn_id,
+                                    &item_id,
+                                    &reasoning_buf,
+                                    "completed",
+                                );
+                            }
+                        }
+                        reasoning_open = false;
+                    }
                     "text_delta" => {
+                        if reasoning_open && !reasoning_buf.is_empty() {
+                            if let Ok(c) = open_state_rw() {
+                                let item_id = format!("commandcode-reasoning-{reasoning_segment}");
+                                let _ = crate::acp_runner::upsert_reasoning_activity(
+                                    &c,
+                                    thread_id,
+                                    &turn_id,
+                                    &item_id,
+                                    &reasoning_buf,
+                                    "completed",
+                                );
+                            }
+                            reasoning_open = false;
+                        }
                         if let Some(delta) = event.get("delta").and_then(Value::as_str) {
                             if !delta.is_empty() {
                                 saw_assistant = true;
@@ -746,6 +819,19 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
             }
         }
 
+        if reasoning_open && !reasoning_buf.is_empty() {
+            if let Ok(c) = open_state_rw() {
+                let item_id = format!("commandcode-reasoning-{reasoning_segment}");
+                let _ = crate::acp_runner::upsert_reasoning_activity(
+                    &c,
+                    thread_id,
+                    &turn_id,
+                    &item_id,
+                    &reasoning_buf,
+                    "completed",
+                );
+            }
+        }
         let status = child
             .lock()
             .map_err(|_| err("commandcode child lock"))?

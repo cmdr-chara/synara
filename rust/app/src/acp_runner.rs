@@ -329,8 +329,9 @@ pub(crate) fn append_assistant_text(
     Ok(())
 }
 
-pub(crate) fn append_activity(
+pub(crate) fn upsert_activity(
     conn: &Connection,
+    activity_id: &str,
     thread_id: &str,
     turn_id: &str,
     tone: &str,
@@ -339,15 +340,25 @@ pub(crate) fn append_activity(
     payload: &Value,
 ) -> Result<(), WsErr> {
     let now = iso_now_ms();
-    let next_seq: i64 = conn
+    let existing: Option<(i64, String)> = conn
         .query_row(
+            "SELECT sequence, created_at FROM projection_thread_activities WHERE activity_id = ?1",
+            params![activity_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .ok();
+    let next_seq = existing.as_ref().map(|(sequence, _)| *sequence).unwrap_or_else(|| {
+        conn.query_row(
             "SELECT COALESCE(MAX(sequence), 0) + 1 FROM projection_thread_activities \
              WHERE thread_id = ?1",
             params![thread_id],
             |r| r.get(0),
         )
-        .unwrap_or(1);
-    let activity_id = uuid_v4();
+        .unwrap_or(1)
+    });
+    let created_at = existing
+        .map(|(_, created)| created)
+        .unwrap_or_else(|| now.clone());
     conn.execute(
         "INSERT OR REPLACE INTO projection_thread_activities \
          (activity_id, thread_id, turn_id, tone, kind, summary, payload_json, created_at, sequence) \
@@ -360,7 +371,7 @@ pub(crate) fn append_activity(
             kind,
             summary,
             payload.to_string(),
-            now,
+            created_at,
             next_seq
         ],
     )
@@ -380,11 +391,70 @@ pub(crate) fn append_activity(
                 "payload": payload,
                 "turnId": turn_id,
                 "sequence": next_seq,
-                "createdAt": now,
+                "createdAt": created_at,
             }
         }),
     )?;
     Ok(())
+}
+
+pub(crate) fn append_activity(
+    conn: &Connection,
+    thread_id: &str,
+    turn_id: &str,
+    tone: &str,
+    kind: &str,
+    summary: &str,
+    payload: &Value,
+) -> Result<(), WsErr> {
+    upsert_activity(
+        conn,
+        &uuid_v4(),
+        thread_id,
+        turn_id,
+        tone,
+        kind,
+        summary,
+        payload,
+    )
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max_chars).collect();
+    out.push('…');
+    out
+}
+
+/// Stable reasoning row shared by providers that stream thought deltas. The
+/// activity id is deterministic for one provider reasoning item, so updates
+/// rewrite one row instead of appending hundreds of fragments.
+pub(crate) fn upsert_reasoning_activity(
+    conn: &Connection,
+    thread_id: &str,
+    turn_id: &str,
+    item_id: &str,
+    detail: &str,
+    status: &str,
+) -> Result<(), WsErr> {
+    let cap = if status == "inProgress" { 4_000 } else { 24_000 };
+    upsert_activity(
+        conn,
+        &format!("reasoning-{thread_id}-{turn_id}-{item_id}"),
+        thread_id,
+        turn_id,
+        "info",
+        "task.progress",
+        "Reasoning trace",
+        &json!({
+            "itemType": "reasoning",
+            "status": status,
+            "detail": truncate_chars(detail, cap),
+            "data": {"toolCallId": item_id},
+        }),
+    )
 }
 
 /// Stop a running turn for the thread: send `session/cancel`, so the session
@@ -3966,6 +4036,9 @@ fn run_turn(
         )?;
 
         let mut text_buf = String::new();
+        let mut reasoning_buf = String::new();
+        let mut reasoning_segment = 0usize;
+        let mut reasoning_open = false;
         let mut last_flush = std::time::Instant::now();
         let tid = thread_id.to_string();
         let amsg = assistant_msg_id.clone();
@@ -4003,8 +4076,47 @@ fn run_turn(
                     .unwrap_or("");
                 match kind {
                     "agent_message_chunk" => {
+                        if reasoning_open && !reasoning_buf.is_empty() {
+                            if let Ok(c) = open_state_rw() {
+                                let item_id = format!("acp-reasoning-{reasoning_segment}");
+                                let _ = upsert_reasoning_activity(
+                                    &c,
+                                    &tid,
+                                    &t_id,
+                                    &item_id,
+                                    &reasoning_buf,
+                                    "completed",
+                                );
+                            }
+                            reasoning_open = false;
+                        }
                         if let Some(t) = update.pointer("/content/text").and_then(Value::as_str) {
                             text_buf.push_str(t);
+                        }
+                    }
+                    "agent_thought_chunk" => {
+                        if !reasoning_open {
+                            reasoning_segment += 1;
+                            reasoning_buf.clear();
+                            reasoning_open = true;
+                        }
+                        if let Some(t) = update.pointer("/content/text").and_then(Value::as_str) {
+                            reasoning_buf.push_str(t);
+                        }
+                        if !reasoning_buf.is_empty() {
+                            if let Ok(c) = open_state_rw() {
+                                let item_id = format!("acp-reasoning-{reasoning_segment}");
+                                if let Err(e) = upsert_reasoning_activity(
+                                    &c,
+                                    &tid,
+                                    &t_id,
+                                    &item_id,
+                                    &reasoning_buf,
+                                    "inProgress",
+                                ) {
+                                    eprintln!("acp_runner: reasoning activity failed: {}", e.0);
+                                }
+                            }
                         }
                     }
                     "tool_call" => {
@@ -4188,6 +4300,19 @@ fn run_turn(
                 }
             },
         )?;
+        if reasoning_open && !reasoning_buf.is_empty() {
+            if let Ok(c) = open_state_rw() {
+                let item_id = format!("acp-reasoning-{reasoning_segment}");
+                let _ = upsert_reasoning_activity(
+                    &c,
+                    &tid,
+                    &t_id,
+                    &item_id,
+                    &reasoning_buf,
+                    "completed",
+                );
+            }
+        }
         if let Ok(c) = open_state_rw() {
             if !text_buf.is_empty() {
                 if let Err(e) = append_assistant_text(&c, &tid, &amsg, &t_id, &text_buf, true) {

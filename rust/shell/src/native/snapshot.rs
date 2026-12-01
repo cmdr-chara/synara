@@ -2342,6 +2342,8 @@ fn economy_bot_model(provider: String, model: String) -> (String, String) {
         let mascot_shape = self.bot_mascot_shape.clone();
         let mascot_color = self.bot_mascot_color.clone();
         let scope_paths: Vec<String> = self.bot_paths_input.read(cx).value().split(',').map(str::trim).filter(|path| !path.is_empty()).map(str::to_string).collect();
+        let scope_project_ids: Vec<String> = self.bot_projects_input.read(cx).value().split(',').map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect();
+        let scope_projects = if scope_project_ids.is_empty() { json!("all") } else { json!(scope_project_ids) };
         let task_provider = self.bot_task_provider_input.read(cx).value().trim().to_string();
         let task_model = self.bot_task_model_input.read(cx).value().trim().to_string();
         if task_provider.is_empty() != task_model.is_empty() {
@@ -2388,7 +2390,7 @@ fn economy_bot_model(provider: String, model: String) -> (String, String) {
                             "role": role,
                             "instructions": instructions,
                             "mascot": {"shape":mascot_shape,"color":mascot_color},
-                            "scope": {"projects":"all","paths":scope_paths},
+                            "scope": {"projects":scope_projects,"paths":scope_paths},
                             "modelSelection": {"provider":provider,"model":model,"options":{}},
                             "autonomy": autonomy,
                             "taskModelSelection": task_model_selection,
@@ -2484,6 +2486,8 @@ fn economy_bot_model(provider: String, model: String) -> (String, String) {
         let mascot_shape = self.bot_mascot_shape.clone();
         let mascot_color = self.bot_mascot_color.clone();
         let scope_paths: Vec<String> = self.bot_paths_input.read(cx).value().split(',').map(str::trim).filter(|path| !path.is_empty()).map(str::to_string).collect();
+        let scope_project_ids: Vec<String> = self.bot_projects_input.read(cx).value().split(',').map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect();
+        let scope_projects = if scope_project_ids.is_empty() { json!("all") } else { json!(scope_project_ids) };
         let task_provider = self.bot_task_provider_input.read(cx).value().trim().to_string();
         let task_model = self.bot_task_model_input.read(cx).value().trim().to_string();
         if task_provider.is_empty() != task_model.is_empty() {
@@ -2515,7 +2519,7 @@ fn economy_bot_model(provider: String, model: String) -> (String, String) {
                     let Some(c) = ensure_client(&cell) else { return Value::Null };
                     c.call(
                         "bots.update",
-                        json!({"id":id,"expectedRevision":revision,"role":role,"instructions":instructions,"autonomy":autonomy,"mascot":{"shape":mascot_shape,"color":mascot_color},"scope":{"projects":"all","paths":scope_paths},"taskModelSelection":task_model_selection,"pinnedSkills":pinned_skills}),
+                        json!({"id":id,"expectedRevision":revision,"role":role,"instructions":instructions,"autonomy":autonomy,"mascot":{"shape":mascot_shape,"color":mascot_color},"scope":{"projects":scope_projects,"paths":scope_paths},"taskModelSelection":task_model_selection,"pinnedSkills":pinned_skills}),
                     )
                     .unwrap_or(Value::Null)
                 })

@@ -58,6 +58,7 @@ impl Native {
         self.bot_role_input.update(cx, |s, cx| s.set_value("", window, cx));
         self.bot_instructions_input.update(cx, |s, cx| s.set_value("", window, cx));
         self.bot_paths_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.bot_projects_input.update(cx, |s, cx| s.set_value("", window, cx));
         self.bot_task_provider_input.update(cx, |s, cx| s.set_value("", window, cx));
         self.bot_task_model_input.update(cx, |s, cx| s.set_value("", window, cx));
         self.bot_skills_input.update(cx, |s, cx| s.set_value("", window, cx));

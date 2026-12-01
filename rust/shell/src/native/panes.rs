@@ -7483,6 +7483,7 @@ impl Native {
                 let mascot_shape = str_at(get(bot, "mascot"), "shape").to_string();
                 let mascot_color = str_at(get(bot, "mascot"), "color").to_string();
                 let scope_paths = arr(get(bot, "scope"), "paths").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+                let scope_projects = arr(get(bot, "scope"), "projects").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
                 let task_provider = str_at(get(bot, "taskModelSelection"), "provider").to_string();
                 let task_model = str_at(get(bot, "taskModelSelection"), "model").to_string();
                 let pinned_skills = arr(bot, "pinnedSkills").iter().filter_map(|skill| {
@@ -7591,6 +7592,7 @@ impl Native {
                                     this.bot_role_input.update(cx, |s, cx| s.set_value(role.clone(), w, cx));
                                     this.bot_instructions_input.update(cx, |s, cx| s.set_value(instructions.clone(), w, cx));
                                     this.bot_paths_input.update(cx, |s, cx| s.set_value(scope_paths.clone(), w, cx));
+                                    this.bot_projects_input.update(cx, |s, cx| s.set_value(scope_projects.clone(), w, cx));
                                     this.bot_task_provider_input.update(cx, |s, cx| s.set_value(task_provider.clone(), w, cx));
                                     this.bot_task_model_input.update(cx, |s, cx| s.set_value(task_model.clone(), w, cx));
                                     this.bot_skills_input.update(cx, |s, cx| s.set_value(pinned_skills.clone(), w, cx));
@@ -7868,6 +7870,7 @@ impl Native {
                         this.bot_role_input.update(cx, |s, cx| s.set_value("", w, cx));
                         this.bot_instructions_input.update(cx, |s, cx| s.set_value("", w, cx));
                         this.bot_paths_input.update(cx, |s, cx| s.set_value("", w, cx));
+                        this.bot_projects_input.update(cx, |s, cx| s.set_value("", w, cx));
                         this.bot_task_provider_input.update(cx, |s, cx| s.set_value("", w, cx));
                         this.bot_task_model_input.update(cx, |s, cx| s.set_value("", w, cx));
                         this.bot_skills_input.update(cx, |s, cx| s.set_value("", w, cx));
@@ -7935,6 +7938,7 @@ impl Native {
                         .child(Input::new(&self.bot_role_input).appearance(false))
                         .child(Input::new(&self.bot_instructions_input).appearance(false))
                         .child(Input::new(&self.bot_paths_input).appearance(false))
+                        .child(Input::new(&self.bot_projects_input).appearance(false))
                         .child(Input::new(&self.bot_task_provider_input).appearance(false))
                         .child(Input::new(&self.bot_task_model_input).appearance(false))
                         .child(Input::new(&self.bot_skills_input).appearance(false))

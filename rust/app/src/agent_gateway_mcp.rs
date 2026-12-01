@@ -2106,14 +2106,14 @@ mod tests {
 
     #[test]
     fn fallback_is_advertised_only_to_antigravity() {
-        let base = advertised_tool_definitions("codex");
+        let base = advertised_tool_definitions("codex", None);
         assert!(!base.iter().any(|definition| {
             definition
                 .get("name")
                 .and_then(Value::as_str)
                 .is_some_and(is_tool_fallback_name)
         }));
-        let agy = advertised_tool_definitions("antigravity");
+        let agy = advertised_tool_definitions("antigravity", None);
         assert_eq!(agy.len(), base.len() + 2);
         assert!(agy.iter().any(|definition| {
             definition.get("name").and_then(Value::as_str) == Some(FIND_TOOLS_TOOL_NAME)

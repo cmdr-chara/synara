@@ -368,6 +368,21 @@ pub(crate) fn synara_tool_definitions() -> Vec<Value> {
             schema(json!({}), &[]),
         ),
         def(
+            "synara_bot_create",
+            "Create a new SynBot bot after the user explicitly approves it. confirmed must be true; otherwise ask the user first. Use the current chat's model unless the user asked for another one.",
+            schema(
+                json!({
+                    "name": {"type":"string","maxLength":80},
+                    "role": {"type":"string","maxLength":120},
+                    "instructions": {"type":"string","maxLength":16000},
+                    "projectIds": {"type":"array","items":{"type":"string"}},
+                    "paths": {"type":"array","items":{"type":"string"}},
+                    "confirmed": {"type":"boolean"},
+                }),
+                &["name","role","confirmed"],
+            ),
+        ),
+        def(
             "synara_bot_delegate",
             "Hand work to another bot. It receives your brief in its own bot chat and Synara reports the result back automatically; do not poll. Reuse requestId when retrying.",
             schema(
@@ -403,6 +418,16 @@ pub(crate) fn synara_tool_definitions() -> Vec<Value> {
             "synara_bot_suggest",
             "Suggest 1-3 useful bots for a project without making a model call.",
             schema(json!({"projectId":{"type":"string"}}), &["projectId"]),
+        ),
+        def(
+            "synara_bot_add_project",
+            "Add a project to this bot's scope so future matching work can be delegated to it. Use a projectId from synara_list_threads or project tools.",
+            schema(
+                json!({
+                    "projectId": {"type":"string"},
+                }),
+                &["projectId"],
+            ),
         ),
         def(
             "synara_bot_add_project",
@@ -4512,7 +4537,7 @@ pub(crate) fn call_synara_tool(
         "synara_hub_list_work" => hub_list_work(caller_thread),
         "synara_hub_update_progress" => hub_update_progress(args, caller_thread),
         "synara_hub_cancel_work" => hub_cancel_work(args),
-        "synara_bots_list" | "synara_bot_delegate" | "synara_bot_delegations" | "synara_bot_propose" | "synara_bot_suggest" | "synara_bot_add_project" => crate::bots::tool_call(name, args, caller_thread, None),
+        "synara_bots_list" | "synara_bot_delegate" | "synara_bot_delegations" | "synara_bot_create" | "synara_bot_propose" | "synara_bot_suggest" | "synara_bot_add_project" => crate::bots::tool_call(name, args, caller_thread, None),
         "synara_create_thread" => create_thread_tool(args, caller_thread),
         "synara_send_message" => send_message_tool(args, caller_thread),
         "synara_interrupt_thread" => interrupt_thread_tool(args),

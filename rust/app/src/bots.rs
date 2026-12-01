@@ -542,6 +542,58 @@ fn delegate(payload: &Value, caller_thread: Option<&str>, caller_turn: Option<&s
     ).map_err(|e| err(format!("load delegation: {e}")))
 }
 
+fn create_bot_from_tool(args: &Value, caller_thread: &str) -> Result<Value, WsErr> {
+    if args.get("confirmed").and_then(Value::as_bool) != Some(true) {
+        return Err(err("Ask the user to approve the new bot first, then retry with confirmed=true."));
+    }
+    let caller = caller_bot(caller_thread)?;
+    let mut payload = args.clone();
+    if payload.get("modelSelection").is_none() {
+        payload["modelSelection"] = caller.get("modelSelection").cloned().unwrap_or_else(default_model_selection);
+    }
+    let project_ids = args.get("projectIds").cloned().unwrap_or(json!([]));
+    let paths = args.get("paths").cloned().unwrap_or(json!([]));
+    payload["scope"] = json!({"projects":project_ids,"paths":paths});
+    create_bot_record(&payload, "bot")
+}
+
+fn add_project_to_caller_scope(args: &Value, caller_thread: &str) -> Result<Value, WsErr> {
+    let project_id = args.get("projectId").and_then(Value::as_str).unwrap_or("").trim();
+    if project_id.is_empty() {
+        return Err(err("Missing required argument: projectId"));
+    }
+    let caller = caller_bot(caller_thread)?;
+    let bot_id = caller.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let conn = conn()?;
+    let exists: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM projection_projects WHERE project_id=?1 AND deleted_at IS NULL",
+        [project_id],
+        |r| r.get(0),
+    ).unwrap_or(0);
+    if exists == 0 {
+        return Err(err("Project was not found."));
+    }
+    let mut scope = caller.get("scope").cloned().unwrap_or_else(|| json!({"projects":"all","paths":[]}));
+    if scope.get("projects").and_then(Value::as_str) == Some("all") {
+        return Ok(json!({"added":false,"alreadyInScope":true,"scope":scope}));
+    }
+    if !scope.get("projects").is_some_and(Value::is_array) {
+        scope["projects"] = json!([]);
+    }
+    let Some(projects) = scope.get_mut("projects").and_then(Value::as_array_mut) else {
+        return Err(err("Bot scope projects must be 'all' or an array."));
+    };
+    if projects.iter().any(|v| v.as_str() == Some(project_id)) {
+        return Ok(json!({"added":false,"alreadyInScope":true,"scope":scope}));
+    }
+    projects.push(json!(project_id));
+    conn.execute(
+        "UPDATE bot_profiles SET scope_json=?2,revision=revision+1,updated_at=?3 WHERE project_id=?1",
+        params![bot_id, scope.to_string(), now()],
+    ).map_err(|e| err(format!("update bot scope: {e}")))?;
+    Ok(json!({"added":true,"scope":scope}))
+}
+
 fn cancel_delegation(payload: &Value) -> Result<Value, WsErr> {
     let id = payload.get("delegationId").and_then(Value::as_str).unwrap_or("");
     let conn = conn()?;
@@ -744,9 +796,12 @@ pub(crate) fn tool_call(name: &str, args: &Value, caller_thread: Option<&str>, c
             json!({"delegationId":d.get("id"),"state":d.get("state"),"note":"Sent. The result comes back as a SynBot report; tell the user in one line who is on it."})
         }),
         "synara_bot_delegations" => Ok(json!({"delegations":list_delegations(Some(thread)).map_err(|e|e.0)?})),
+        "synara_bot_create" => create_bot_from_tool(args, thread).map_err(|e| e.0).map(|bot| {
+            json!({"created":true,"botId":bot.get("id"),"threadId":bot.get("threadId"),"name":bot.get("name")})
+        }),
         "synara_bot_suggest" => suggest(args).map_err(|e|e.0),
         "synara_bot_propose" => Ok(json!({"proposed":true,"note":"Bot proposal cards are not implemented natively yet; ask the user before creating the bot."})),
-        "synara_bot_add_project" => Err("synara_bot_add_project is not implemented in the native port yet.".into()),
+        "synara_bot_add_project" => add_project_to_caller_scope(args, thread).map_err(|e| e.0),
         _ => Err(format!("Unknown tool: {name}")),
     }
 }

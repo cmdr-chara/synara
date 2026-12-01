@@ -54,8 +54,10 @@ pub fn render_diagram(src: &str, dark: bool) -> Option<AnyElement> {
 }
 
 fn frame(inner: impl IntoElement, c: &Colors, w: f32, h: f32) -> AnyElement {
+    // Wide diagrams scroll horizontally inside the chat column instead of
+    // overflowing it; narrow ones size to content.
     div()
-        .w(px(w + 24.))
+        .w(px((w + 24.).min(680.)))
         .h(px(h + 16.))
         .p(px(8.))
         .bg(c.surface)
@@ -218,20 +220,30 @@ fn render_flow(
         if label.is_empty() {
             continue;
         }
-        let mx = (x1 + x2) / 2.0;
-        let my = (y1 + y2) / 2.0;
+        // Offset perpendicular to the edge direction so the chip floats
+        // beside the line instead of sitting on it.
+        let dx = x2 - x1;
+        let dy = y2 - y1;
+        let len = (dx * dx + dy * dy).sqrt().max(1.0);
+        let nx = -dy / len;
+        let ny = dx / len;
+        let off = 14.0f32;
+        let mx = (x1 + x2) / 2.0 + nx * off;
+        let my = (y1 + y2) / 2.0 + ny * off;
         overlay = overlay.child(
             div()
                 .absolute()
                 .left(px(mx - 40.))
-                .top(px(my - 10.))
+                .top(px(my - 9.))
                 .w(px(80.))
                 .flex()
                 .justify_center()
                 .text_size(px(10.5))
-                .text_color(c.text.opacity(0.8))
+                .text_color(c.text.opacity(0.85))
                 .bg(c.surface)
-                .rounded(px(3.))
+                .border_1()
+                .border_color(c.node_border.opacity(0.5))
+                .rounded(px(4.))
                 .child(label.clone()),
         );
     }
@@ -350,7 +362,11 @@ fn render_sequence(
                 .flex()
                 .justify_center()
                 .text_size(px(10.5))
-                .text_color(c.text.opacity(0.8))
+                .text_color(c.text.opacity(0.85))
+                .bg(c.surface)
+                .border_1()
+                .border_color(c.node_border.opacity(0.5))
+                .rounded(px(4.))
                 .overflow_hidden()
                 .child(label.clone()),
         );

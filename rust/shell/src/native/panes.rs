@@ -7535,10 +7535,32 @@ impl Native {
         let mut card_list = v_flex().gap(px(6.));
         for card in arr(&bots_snap, "cards") {
             let card_id = str_at(card, "id").to_string();
-            let delegation_id = str_at(card, "delegationId").to_string();
             let title = str_at(card, "title").to_string();
-            let start_card = card_id.clone();
-            let cancel_card = card_id.clone();
+            let body = str_at(card, "body").to_string();
+            let mut actions_row = crate::rtl::h_flex_dir().justify_end().gap_2();
+            for option in arr(card, "options") {
+                let option_id = str_at(option, "id").to_string();
+                let label = str_at(option, "label").to_string();
+                let primary = str_at(option, "tone") == "primary";
+                let action_card = card_id.clone();
+                let element_id = SharedString::from(format!("synbot-card-{card_id}-{option_id}"));
+                let button = div()
+                    .id(element_id)
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.bot_card_action(action_card.clone(), option_id.clone(), cx);
+                    }));
+                actions_row = actions_row.child(if primary {
+                    button.bg(theme.accent).text_color(theme.accent_foreground)
+                } else {
+                    button.text_color(theme.muted_foreground)
+                });
+            }
             card_list = card_list.child(
                 v_flex()
                     .mx_1()
@@ -7554,40 +7576,15 @@ impl Native {
                             .font_weight(FontWeight::MEDIUM)
                             .child(title),
                     )
-                    .child(
-                        crate::rtl::h_flex_dir()
-                            .justify_end()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("synbot-card-not-{delegation_id}")))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded(px(6.))
-                                    .cursor_pointer()
-                                    .text_size(px(12.))
-                                    .text_color(theme.muted_foreground)
-                                    .child("Not now")
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        this.bot_card_action(cancel_card.clone(), "not-now".to_string(), cx);
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("synbot-card-start-{delegation_id}")))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded(px(6.))
-                                    .bg(theme.accent)
-                                    .text_color(theme.accent_foreground)
-                                    .cursor_pointer()
-                                    .text_size(px(12.))
-                                    .child("Start")
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        this.bot_card_action(start_card.clone(), "start".to_string(), cx);
-                                    })),
-                            ),
-                    ),
+                    .when(!body.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(theme.muted_foreground)
+                                .child(body),
+                        )
+                    })
+                    .child(actions_row),
             );
         }
         let studio_panel = v_flex()

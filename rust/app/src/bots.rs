@@ -112,9 +112,13 @@ fn bot_from_row(conn: &Connection, row: &rusqlite::Row<'_>) -> rusqlite::Result<
         )
         .unwrap_or(false);
     let (running, waiting) = thread_state(conn, &thread_id);
+    let awaiting_start: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM bot_delegations WHERE to_project_id=?1 AND state='awaiting-start'",
+        [&project_id], |r| r.get(0),
+    ).unwrap_or(0);
     let status = if paused {
         "paused"
-    } else if waiting {
+    } else if waiting || awaiting_start > 0 {
         "waiting"
     } else if running || work_active(conn, &project_id) {
         "working"
@@ -550,10 +554,15 @@ fn delegate(payload: &Value, caller_thread: Option<&str>, caller_turn: Option<&s
     let text = format!(
         "Message from {caller_name}.\n\n{brief}\n\nWhen the work is done, summarize the result plainly. Synara will report it back automatically."
     );
-    send_turn(target_thread, &text, "synbot", &message_id)?;
+    let awaiting_start = target.get("autonomy").and_then(Value::as_str) == Some("ask");
+    if !awaiting_start {
+        send_turn(target_thread, &text, "synbot", &message_id)?;
+    }
+    let initial_state = if awaiting_start { "awaiting-start" } else { "working" };
+    let started_at: Option<String> = if awaiting_start { None } else { Some(stamp.clone()) };
     conn.execute(
         "INSERT INTO bot_delegations (delegation_id,request_id,root_id,depth,chain_json,from_project_id,from_thread_id,from_turn_id,to_project_id,to_thread_id,message_id,brief,source_messages_json,human_rooted,state,task_ids_json,created_at,started_at,updated_at) \
-         VALUES (?1,?2,?12,?13,?3,?4,?5,?6,?7,?8,?9,?10,'[]',?14,'working','[]',?11,?11,?11)",
+         VALUES (?1,?2,?12,?13,?3,?4,?5,?6,?7,?8,?9,?10,'[]',?14,?15,'[]',?11,?16,?11)",
         params![
             id,
             request_id,
@@ -569,6 +578,8 @@ fn delegate(payload: &Value, caller_thread: Option<&str>, caller_turn: Option<&s
             root_id,
             depth,
             human_rooted,
+            initial_state,
+            started_at,
         ],
     ).map_err(|e| err(format!("save delegation: {e}")))?;
     conn.query_row(
@@ -703,7 +714,16 @@ fn snapshot() -> Result<Value, WsErr> {
         }).map_err(|e| err(e.to_string()))?;
         tasks.extend(rows.filter_map(|r| r.ok()));
     }
-    Ok(json!({"bots":bots,"settings":settings(&conn),"delegations":delegations,"tasks":tasks}))
+    let cards: Vec<Value> = delegations.iter().filter(|d| d.get("state").and_then(Value::as_str)==Some("awaiting-start")).map(|d| {
+        json!({
+            "id":format!("synbot:card:start:{}",d.get("id").and_then(Value::as_str).unwrap_or("")),
+            "kind":"delegation-start","botId":d.get("toBotId"),"delegationId":d.get("id"),
+            "title":format!("{} asks {}: {}",d.get("fromBotId").and_then(Value::as_str).unwrap_or("A bot"),d.get("toBotId").and_then(Value::as_str).unwrap_or("bot"),d.get("brief").and_then(Value::as_str).unwrap_or("").chars().take(300).collect::<String>()),
+            "options":[{"id":"start","label":"Start","tone":"primary"},{"id":"not-now","label":"Not now","tone":"dismiss"}],
+            "createdAt":d.get("createdAt")
+        })
+    }).collect();
+    Ok(json!({"bots":bots,"settings":settings(&conn),"delegations":delegations,"tasks":tasks,"cards":cards}))
 }
 
 fn iso_ms(value: &str) -> i64 {
@@ -1096,6 +1116,51 @@ fn update_branch_rpc(payload: &Value) -> Result<Value, WsErr> {
     compute_merge_proof(thread_id).map(|proof| public_merge_proof(&proof))
 }
 
+fn card_action(payload: &Value) -> Result<Value, WsErr> {
+    let option_id = payload.get("optionId").and_then(Value::as_str).unwrap_or("");
+    let mut delegation_id = payload.get("delegationId").and_then(Value::as_str).unwrap_or("").to_string();
+    if delegation_id.is_empty() {
+        delegation_id = payload.get("cardId").and_then(Value::as_str).unwrap_or("")
+            .strip_prefix("synbot:card:start:").unwrap_or("").to_string();
+    }
+    if delegation_id.is_empty() {
+        return Err(err("Missing required argument: delegationId"));
+    }
+    let conn = conn()?;
+    let row: Option<(String,String,String,String,String)> = conn.query_row(
+        "SELECT state,to_thread_id,brief,message_id,from_project_id FROM bot_delegations WHERE delegation_id=?1",
+        [&delegation_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
+    ).ok();
+    let Some((state,target_thread,brief,message_id,from_bot)) = row else {
+        return Err(err("Delegation was not found."));
+    };
+    if option_id == "start" {
+        if state != "awaiting-start" {
+            return Err(err("This delegation is not waiting for Start."));
+        }
+        let caller_name: String = conn.query_row(
+            "SELECT title FROM projection_projects WHERE project_id=?1", [from_bot], |r| r.get(0),
+        ).unwrap_or_else(|_| "A bot".into());
+        let text = format!(
+            "Message from {caller_name}.\n\n{brief}\n\nWhen the work is done, summarize the result plainly. Synara will report it back automatically."
+        );
+        send_turn(&target_thread, &text, "synbot", &message_id)?;
+        conn.execute(
+            "UPDATE bot_delegations SET state='sent',started_at=?2,updated_at=?2 WHERE delegation_id=?1 AND state='awaiting-start'",
+            params![delegation_id, now()],
+        ).map_err(|e| err(e.to_string()))?;
+        return Ok(json!({"cardId":payload.get("cardId").cloned().unwrap_or(Value::Null),"optionId":option_id,"started":true,"delegationId":delegation_id}));
+    }
+    if matches!(option_id, "not-now" | "dismiss") {
+        conn.execute(
+            "UPDATE bot_delegations SET state='cancelled',settled_at=?2,updated_at=?2 WHERE delegation_id=?1 AND state='awaiting-start'",
+            params![delegation_id, now()],
+        ).map_err(|e| err(e.to_string()))?;
+        return Ok(json!({"cardId":payload.get("cardId").cloned().unwrap_or(Value::Null),"optionId":option_id,"cancelled":true,"delegationId":delegation_id}));
+    }
+    Err(err("Unknown SynBot card option."))
+}
+
 fn suggest(payload: &Value) -> Result<Value, WsErr> {
     let project_id = payload.get("projectId").and_then(Value::as_str).unwrap_or("");
     let conn = conn()?;
@@ -1151,7 +1216,7 @@ pub(crate) fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
         "bots.cancelDelegation" => cancel_delegation(payload),
         "bots.stopAll" => stop_all(payload),
         "bots.suggest" => suggest(payload),
-        "bots.cardAction" => Ok(json!({"cardId":payload.get("cardId").cloned().unwrap_or(Value::Null),"optionId":payload.get("optionId").cloned().unwrap_or(Value::Null),"createdBotIds":[]})),
+        "bots.cardAction" => card_action(payload),
         "bots.mergeProof" => merge_proof_rpc(payload),
         "bots.merge" => merge_rpc(payload),
         "bots.updateBranch" => update_branch_rpc(payload),

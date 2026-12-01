@@ -7445,6 +7445,7 @@ impl Native {
                 let name = str_at(bot, "name").to_string();
                 let role = str_at(bot, "role").to_string();
                 let instructions = str_at(bot, "instructions").to_string();
+                let autonomy = str_at(bot, "autonomy").to_string();
                 let status = str_at(bot, "status").to_string();
                 let kind = str_at(bot, "kind").to_string();
                 let selected = self
@@ -7516,6 +7517,7 @@ impl Native {
                                     this.bot_editing_id = Some(bot_id.clone());
                                     this.bot_delete_confirm = false;
                                     this.bot_create_error = None;
+                                    this.bot_autonomy_ask = autonomy == "ask";
                                     this.bot_name_input.update(cx, |s, cx| s.set_value(name.clone(), w, cx));
                                     this.bot_role_input.update(cx, |s, cx| s.set_value(role.clone(), w, cx));
                                     this.bot_instructions_input.update(cx, |s, cx| s.set_value(instructions.clone(), w, cx));
@@ -7634,6 +7636,7 @@ impl Native {
                         this.bot_editing_id = None;
                         this.bot_delete_confirm = false;
                         this.bot_create_error = None;
+                        this.bot_autonomy_ask = false;
                         this.bot_name_input.update(cx, |s, cx| s.set_value("", w, cx));
                         this.bot_role_input.update(cx, |s, cx| s.set_value("", w, cx));
                         this.bot_instructions_input.update(cx, |s, cx| s.set_value("", w, cx));
@@ -7670,6 +7673,32 @@ impl Native {
                         .child(Input::new(&self.bot_name_input).appearance(false))
                         .child(Input::new(&self.bot_role_input).appearance(false))
                         .child(Input::new(&self.bot_instructions_input).appearance(false))
+                        .child(
+                            crate::rtl::h_flex_dir()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(theme.muted_foreground)
+                                        .child("Delegated work"),
+                                )
+                                .child(
+                                    div()
+                                        .id("toggle-bot-autonomy")
+                                        .px_2()
+                                        .py_1()
+                                        .rounded(px(6.))
+                                        .cursor_pointer()
+                                        .text_size(px(11.))
+                                        .text_color(theme.accent)
+                                        .child(if self.bot_autonomy_ask { "Ask first" } else { "Starts automatically" })
+                                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                                            this.bot_autonomy_ask = !this.bot_autonomy_ask;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
                         .when_some(self.bot_create_error.clone(), |d, error| {
                             d.child(
                                 div()

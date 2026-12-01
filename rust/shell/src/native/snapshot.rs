@@ -2111,6 +2111,7 @@ impl Native {
         if name.is_empty() || role.is_empty() {
             return;
         }
+        let autonomy = if self.bot_autonomy_ask { "ask" } else { "auto" };
         let cell = self.client.clone();
         let main_model = arr(&self.bots_snapshot, "bots")
             .iter()
@@ -2140,7 +2141,7 @@ impl Native {
                             "instructions": instructions,
                             "scope": {"projects":"all","paths":[]},
                             "modelSelection": {"provider":provider,"model":model,"options":{}},
-                            "autonomy": "auto",
+                            "autonomy": autonomy,
                         }),
                     )
                     .unwrap_or(Value::Null)
@@ -2173,6 +2174,7 @@ impl Native {
             .cloned()
             .unwrap_or(Value::Null);
         let revision = existing.get("revision").and_then(Value::as_i64).unwrap_or(0);
+        let autonomy = if self.bot_autonomy_ask { "ask" } else { "auto" };
         let cell = self.client.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let updated = cx
@@ -2181,7 +2183,7 @@ impl Native {
                     let Some(c) = ensure_client(&cell) else { return Value::Null };
                     c.call(
                         "bots.update",
-                        json!({"id":id,"expectedRevision":revision,"role":role,"instructions":instructions}),
+                        json!({"id":id,"expectedRevision":revision,"role":role,"instructions":instructions,"autonomy":autonomy}),
                     )
                     .unwrap_or(Value::Null)
                 })

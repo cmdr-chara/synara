@@ -2095,6 +2095,87 @@ impl Native {
         .detach();
     }
 
+    pub(super) fn fetch_bot_merge_proof(&mut self, thread_id: String, cx: &mut Context<Self>) {
+        self.bot_proof_loading = Some(thread_id.clone());
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let proof_thread = thread_id.clone();
+            let proof = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(c) = ensure_client(&cell) else { return Value::Null };
+                    c.call("bots.mergeProof", json!({"threadId":proof_thread})).unwrap_or(Value::Null)
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.bot_proof_loading = None;
+                if proof.is_null() {
+                    this.bot_proof_errors.insert(thread_id.clone(), "Could not read the pull request proof.".to_string());
+                } else {
+                    this.bot_proof_errors.remove(&thread_id);
+                    this.bot_proofs.insert(thread_id, proof);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn update_bot_branch(&mut self, thread_id: String, cx: &mut Context<Self>) {
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let proof_thread = thread_id.clone();
+            let proof = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(c) = ensure_client(&cell) else { return Value::Null };
+                    c.call("bots.updateBranch", json!({"threadId":proof_thread})).unwrap_or(Value::Null)
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                if proof.is_null() {
+                    this.bot_proof_errors.insert(thread_id.clone(), "GitHub could not update the branch.".to_string());
+                } else {
+                    this.bot_proof_errors.remove(&thread_id);
+                    this.bot_proofs.insert(thread_id, proof);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn merge_bot_pr(&mut self, thread_id: String, cx: &mut Context<Self>) {
+        let head = self.bot_proofs.get(&thread_id).map(|proof| str_at(proof, "headSha").to_string()).unwrap_or_default();
+        self.bot_merge_confirm = None;
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let proof_thread = thread_id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(c) = ensure_client(&cell) else { return Value::Null };
+                    c.call("bots.merge", json!({"threadId":proof_thread,"headSha":head})).unwrap_or(Value::Null)
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                let proof = get(&result, "proof").clone();
+                if proof.is_null() {
+                    this.bot_proof_errors.insert(thread_id.clone(), "GitHub refused the merge.".to_string());
+                } else {
+                    if str_at(&result, "outcome") == "refused" {
+                        this.bot_proof_errors.insert(thread_id.clone(), str_at(&result, "message").to_string());
+                    } else {
+                        this.bot_proof_errors.remove(&thread_id);
+                    }
+                    this.bot_proofs.insert(thread_id, proof);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn stop_bot_task(&mut self, task_id: String, cx: &mut Context<Self>) {
         let cell = self.client.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

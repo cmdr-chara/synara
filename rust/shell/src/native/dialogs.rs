@@ -48,6 +48,7 @@ impl Native {
     pub(super) fn open_new_bot_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.bot_create_open = true;
         self.bot_editing_id = None;
+        self.bot_edit_base_revision = None;
         self.bot_delete_confirm = false;
         self.bot_stop_all_confirm = false;
         self.bot_create_error = None;

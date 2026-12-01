@@ -2628,7 +2628,9 @@ fn economy_bot_model(provider: String, model: String) -> (String, String) {
             .find(|bot| str_at(bot, "id") == id)
             .cloned()
             .unwrap_or(Value::Null);
-        let revision = existing.get("revision").and_then(Value::as_i64).unwrap_or(0);
+        let revision = self
+            .bot_edit_base_revision
+            .unwrap_or_else(|| existing.get("revision").and_then(Value::as_i64).unwrap_or(0));
         let autonomy = if self.bot_autonomy_ask { "ask" } else { "auto" };
         let cell = self.client.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -2652,6 +2654,7 @@ fn economy_bot_model(provider: String, model: String) -> (String, String) {
                     this.bot_create_error = None;
                     this.bot_create_open = false;
                     this.bot_editing_id = None;
+                    this.bot_edit_base_revision = None;
                 } else {
                     this.bot_create_error = Some("Could not update the bot.".to_string());
                 }

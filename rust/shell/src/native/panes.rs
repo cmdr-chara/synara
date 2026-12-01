@@ -7709,6 +7709,7 @@ impl Native {
                                     cx.stop_propagation();
                                     this.bot_create_open = true;
                                     this.bot_editing_id = Some(bot_id.clone());
+                                    this.bot_edit_base_revision = Some(revision);
                                     this.bot_delete_confirm = false;
                                     this.bot_create_error = None;
                                     this.bot_autonomy_ask = autonomy == "ask";
@@ -8139,6 +8140,7 @@ impl Native {
                                         .on_click(cx.listener(|this, _ev, _w, cx| {
                                             this.bot_create_open = false;
                                             this.bot_editing_id = None;
+                                            this.bot_edit_base_revision = None;
                                             this.bot_delete_confirm = false;
                                             cx.notify();
                                         })),

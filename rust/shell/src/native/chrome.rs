@@ -130,8 +130,8 @@ impl Native {
                         .overflow_x_scroll()
                         .child(
                             // Fixed natural width so Taffy reports real
-                            // overflow for the scroll range (tabs ~430px).
-                            crate::rtl::h_flex_dir().gap_1().w(px(510.)).children(
+                            // overflow for the scroll range.
+                            crate::rtl::h_flex_dir().gap_1().w(px(600.)).children(
                                 [
                                     (
                                         0usize,
@@ -163,6 +163,12 @@ impl Native {
                                         crate::i18n::t("workspace:projectIconDesign").to_string(),
                                         icons::S_COLOR_PALETTE,
                                     ),
+                                    (
+                                        5usize,
+                                        "dock-tab-history",
+                                        "History".to_string(),
+                                        icons::GIT_COMMIT,
+                                    ),
                                 ]
                                 .into_iter()
                                 .map(|(tab, id, label, icon)| {
@@ -193,6 +199,9 @@ impl Native {
                                             this.dock_tab = tab;
                                             if tab == 4 && this.canvas_works.is_empty() {
                                                 this.fetch_canvas_works(cx);
+                                            }
+                                            if tab == 5 && this.git_history.is_empty() {
+                                                this.fetch_git_history(false, cx);
                                             }
                                             cx.notify();
                                         }))
@@ -1926,6 +1935,8 @@ impl Native {
                 }
             }
             changes_pane = changes_pane.child(design_area);
+        } else if self.dock_tab == 5 {
+            changes_pane = changes_pane.child(self.git_history_body(&theme, cx));
         } else {
             let mut files_area = v_flex()
                 .w_full()

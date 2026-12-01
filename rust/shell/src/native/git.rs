@@ -22,6 +22,115 @@ use gpui_kit::*;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
+#[derive(Clone)]
+struct GitGraphLayoutRow {
+    lane: usize,
+    before: Vec<Option<String>>,
+    after: Vec<Option<String>>,
+}
+
+fn layout_git_graph(commits: &[Value]) -> Vec<GitGraphLayoutRow> {
+    let mut lanes: Vec<Option<String>> = Vec::new();
+    let mut rows = Vec::new();
+    for commit in commits {
+        let sha = str_at(commit, "sha").to_string();
+        let lane = lanes
+            .iter()
+            .position(|lane| lane.as_deref() == Some(sha.as_str()))
+            .or_else(|| lanes.iter().position(|lane| lane.is_none()))
+            .unwrap_or_else(|| {
+                lanes.push(None);
+                lanes.len() - 1
+            });
+        for (index, existing) in lanes.clone().iter().enumerate() {
+            if index != lane && existing.as_deref() == Some(sha.as_str()) {
+                lanes[index] = None;
+            }
+        }
+        let before = lanes.clone();
+        let parents: Vec<String> = arr(commit, "parents")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        lanes[lane] = parents.first().cloned();
+        for parent in parents.iter().skip(1) {
+            if lanes.iter().any(|lane| lane.as_ref() == Some(parent)) {
+                continue;
+            }
+            let parent_lane = lanes
+                .iter()
+                .position(|lane| lane.is_none())
+                .unwrap_or_else(|| {
+                    lanes.push(None);
+                    lanes.len() - 1
+                });
+            lanes[parent_lane] = Some(parent.clone());
+        }
+        rows.push(GitGraphLayoutRow {
+            lane,
+            before,
+            after: lanes.clone(),
+        });
+    }
+    rows
+}
+
+fn git_lane_color(index: usize) -> gpui::Hsla {
+    const COLORS: [u32; 8] = [
+        0x7aa2f7, 0x9ece6a, 0xe0af68, 0xbb9af7, 0xf7768e, 0x2ac3de, 0xff9e64, 0x73daca,
+    ];
+    rgb(COLORS[index % COLORS.len()]).into()
+}
+
+fn git_graph_canvas(row: GitGraphLayoutRow, lane_count: usize) -> gpui::AnyElement {
+    const ROW_H: f32 = 46.0;
+    const LANE_W: f32 = 14.0;
+    const LEFT: f32 = 8.0;
+    let width = (lane_count.max(1) as f32 * LANE_W + LEFT * 2.0).max(34.0);
+    gpui::canvas(
+        move |_bounds, _window, _cx| row.clone(),
+        move |_bounds, row, window, _cx| {
+            let x = |lane: usize| LEFT + lane as f32 * LANE_W + LANE_W / 2.0;
+            let center_y = ROW_H / 2.0;
+            let mut stroke = |x1: f32, y1: f32, x2: f32, y2: f32, color: gpui::Hsla| {
+                let mut builder = gpui::PathBuilder::stroke(px(1.4));
+                builder.move_to(gpui::point(px(x1), px(y1)));
+                builder.line_to(gpui::point(px(x2), px(y2)));
+                if let Ok(path) = builder.build() {
+                    window.paint_path(path, color);
+                }
+            };
+            let lane_count = row.before.len().max(row.after.len());
+            for lane in 0..lane_count {
+                let before = row.before.get(lane).and_then(|v| v.clone());
+                let after = row.after.get(lane).and_then(|v| v.clone());
+                let color = git_lane_color(lane);
+                if before.is_some() && after.is_some() && lane != row.lane {
+                    stroke(x(lane), 0.0, x(lane), ROW_H, color);
+                } else if before.is_some() {
+                    if lane == row.lane {
+                        stroke(x(lane), 0.0, x(lane), center_y, color);
+                    } else {
+                        stroke(x(lane), 0.0, x(row.lane), center_y, color);
+                    }
+                }
+                if after.is_some() && !(before.is_some() && lane != row.lane) {
+                    if lane == row.lane {
+                        stroke(x(lane), center_y, x(lane), ROW_H, color);
+                    } else {
+                        stroke(x(row.lane), center_y, x(lane), ROW_H, color);
+                    }
+                }
+            }
+        },
+    )
+    .w(px(width))
+    .h(px(ROW_H))
+    .flex_none()
+    .into_any_element()
+}
+
 impl Native {
     pub(super) fn toggle_changes(&mut self, cx: &mut Context<Self>) {
         self.view_changes = !self.view_changes;
@@ -2818,6 +2927,266 @@ impl Native {
     }
 
     /// Devin-style Commits tab: headline, meta, short sha with copy.
+    pub(super) fn git_history_body(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let muted = theme.muted_foreground;
+        let mut root = v_flex().w_full().flex_1().min_h_0();
+        root = root.child(
+            crate::rtl::h_flex_dir()
+                .w_full()
+                .items_center()
+                .px_3()
+                .py_2()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(crate::i18n::t_text("History")),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new("git-history-refresh")
+                        .ghost()
+                        .compact()
+                        .icon(svg_icon(icons::REFRESH).size(px(13.)).text_color(muted))
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.fetch_git_history(false, cx);
+                        })),
+                ),
+        );
+
+        let mut list = v_flex()
+            .w_full()
+            .flex_none()
+            .max_h(px(390.))
+            .id("git-history-scroll")
+            .track_scroll(&self.git_history_scroll)
+            .overflow_y_scrollbar()
+            .px(px(4.))
+            .py_1();
+        if self.git_history_loading && self.git_history.is_empty() {
+            list = list.child(
+                div()
+                    .py_4()
+                    .px_2()
+                    .text_size(px(13.))
+                    .text_color(muted)
+                    .child(crate::i18n::t_text("Loading commit history…")),
+            );
+        } else if let Some(error) = self.git_history_error.clone() {
+            list = list.child(
+                div()
+                    .py_4()
+                    .px_2()
+                    .text_size(px(13.))
+                    .text_color(theme.danger)
+                    .child(error),
+            );
+        } else if self.git_history.is_empty() {
+            list = list.child(
+                div()
+                    .py_4()
+                    .px_2()
+                    .text_size(px(13.))
+                    .text_color(muted)
+                    .child(crate::i18n::t_text("No commits yet")),
+            );
+        } else {
+            let rows = layout_git_graph(&self.git_history);
+            let lane_count = rows
+                .iter()
+                .map(|row| row.before.len().max(row.after.len()))
+                .max()
+                .unwrap_or(1)
+                .min(8);
+            for (index, commit) in self.git_history.iter().enumerate() {
+                let Some(layout) = rows.get(index).cloned() else {
+                    continue;
+                };
+                let sha = str_at(commit, "sha").to_string();
+                let selected = self.git_history_selected.as_deref() == Some(sha.as_str());
+                let dot_lane = layout.lane.min(7);
+                let graph_w = (lane_count as f32 * 14.0 + 16.0).max(34.0);
+                let dot_x = 8.0 + dot_lane as f32 * 14.0 + 7.0 - 4.0;
+                let graph = div()
+                    .relative()
+                    .w(px(graph_w))
+                    .h(px(46.))
+                    .flex_none()
+                    .child(git_graph_canvas(layout, lane_count))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(dot_x))
+                            .top(px(19.))
+                            .w(px(8.))
+                            .h(px(8.))
+                            .rounded_full()
+                            .bg(git_lane_color(dot_lane))
+                            .border_1()
+                            .border_color(theme.background),
+                    );
+                let mut badges = crate::rtl::h_flex_dir().gap_1().items_center().flex_none();
+                for reference in arr(commit, "refs").iter().take(4) {
+                    let kind = str_at(reference, "kind");
+                    let name = str_at(reference, "name");
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let color = match kind {
+                        "branch" => theme.success,
+                        "remote" => gpui::Hsla::from(gpui::blue()),
+                        "tag" => theme.warning,
+                        _ => muted,
+                    };
+                    badges = badges.child(
+                        div()
+                            .px(px(5.))
+                            .py(px(1.))
+                            .rounded_full()
+                            .bg(color.opacity(0.16))
+                            .text_size(px(10.))
+                            .text_color(color)
+                            .child(name.to_string()),
+                    );
+                }
+                let author = str_at(commit, "authorName").to_string();
+                let when = rel_time(str_at(commit, "committedAt"));
+                let sha_click = sha.clone();
+                let mut row = crate::rtl::h_flex_dir()
+                    .id(ElementId::Name(format!("git-history-{sha}").into()))
+                    .w_full()
+                    .h(px(46.))
+                    .items_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .child(graph)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .justify_center()
+                            .child(
+                                crate::rtl::h_flex_dir()
+                                    .w_full()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .whitespace_nowrap()
+                                            .text_size(px(13.))
+                                            .child(str_at(commit, "subject").to_string()),
+                                    )
+                                    .child(badges),
+                            )
+                            .child(
+                                crate::rtl::h_flex_dir()
+                                    .gap_2()
+                                    .items_center()
+                                    .text_size(px(11.))
+                                    .text_color(muted)
+                                    .child(str_at(commit, "shortSha").to_string())
+                                    .child(author)
+                                    .child(when),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.open_git_commit_diff(sha_click.clone(), cx);
+                    }));
+                row = if selected {
+                    row.bg(theme.sidebar_accent)
+                } else {
+                    row.hover(|d| d.bg(theme.sidebar_accent.opacity(0.6)))
+                };
+                list = list.child(row);
+            }
+            if self.git_history_has_more {
+                list = list.child(
+                    div()
+                        .id("git-history-more")
+                        .mx_2()
+                        .my_1()
+                        .px_2()
+                        .py_1()
+                        .rounded(px(5.))
+                        .cursor_pointer()
+                        .text_size(px(12.))
+                        .text_color(muted)
+                        .hover(|d| d.bg(theme.sidebar_accent))
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.fetch_git_history(true, cx);
+                        }))
+                        .child(if self.git_history_loading {
+                            crate::i18n::t_text("Loading…")
+                        } else {
+                            crate::i18n::t_text("Load more commits")
+                        }),
+                );
+            }
+        }
+        root = root.child(list);
+
+        let mut detail = v_flex()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .border_t_1()
+            .border_color(theme.border.opacity(0.7));
+        if self.git_history_diff_loading {
+            detail = detail.child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Spinner::new()),
+            );
+        } else if let Some(state) = self.git_history_diff_state.clone() {
+            if !self.git_history_message.is_empty() {
+                detail = detail.child(
+                    div()
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(theme.border.opacity(0.5))
+                        .text_size(px(12.))
+                        .text_color(muted)
+                        .child(self.git_history_message.clone()),
+                );
+            }
+            detail = detail.child(
+                gpui_kit::component::diff::Diff::new(&state)
+                    .line_number(true)
+                    .syntax_highlight(true)
+                    .header_visible(false)
+                    .hunk_separator(gpui_kit::component::diff::DiffHunkSeparator::Metadata)
+                    .hover_highlight(gpui_kit::component::diff::DiffHoverHighlight::Line),
+            );
+        } else {
+            detail = detail.child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px_4()
+                    .text_size(px(13.))
+                    .text_color(muted.opacity(0.75))
+                    .child(crate::i18n::t_text("Select a commit to inspect its diff")),
+            );
+        }
+        root.child(detail).into_any_element()
+    }
+
     pub(super) fn pr_commits_body(
         &mut self,
         detail: &Value,
@@ -3151,6 +3520,96 @@ impl Native {
 
     pub(super) fn git_cwd(&self) -> Option<String> {
         self.thread_project_root().or_else(|| self.files_root())
+    }
+
+    pub(super) fn fetch_git_history(&mut self, load_more: bool, cx: &mut Context<Self>) {
+        let Some(cwd) = self.git_cwd() else {
+            self.git_history_error = Some("No repository is available for this workspace.".into());
+            cx.notify();
+            return;
+        };
+        if self.git_history_loading {
+            return;
+        }
+        let skip = if load_more { self.git_history.len() } else { 0 };
+        self.git_history_loading = true;
+        self.git_history_error = None;
+        let client = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let cell = client.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&cell) })
+                .await;
+            let Some(client) = client else { return };
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    client.call(
+                        "git.listCommitHistory",
+                        json!({"cwd": cwd, "limit": 100, "skip": skip}),
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.git_history_loading = false;
+                if let Some(v) = res {
+                    let mut commits = arr(&v, "commits").to_vec();
+                    if load_more {
+                        this.git_history.append(&mut commits);
+                    } else {
+                        this.git_history = commits;
+                        this.git_history_selected = None;
+                        this.git_history_diff_state = None;
+                        this.git_history_message.clear();
+                    }
+                    this.git_history_has_more = get(&v, "hasMore").as_bool().unwrap_or(false);
+                } else {
+                    this.git_history_error = Some("Commit history could not be loaded.".into());
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn open_git_commit_diff(&mut self, sha: String, cx: &mut Context<Self>) {
+        let Some(cwd) = self.git_cwd() else { return };
+        self.git_history_selected = Some(sha.clone());
+        self.git_history_diff_loading = true;
+        let client = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let cell = client.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&cell) })
+                .await;
+            let Some(client) = client else { return };
+            let sha2 = sha.clone();
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    client.call("git.readCommitDiff", json!({"cwd": cwd, "sha": sha2}))
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.git_history_diff_loading = false;
+                if let Some(v) = res {
+                    this.git_history_message = str_at(&v, "message").to_string();
+                    let patch = str_at(&v, "patch").to_string();
+                    let files =
+                        gpui_kit::component::diff::DiffFile::parse(&patch).unwrap_or_default();
+                    this.git_history_diff_state = Some(cx.new(|cx| {
+                        gpui_kit::component::diff::DiffState::new(files, cx)
+                            .with_mode(gpui_kit::component::diff::DiffMode::Unified)
+                    }));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     pub(super) fn open_git_dialog(
@@ -3815,4 +4274,38 @@ pub(crate) fn build_resolve_conflicts_prompt(detail: &Value) -> String {
             .to_string(),
     ]
     .join("\n")
+}
+
+#[cfg(test)]
+mod git_graph_layout_tests {
+    use super::layout_git_graph;
+    use serde_json::{json, Value};
+
+    fn commit(sha: &str, parents: &[&str]) -> Value {
+        json!({"sha": sha, "parents": parents})
+    }
+
+    #[test]
+    fn git_graph_layout_keeps_a_linear_chain_in_one_lane() {
+        let rows = layout_git_graph(&[
+            commit("a", &["b"]),
+            commit("b", &["c"]),
+            commit("c", &[]),
+        ]);
+        assert_eq!(rows.iter().map(|row| row.lane).collect::<Vec<_>>(), vec![0, 0, 0]);
+        assert!(rows[2].after.iter().all(|lane| lane.is_none()));
+    }
+
+    #[test]
+    fn git_graph_layout_opens_a_second_lane_for_merge_parents() {
+        let rows = layout_git_graph(&[
+            commit("m", &["a", "b"]),
+            commit("a", &["c"]),
+            commit("b", &["c"]),
+            commit("c", &[]),
+        ]);
+        assert_eq!(rows[0].lane, 0);
+        assert_eq!(rows[0].after.len(), 2);
+        assert_eq!(rows[2].lane, 1);
+    }
 }

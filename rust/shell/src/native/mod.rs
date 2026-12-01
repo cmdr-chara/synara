@@ -4894,11 +4894,33 @@ impl Render for Native {
                         let state = str_at(task, "state").to_string();
                         let title = str_at(task, "title").to_string();
                         let pr_url = str_at(task, "pullRequestUrl").to_string();
-                        let bot_name = arr(&self.bots_snapshot, "bots")
+                        let bot = arr(&self.bots_snapshot, "bots")
                             .iter()
                             .find(|bot| str_at(bot, "id") == str_at(&entry, "botId"))
+                            .cloned();
+                        let bot_name = bot
+                            .as_ref()
                             .map(|bot| str_at(bot, "name").to_string())
                             .unwrap_or_else(|| "Bot".to_string());
+                        let mascot_shape = bot
+                            .as_ref()
+                            .map(|bot| str_at(bot, "mascotShape").to_string())
+                            .unwrap_or_else(|| "circle".to_string());
+                        let mascot_color = bot
+                            .as_ref()
+                            .map(|bot| str_at(bot, "mascotColor").to_string())
+                            .unwrap_or_default();
+                        let record = get(task, "record");
+                        let start_time = {
+                            let admitted = str_at(record, "admittedAt");
+                            if admitted.is_empty() { str_at(record, "createdAt").to_string() } else { admitted.to_string() }
+                        };
+                        let end_time = if matches!(state.as_str(), "completed" | "failed" | "cancelled") {
+                            str_at(record, "updatedAt")
+                        } else {
+                            ""
+                        };
+                        let elapsed = clock_elapsed(&start_time, end_time);
                         let mut row = crate::rtl::h_flex_dir()
                             .w_full()
                             .h(px(30.))
@@ -4907,6 +4929,15 @@ impl Render for Native {
                             .gap_2()
                             .border_b_1()
                             .border_color(theme.border)
+                            .child(
+                                div()
+                                    .w(px(17.))
+                                    .text_center()
+                                    .text_size(px(13.))
+                                    .line_height(px(17.))
+                                    .text_color(panes::parse_bot_color(&mascot_color, theme.accent))
+                                    .child(panes::bot_shape_glyph(&mascot_shape)),
+                            )
                             .child(
                                 div()
                                     .text_size(px(11.))
@@ -4922,6 +4953,14 @@ impl Render for Native {
                                     .text_color(theme.muted_foreground)
                                     .child(format!("{bot_name} · {title}")),
                             );
+                        if let Some(elapsed) = elapsed {
+                            row = row.child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme.muted_foreground)
+                                    .child(elapsed),
+                            );
+                        }
                         if !pr_url.is_empty() {
                             let pr_url_open = pr_url.clone();
                             row = row.child(

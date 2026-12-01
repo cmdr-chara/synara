@@ -31,7 +31,7 @@ const BOT_TEMPLATE_DATA: [(&str, &str, &str, &str, &str); 5] = [
     ("iOS", "The iPhone app", "You own the iPhone app. Follow the Human Interface Guidelines and the existing SwiftUI patterns; run the tests in the simulator before you finish.", "triangle", "#1a80fa"),
 ];
 
-fn parse_bot_color(value: &str, fallback: Hsla) -> Hsla {
+pub(super) fn parse_bot_color(value: &str, fallback: Hsla) -> Hsla {
     let hex = value.trim().trim_start_matches('#');
     if hex.len() == 6 {
         if let Ok(raw) = u32::from_str_radix(hex, 16) {
@@ -42,7 +42,7 @@ fn parse_bot_color(value: &str, fallback: Hsla) -> Hsla {
 }
 
 
-fn bot_shape_glyph(shape: &str) -> &'static str {
+pub(super) fn bot_shape_glyph(shape: &str) -> &'static str {
     match shape {
         "square" => "■",
         "pill" => "▬",

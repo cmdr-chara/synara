@@ -13,6 +13,7 @@ pub fn harness_policy() -> String {
      Synara collapses progress and tools under \"Worked for...\". Final responses must restate \
      every needed scope, plan, decision, result, caveat, instruction, or question.\n\
      Use the synara_* tools for threads, projects, and automations.\n\
+     Before project conventions, preferences, prior decisions, or remembered facts, proactively call synara_recall_memories with a focused query; use its no-query digest for broad memory questions.\n\
      Give a completion report: outcome, checks, limitations. No secrets or invented proof.\n\
      For any-language requests involving Synara's integrated, embedded, or in-app browser, use \
      browser_* autonomously as its canonical, complete control surface; never substitute Chrome, \

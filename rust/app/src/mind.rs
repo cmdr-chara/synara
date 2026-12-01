@@ -259,7 +259,13 @@ fn memory_json(row: &rusqlite::Row<'_>, now: &str) -> rusqlite::Result<Value> {
     let source_thread_id: Option<String> = row.get(9)?;
     let source_provider: Option<String> = row.get(10)?;
     let provenance_kind: String = row.get(11)?;
-    let provenance = if provenance_kind == "agent" {
+    let has_agent_sources = source_thread_id
+        .as_deref()
+        .is_some_and(|value| !value.is_empty())
+        && source_provider
+            .as_deref()
+            .is_some_and(|value| !value.is_empty());
+    let provenance = if provenance_kind == "agent" && has_agent_sources {
         json!({
             "kind": "agent",
             "provider": source_provider,
@@ -654,13 +660,26 @@ pub(crate) fn forget(
 
 pub(crate) fn status(project_id: &str) -> Result<Value, WsErr> {
     let conn = conn()?;
-    let (count, pinned): (i64, i64) = conn
+    let (count, pinned_count): (i64, i64) = conn
         .query_row(
             "SELECT COUNT(*),COALESCE(SUM(pinned),0) FROM mind_memories WHERE project_id=?1",
             params![project_id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(|e| err(e.to_string()))?;
+    let now = now_iso();
+    let mut idle_stmt = conn
+        .prepare("SELECT last_accessed_at FROM mind_memories WHERE project_id=?1")
+        .map_err(|e| err(e.to_string()))?;
+    let oldest_idle_days = idle_stmt
+        .query_map(params![project_id], |row| row.get::<_, String>(0))
+        .map_err(|e| err(e.to_string()))?
+        .filter_map(|row| row.ok())
+        .fold(0.0_f64, |oldest: f64, last_accessed| {
+            oldest.max(idle_days(&last_accessed, &now))
+        });
+    let oldest_idle_days = (oldest_idle_days * 100.0).round() / 100.0;
+    drop(idle_stmt);
     let recalled = recall(project_id, None, Some(RECALL_MAX_ITEMS))?;
     let digest_len = recalled
         .get("digest")
@@ -668,9 +687,26 @@ pub(crate) fn status(project_id: &str) -> Result<Value, WsErr> {
         .unwrap_or("")
         .chars()
         .count();
-    Ok(
-        json!({"projectId": project_id, "count": count, "cap": PROJECT_CAP, "pinned": pinned, "digestChars": digest_len}),
-    )
+    let profile_opted_in: Option<bool> = conn
+        .query_row(
+            "SELECT opted_in FROM mind_profiles WHERE project_id=?1",
+            params![project_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(|e| err(e.to_string()))?
+        .map(|value| value != 0);
+    let mut result = json!({
+        "count": count,
+        "cap": PROJECT_CAP,
+        "pinnedCount": pinned_count,
+        "digestChars": digest_len,
+        "oldestIdleDays": oldest_idle_days,
+    });
+    if let Some(opted_in) = profile_opted_in {
+        result["profileOptedIn"] = json!(opted_in);
+    }
+    Ok(result)
 }
 
 pub(crate) fn list(
@@ -710,14 +746,31 @@ pub(crate) fn list(
 }
 
 pub(crate) fn set_pinned(project_id: &str, memory_id: &str, pinned: bool) -> Result<Value, WsErr> {
-    let conn = conn()?;
-    conn.execute(
-        "UPDATE mind_memories SET pinned=?1 WHERE project_id=?2 AND id=?3",
-        params![if pinned { 1 } else { 0 }, project_id, memory_id],
-    )
-    .map_err(|e| err(e.to_string()))?;
+    let mut conn = conn()?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| err(format!("pin mind transaction: {e}")))?;
+    let existing = get_memory(&tx, project_id, memory_id)?;
+    let was_pinned = existing
+        .get("pinned")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let reset_decay_anchor = was_pinned && !pinned;
+    let now = now_iso();
+    if reset_decay_anchor {
+        tx.execute(
+            "UPDATE mind_memories SET pinned=0,last_accessed_at=?1 WHERE project_id=?2 AND id=?3",
+            params![now, project_id, memory_id],
+        )
+    } else {
+        tx.execute(
+            "UPDATE mind_memories SET pinned=?1 WHERE project_id=?2 AND id=?3",
+            params![if pinned { 1 } else { 0 }, project_id, memory_id],
+        )
+    }
+    .map_err(|e| err(format!("set memory pin: {e}")))?;
     journal(
-        &conn,
+        &tx,
         project_id,
         memory_id,
         if pinned { "pin" } else { "unpin" },
@@ -725,8 +778,10 @@ pub(crate) fn set_pinned(project_id: &str, memory_id: &str, pinned: bool) -> Res
         None,
         None,
     )?;
+    let updated = get_memory(&tx, project_id, memory_id)?;
+    tx.commit().map_err(|e| err(format!("commit mind pin: {e}")))?;
     maybe_sweep_safely(project_id);
-    get_memory(&conn, project_id, memory_id)
+    Ok(updated)
 }
 
 pub(crate) fn prune_due(project_id: &str) -> Result<usize, WsErr> {

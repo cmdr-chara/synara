@@ -1842,7 +1842,11 @@ async fn intercept_todo(
         }
         return Some(None);
     }
-    let outcome = if tag == "filesystem.browse" {
+    let outcome = if tag == "secretRequest.answer" {
+        crate::secret_requests::answer_secret_request(&payload)
+            .map(Some)
+            .map_err(error_json)
+    } else if tag == "filesystem.browse" {
         crate::fs_browse::browse(&payload)
             .map(Some)
             .map_err(error_json)

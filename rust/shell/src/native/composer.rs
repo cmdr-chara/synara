@@ -641,6 +641,56 @@ impl Native {
     /// Transcript surface shared by the primary pane and the split pane.
     /// `detail` is the thread detail snapshot (may be null); `has_thread`
     /// and `show_landing` mirror the caller's state for the empty row.
+    /// Answer an agent secret request through the dedicated local RPC. The
+    /// value deliberately bypasses thread/user-input orchestration events.
+    pub(super) fn respond_secret_request(
+        &mut self,
+        thread_id: String,
+        request_id: String,
+        decline: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.secret_responding {
+            return;
+        }
+        let secret = self.secret_input.read(cx).value().to_string();
+        if !decline && secret.is_empty() {
+            return;
+        }
+        self.secret_input.update(cx, |state, cx| state.set_value("", window, cx));
+        self.secret_responding = true;
+        let client = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let cell = client.clone();
+            let client = cx
+                .background_executor()
+                .spawn(async move { ensure_client(&cell) })
+                .await;
+            let Some(client) = client else { return };
+            let answer = if decline {
+                json!({"type":"decline"})
+            } else {
+                json!({"type":"save","secret":secret})
+            };
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    client.call(
+                        "secretRequest.answer",
+                        json!({"threadId": thread_id, "requestId": request_id, "answer": answer}),
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.secret_responding = false;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub(super) fn transcript_body(
         &self,
         detail: &Value,
@@ -2867,6 +2917,89 @@ impl Native {
                     .w_full()
                     .justify_center()
                     .child(div().w_full().max_w(chat_mw).child(row_el)),
+            );
+        }
+
+        // Private agent secret request card. The value is masked locally and
+        // delivered only to an owner-only file by the backend; Save/Decline
+        // close the card through the secretRequest.answer RPC.
+        if let Some(secret_req) = active_secret_request(thread_v) {
+            let rid = str_at(&secret_req, "requestId").to_string();
+            let label = str_at(&secret_req, "label").to_string();
+            let reason = str_at(&secret_req, "reason").to_string();
+            let tid = str_at(thread_v, "id").to_string();
+            let responding = self.secret_responding;
+            let mut card = v_flex()
+                .w_full()
+                .border_1()
+                .border_color(theme.border)
+                .rounded(px(12.))
+                .px(px(14.))
+                .py(px(12.))
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(crate::i18n::t_text(label)),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(crate::i18n::t_text(reason)),
+                )
+                .child(
+                    div()
+                        .border_1()
+                        .border_color(theme.border)
+                        .rounded(px(8.))
+                        .px(px(8.))
+                        .child(Input::new(&self.secret_input).appearance(false).mask_toggle()),
+                );
+            let rid_save = rid.clone();
+            let tid_save = tid.clone();
+            let rid_decline = rid.clone();
+            let tid_decline = tid.clone();
+            card = card.child(
+                crate::rtl::h_flex_dir()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id(ElementId::Name(format!("secret-decline-{rid}").into()))
+                            .px(px(10.))
+                            .py(px(5.))
+                            .rounded(px(7.))
+                            .cursor_pointer()
+                            .hover(|h| h.bg(subtle))
+                            .child(div().text_size(px(12.)).child("Decline"))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.respond_secret_request(tid_decline.clone(), rid_decline.clone(), true, _w, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id(ElementId::Name(format!("secret-save-{rid}").into()))
+                            .px(px(10.))
+                            .py(px(5.))
+                            .rounded(px(7.))
+                            .bg(theme.primary)
+                            .text_color(theme.primary_foreground)
+                            .when(!responding, |d| d.cursor_pointer())
+                            .when(responding, |d| d.opacity(0.55))
+                            .child(div().text_size(px(12.)).child(if responding { "Sending…" } else { "Save" }))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.respond_secret_request(tid_save.clone(), rid_save.clone(), false, _w, cx);
+                            })),
+                    ),
+            );
+            col = col.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(div().w_full().max_w(chat_mw).child(card)),
             );
         }
 

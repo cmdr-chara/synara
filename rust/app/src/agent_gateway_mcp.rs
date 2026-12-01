@@ -778,6 +778,15 @@ pub async fn handle_ws_call(payload: &Value) -> Result<Value, crate::todo::WsErr
 }
 
 async fn call_tool(name: &str, args: &Value, thread: Option<&str>) -> Result<Value, String> {
+    if name == "synara_request_secret" {
+        let Some(thread_id) = thread else {
+            return Err("Secrets can only be requested from a thread-scoped caller.".into());
+        };
+        let Some(turn_id) = active_turn_id(thread_id) else {
+            return Err("Secrets can only be requested during an active turn.".into());
+        };
+        return crate::secret_requests::request_secret_tool(args, thread_id, &turn_id).await;
+    }
     if name.starts_with("synara_") {
         return crate::agent_gateway_synara::call_synara_tool(name, args, thread);
     }

@@ -5,6 +5,7 @@ mod acp_runner;
 mod agent_canvas_tools;
 mod agent_gateway_mcp;
 mod agent_gateway_synara;
+mod secret_requests;
 mod attachments_http;
 mod auth_connections;
 mod auth_http;
@@ -159,6 +160,7 @@ static DATABASE_LIFECYCLE_LOCK: std::sync::OnceLock<
 
 #[tokio::main]
 async fn main() {
+    secret_requests::sweep_expired_secret_files();
     let args: Vec<String> = std::env::args().collect();
     if args
         .get(1)

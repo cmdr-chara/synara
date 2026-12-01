@@ -1966,6 +1966,11 @@ pub struct Native {
     pi_drafts: std::collections::HashMap<String, std::collections::HashMap<String, PiDraft>>,
     pi_qidx: std::collections::HashMap<String, usize>,
     pi_responding: bool,
+    /// Private input and submission state for an agent secret request card.
+    /// The typed value is sent only through secretRequest.answer; it is never
+    /// inserted into the composer, transcript, or orchestration payload.
+    secret_input: Entity<InputState>,
+    secret_responding: bool,
     // Git actions (upstream GitActionsControl + GitCommitDialog/GitCreatePrDialog).
     git_dialog: Option<GitDialog>,
     git_msg_input: Option<Entity<InputState>>,
@@ -2013,6 +2018,31 @@ enum GitDialog {
 struct PiDraft {
     options: Vec<String>,
     custom: String,
+}
+
+/// Newest unresolved private secret request for a thread. Resolution is
+/// derived from the `secret.resolved` activity because the raw secret itself
+/// must never reach projections or the shell.
+fn active_secret_request(thread_v: &Value) -> Option<Value> {
+    let activities = arr(thread_v, "activities");
+    let resolved: std::collections::HashSet<String> = activities
+        .iter()
+        .filter(|a| str_at(a, "kind") == "secret.resolved")
+        .map(|a| str_at(get(a, "payload"), "requestId").to_string())
+        .filter(|rid| !rid.is_empty())
+        .collect();
+    activities.iter().rev().find_map(|a| {
+        if str_at(a, "kind") != "secret.requested" {
+            return None;
+        }
+        let payload = get(a, "payload");
+        let rid = str_at(payload, "requestId");
+        if rid.is_empty() || resolved.contains(rid) {
+            None
+        } else {
+            Some(payload.clone())
+        }
+    })
 }
 
 /// The first actionable blocking userInput prompt of a thread detail
@@ -3478,6 +3508,10 @@ impl Native {
     pub fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let composer = cx.new(|cx| InputState::new(window, cx).placeholder(""));
+            let secret_input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::i18n::t("computer:masterPassword"))
+            });
+            secret_input.update(cx, |state, cx| state.set_masked(true, window, cx));
             cx.subscribe_in(
                 &composer,
                 window,
@@ -4044,6 +4078,8 @@ impl Native {
                 pi_drafts: std::collections::HashMap::new(),
                 pi_qidx: std::collections::HashMap::new(),
                 pi_responding: false,
+                secret_input,
+                secret_responding: false,
                 find_open: false,
                 find_input: None,
                 find_query: String::new(),

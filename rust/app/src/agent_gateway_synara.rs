@@ -30,6 +30,21 @@ fn def(name: &str, description: &str, input_schema: Value) -> Value {
 pub(crate) fn synara_tool_definitions() -> Vec<Value> {
     let mut tools = vec![
         def(
+            "synara_request_secret",
+            "Ask the user for a password, token, or other secret in a private card in this chat, instead of asking them to paste it into the conversation. Use it whenever a command needs a secret, such as a sudo password when passwordless sudo is unavailable. The call waits until the user answers. On save it returns `file`: an owner-only file holding exactly the value, with no trailing newline. Read it only inside the command that needs it and never print, echo, or copy it. Examples: `sudo -S -p '' <command> < <file>`; `TOKEN=\"$(cat <file>)\" <command>`. The file is deleted after 24 hours. A declined request means the user chose not to share it: do not ask again in chat or another way; say what is blocked. After cancelled or timed_out, ask again only if the secret is still needed.",
+            schema(
+                json!({
+                    "label": {"type": "string", "minLength": 1, "maxLength": 120, "description": "Card title, such as 'sudo password' or 'GitHub token'."},
+                    "reason": {"type": "string", "minLength": 1, "maxLength": 1000, "description": "One or two sentences: what it is for and where to get it."},
+                    "url": {"type": "string", "description": "Optional http(s) page where the user can get the value."},
+                    "placeholder": {"type": "string", "maxLength": 120, "description": "Optional input placeholder."},
+                    "delivery": {"type": "string", "enum": ["file"], "description": "Always file: the value is written to an owner-only file."},
+                    "timeoutMs": {"type": "integer", "minimum": 10000, "maximum": 3600000, "description": "How long to wait for an answer. Defaults to 10 minutes."},
+                }),
+                &["label", "reason"],
+            ),
+        ),
+        def(
             "synara_list_todos",
             "List the user's to-dos from the Tasks list. Completed ones are hidden unless includeCompleted is true. Returns at most 200 and reports truncated when there are more; notes are cut to 500 characters unless todoId selects one to-do.",
             schema(

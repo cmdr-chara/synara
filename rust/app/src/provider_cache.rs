@@ -1352,7 +1352,12 @@ fn dynamic_discovery_result(provider: &str, payload: &Value) -> Option<Result<Va
         .get("forceReload")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let cache_key = format!("models:{provider}:{cwd}");
+    let instance_key = payload
+        .get("instanceId")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(provider);
+    let cache_key = format!("models:{provider}:{instance_key}:{cwd}");
     if let Some(cached) = cached_discovery(&cache_key, force_reload) {
         return Some(Ok(cached));
     }

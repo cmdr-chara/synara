@@ -946,82 +946,90 @@ impl Native {
                 }
             }
 
-            // Composer stays visible in both tabs, like the upstream issue panel.
-            if self.issue_comment_input.is_none() {
-                let st = cx.new(|cx| {
-                    gpui_kit::component::input::TextareaState::new(window, cx)
-                        .placeholder("Comment on this issue…")
-                        .auto_grow(1, 6)
-                        .submit_on_enter(true)
-                });
-                cx.subscribe_in(&st, window, |this, _s, event, _w, cx| {
-                    if let gpui_kit::component::input::InputEvent::PressEnter { shift, .. } = event
-                    {
-                        if !shift {
-                            this.post_issue_comment(cx);
-                        }
-                    }
-                })
-                .detach();
-                self.issue_comment_input = Some(st);
-            }
-            let input = self.issue_comment_input.clone().unwrap();
-            content = content.child(
-                crate::rtl::h_flex_dir()
-                    .mt_2()
-                    .w_full()
-                    .items_end()
-                    .gap_1p5()
-                    .rounded(px(24.))
-                    .border_1()
-                    .border_color(theme.border.opacity(0.6))
-                    .py_1()
-                    .pl_3()
-                    .pr_1p5()
-                    .child(
-                        div()
-                            .size(px(20.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(theme.secondary)
-                            .mb(px(4.))
-                            .child(
-                                Icon::new(AssetIcon::CircleDot)
-                                    .size(px(12.))
-                                    .text_color(muted),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(gpui_kit::component::input::Textarea::new(&input)),
-                    )
-                    .child(
-                        div()
-                            .id("issue-comment-send")
-                            .size(px(28.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .cursor_pointer()
-                            .bg(theme.accent)
-                            .when(self.issue_comment_posting, |d| d.opacity(0.35))
-                            .on_click(cx.listener(|this, _e, _w, cx| {
+            if str_at(&detail, "forge") == "gitlab" {
+                content = content.child(div().mt_2().text_size(px(12.)).text_color(muted).child(
+                    "GitLab issues are read-only in Synara. Open the issue in GitLab to comment.",
+                ));
+            } else {
+                // Composer stays visible in both tabs, like the upstream issue panel.
+                if self.issue_comment_input.is_none() {
+                    let st = cx.new(|cx| {
+                        gpui_kit::component::input::TextareaState::new(window, cx)
+                            .placeholder("Comment on this issue…")
+                            .auto_grow(1, 6)
+                            .submit_on_enter(true)
+                    });
+                    cx.subscribe_in(&st, window, |this, _s, event, _w, cx| {
+                        if let gpui_kit::component::input::InputEvent::PressEnter {
+                            shift, ..
+                        } = event
+                        {
+                            if !shift {
                                 this.post_issue_comment(cx);
-                            }))
-                            .child(
-                                svg_icon(icons::SEND)
-                                    .size(px(14.))
-                                    .text_color(theme.accent_foreground),
-                            ),
-                    ),
-            );
+                            }
+                        }
+                    })
+                    .detach();
+                    self.issue_comment_input = Some(st);
+                }
+                let input = self.issue_comment_input.clone().unwrap();
+                content = content.child(
+                    crate::rtl::h_flex_dir()
+                        .mt_2()
+                        .w_full()
+                        .items_end()
+                        .gap_1p5()
+                        .rounded(px(24.))
+                        .border_1()
+                        .border_color(theme.border.opacity(0.6))
+                        .py_1()
+                        .pl_3()
+                        .pr_1p5()
+                        .child(
+                            div()
+                                .size(px(20.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(theme.secondary)
+                                .mb(px(4.))
+                                .child(
+                                    Icon::new(AssetIcon::CircleDot)
+                                        .size(px(12.))
+                                        .text_color(muted),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(gpui_kit::component::input::Textarea::new(&input)),
+                        )
+                        .child(
+                            div()
+                                .id("issue-comment-send")
+                                .size(px(28.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .cursor_pointer()
+                                .bg(theme.accent)
+                                .when(self.issue_comment_posting, |d| d.opacity(0.35))
+                                .on_click(cx.listener(|this, _e, _w, cx| {
+                                    this.post_issue_comment(cx);
+                                }))
+                                .child(
+                                    svg_icon(icons::SEND)
+                                        .size(px(14.))
+                                        .text_color(theme.accent_foreground),
+                                ),
+                        ),
+                );
+            }
         }
 
         v_flex()

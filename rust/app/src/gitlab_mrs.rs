@@ -315,6 +315,72 @@ pub fn normalize_detail(
 }
 
 // ---------------------------------------------------------------------------
+// read-only issue transport for githubInbox
+// ---------------------------------------------------------------------------
+
+fn project_web_url(repo: &str) -> Option<String> {
+    let (host, path) = split_repo(repo)?;
+    Some(format!("https://{host}/{path}"))
+}
+
+/// List issues through `glab` without ever holding a token in Synara. Output is
+/// the raw REST-like JSON array produced by the CLI; normalization lives in
+/// github_inbox beside the GitHub row normalization.
+pub fn list_issues(
+    repo: &str,
+    state: &str,
+    sort: &str,
+    cwd: &str,
+) -> Result<(Vec<Value>, bool), WsErr> {
+    let web = project_web_url(repo).ok_or_else(|| err("invalid GitLab repository encoding"))?;
+    let mut args = vec![
+        "issue".into(),
+        "list".into(),
+        "--repo".into(),
+        web,
+        "--output".into(),
+        "json".into(),
+        "--per-page".into(),
+        "100".into(),
+        "--order".into(),
+        if sort == "created" {
+            "created_at"
+        } else {
+            "updated_at"
+        }
+        .into(),
+        "--sort".into(),
+        "desc".into(),
+    ];
+    if state == "closed" {
+        args.push("--closed".into());
+    }
+    let value = glab(&args, cwd, "Failed to list GitLab issues")?;
+    let issues = value.as_array().cloned().unwrap_or_default();
+    let truncated = issues.len() >= 100;
+    Ok((issues, truncated))
+}
+
+/// Read one issue. Comments intentionally stay in GitLab for the read-only
+/// panel; `user_notes_count` preserves the fact that more discussion exists.
+pub fn issue_view(repo: &str, number: i64, cwd: &str) -> Result<Value, WsErr> {
+    let web = project_web_url(repo).ok_or_else(|| err("invalid GitLab repository encoding"))?;
+    glab(
+        &[
+            "issue".into(),
+            "view".into(),
+            number.to_string(),
+            "--repo".into(),
+            web,
+            "--output".into(),
+            "json".into(),
+        ],
+        cwd,
+        "Failed to load GitLab issue",
+    )
+}
+
+// ---------------------------------------------------------------------------
 // endpoints
 // ---------------------------------------------------------------------------
 

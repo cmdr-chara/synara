@@ -269,7 +269,15 @@ fn project_by_id(id: &str) -> Option<Project> {
 }
 
 fn validate_project_repository(project: &Project, input: &str) -> Result<String, WsErr> {
-    let repository = crate::pull_requests::validate_repository(input)?;
+    let repository = if crate::gitlab_mrs::is_gitlab_repo(input.trim()) {
+        let normalized = input.trim();
+        if crate::gitlab_mrs::split_repo(normalized).is_none() {
+            return Err(err("Invalid GitLab repository identity."));
+        }
+        normalized.to_string()
+    } else {
+        crate::pull_requests::validate_repository(input)?
+    };
     let inventory = crate::pull_requests::resolve_repositories(&project.workspace_root)?;
     inventory
         .into_iter()
@@ -579,6 +587,79 @@ fn issue_entry(
     Value::Object(e)
 }
 
+// GitLab REST/`glab` issue JSON is translated into the small GraphQL-shaped
+// node `issue_entry` already consumes, keeping one row contract for both forges.
+fn same_host_url(value: &Value, host: &str) -> Option<String> {
+    let text = opt_str(value)?;
+    let lower_host = host.to_ascii_lowercase();
+    for scheme in ["https://", "http://"] {
+        let prefix = format!("{scheme}{lower_host}/");
+        if text.to_ascii_lowercase().starts_with(&prefix)
+            && !text[..scheme.len() + host.len()].contains('@')
+        {
+            return Some(text);
+        }
+    }
+    None
+}
+
+fn gitlab_actor_node(node: &Value, host: &str) -> Value {
+    let Some(login) = opt_str(get(node, "username")) else {
+        return Value::Null;
+    };
+    json!({
+        "login": login,
+        "name": opt_str(get(node, "name")),
+        "avatarUrl": opt_str(get(node, "avatar_url")),
+        "url": same_host_url(get(node, "web_url"), host),
+    })
+}
+
+fn gitlab_issue_node(node: &Value, repo: &str) -> Value {
+    let host = repo.split('/').next().unwrap_or("");
+    let labels = get(node, "labels")
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|label| {
+            let name = label
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| opt_str(get(&label, "name")))?;
+            Some(json!({"name": name, "color": opt_str(get(&label, "color"))}))
+        })
+        .collect::<Vec<_>>();
+    let assignees = get(node, "assignees")
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|assignee| gitlab_actor_node(assignee, host))
+        .filter(|assignee| !assignee.is_null())
+        .collect::<Vec<_>>();
+    let number = get(node, "iid")
+        .as_i64()
+        .unwrap_or_else(|| non_negative(get(node, "number")));
+    let web_url = same_host_url(get(node, "web_url"), host)
+        .unwrap_or_else(|| format!("https://{repo}/-/issues/{number}"));
+    json!({
+        "number": number,
+        "title": str_at(node, "title"),
+        "url": web_url,
+        "author": gitlab_actor_node(get(node, "author"), host),
+        "state": if str_at(node, "state") == "closed" { "CLOSED" } else { "OPEN" },
+        "stateReason": Value::Null,
+        "labels": {"nodes": labels},
+        "assignees": {"nodes": assignees},
+        "comments": {"totalCount": non_negative(get(node, "user_notes_count"))},
+        "createdAt": str_at(node, "created_at"),
+        "updatedAt": str_at(node, "updated_at"),
+        "closedAt": opt_str(get(node, "closed_at")),
+        "body": str_at(node, "description"),
+    })
+}
+
 fn list_error(
     project: &Project,
     repository: Value,
@@ -650,6 +731,45 @@ fn list(payload: &Value) -> Result<Value, WsErr> {
 
     for (repo, owners) in &repo_projects {
         let cwd = &owners[0].workspace_root;
+        if crate::gitlab_mrs::is_gitlab_repo(repo) {
+            match crate::gitlab_mrs::list_issues(repo, state, sort, cwd) {
+                Ok((issues, truncated)) => {
+                    batches.push(json!({
+                        "repository": repo,
+                        "projectIds": owners.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
+                        "truncatedPullRequests": false,
+                        "truncatedIssues": truncated,
+                        "totalPullRequests": 0,
+                        "totalIssues": issues.len() as i64,
+                        "fetchedAt": now_iso(),
+                    }));
+                    let no_involvement = HashSet::new();
+                    for issue in &issues {
+                        let node = gitlab_issue_node(issue, repo);
+                        items.push(issue_entry(
+                            &node,
+                            repo,
+                            owners,
+                            "",
+                            &no_involvement,
+                            &pin_set,
+                        ));
+                    }
+                }
+                Err(e) => {
+                    for p in owners {
+                        errors.push(list_error(
+                            p,
+                            json!(repo),
+                            e.0.clone(),
+                            "unavailable",
+                            Value::Null,
+                        ));
+                    }
+                }
+            }
+            continue;
+        }
         let resp = graphql(&inbox_query(sort), &inbox_vars(repo, state), cwd);
         let inv_resp = graphql(
             &involvement_query(),
@@ -828,6 +948,40 @@ fn issue_detail(payload: &Value) -> Result<Value, WsErr> {
         )));
     };
     let repo = validate_project_repository(&project, str_at(payload, "repository"))?;
+    if crate::gitlab_mrs::is_gitlab_repo(&repo) {
+        let raw = crate::gitlab_mrs::issue_view(&repo, number, &project.workspace_root)
+            .map_err(|e| detail_error(e.0))?;
+        let issue = gitlab_issue_node(&raw, &repo);
+        if non_negative(get(&issue, "number")) != number {
+            return Err(detail_error(format!(
+                "GitLab issue #{number} could not be read."
+            )));
+        }
+        let state = issue_state(&issue);
+        let comment_count = non_negative(get(get(&issue, "comments"), "totalCount"));
+        return Ok(json!({
+            "projectId": project.id,
+            "projectTitle": project.title,
+            "workspaceRoot": project.workspace_root,
+            "repository": repo,
+            "number": number,
+            "title": get(&issue, "title"),
+            "url": get(&issue, "url"),
+            "author": actor(get(&issue, "author")),
+            "state": state,
+            "stateReason": Value::Null,
+            "labels": labels(&issue),
+            "assignees": inbox_actors(&issue, "assignees"),
+            "commentCount": comment_count,
+            "createdAt": get(&issue, "createdAt"),
+            "updatedAt": get(&issue, "updatedAt"),
+            "closedAt": get(&issue, "closedAt"),
+            "body": str_at(&issue, "body"),
+            "comments": [],
+            "commentsTruncated": comment_count > 0,
+            "forge": "gitlab",
+        }));
+    }
     let (owner, name) = repo.split_once('/').unwrap_or(("", ""));
     let response = graphql(
         issue_detail_query(),
@@ -908,6 +1062,11 @@ fn issue_comment(payload: &Value) -> Result<Value, WsErr> {
         return Err(err(format!("Project '{project_id}' was not found.")));
     };
     let repo = validate_project_repository(&project, str_at(payload, "repository"))?;
+    if crate::gitlab_mrs::is_gitlab_repo(&repo) {
+        return Err(err(
+            "GitLab issues are read-only in Synara; open the issue in GitLab to comment.",
+        ));
+    }
     let out = crate::pull_requests::gh_stdin(
         &[
             "issue".into(),
@@ -931,6 +1090,56 @@ fn issue_comment(payload: &Value) -> Result<Value, WsErr> {
         "number": number,
         "workspaceRoot": project.workspace_root,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gitlab_issue_normalizes_to_inbox_node() {
+        let raw = json!({
+            "iid": 7,
+            "title": "Broken pipeline",
+            "web_url": "https://evil.example/group/repo/-/issues/7",
+            "author": {"username": "ada", "name": "Ada", "avatar_url": "https://gitlab.com/a.png", "web_url": "https://gitlab.com/ada"},
+            "state": "closed",
+            "labels": ["bug", {"name": "backend", "color": "#ff0000"}],
+            "assignees": [{"username": "grace", "name": "Grace", "web_url": "https://gitlab.com/grace"}],
+            "user_notes_count": 4,
+            "created_at": "2026-01-01T00:00:00.000Z",
+            "updated_at": "2026-01-02T00:00:00.000Z",
+            "closed_at": "2026-01-03T00:00:00.000Z",
+            "description": "body",
+        });
+        let node = gitlab_issue_node(&raw, "gitlab.com/group/repo");
+        assert_eq!(non_negative(get(&node, "number")), 7);
+        assert_eq!(
+            str_at(&node, "url"),
+            "https://gitlab.com/group/repo/-/issues/7"
+        );
+        assert_eq!(issue_state(&node), "closed");
+        assert_eq!(non_negative(get(get(&node, "comments"), "totalCount")), 4);
+        assert_eq!(labels(&node).len(), 2);
+        assert_eq!(inbox_actors(&node, "assignees").len(), 1);
+        assert_eq!(str_at(&node, "body"), "body");
+    }
+
+    #[test]
+    fn same_host_url_rejects_other_hosts() {
+        assert_eq!(
+            same_host_url(&json!("https://gitlab.com/group/repo"), "gitlab.com"),
+            Some("https://gitlab.com/group/repo".to_string())
+        );
+        assert_eq!(
+            same_host_url(&json!("https://evil.example/group/repo"), "gitlab.com"),
+            None
+        );
+        assert_eq!(
+            same_host_url(&json!("javascript:alert(1)"), "gitlab.com"),
+            None
+        );
+    }
 }
 
 #[allow(dead_code)]

@@ -1541,6 +1541,37 @@ fn suggest(payload: &Value) -> Result<Value, WsErr> {
     Ok(json!({"drafts":drafts,"found":found,"message":message}))
 }
 
+fn remove_bot(payload: &Value) -> Result<Value, WsErr> {
+    let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
+    if id.is_empty() { return Err(err("Missing bot id.")) }
+    let conn = conn()?;
+    let kind: String = conn.query_row(
+        "SELECT kind FROM bot_profiles WHERE project_id=?1",
+        [id], |r| r.get(0),
+    ).map_err(|_| err("Bot was not found."))?;
+    if kind == "main" { return Err(err("SynBot cannot be removed.")) }
+    let title: String = conn.query_row(
+        "SELECT title FROM projection_projects WHERE project_id=?1",
+        [id], |r| r.get(0),
+    ).unwrap_or_default();
+    let stamp = now();
+    conn.execute(
+        "UPDATE bot_delegations SET state=CASE WHEN to_project_id=?1 THEN 'failed' ELSE 'cancelled' END,\
+         result_summary=CASE WHEN to_project_id=?1 THEN 'The bot was removed.' ELSE result_summary END,\
+         settled_at=?2,updated_at=?2 WHERE settled_at IS NULL AND state IN ('awaiting-start','sent','working','waiting') AND (from_project_id=?1 OR to_project_id=?1)",
+        params![id,stamp],
+    ).map_err(|e| err(format!("settle bot delegations: {e}")))?;
+    if !title.is_empty() {
+        crate::project_agent::handle(
+            "projectAgent.deleteGroup",
+            &json!({"requestId":format!("synbot-remove:{id}"),"projectId":id,"confirmName":title}),
+        ).map_err(|e| err(format!("Could not remove the bot: {}",e.0)))?;
+    }
+    conn.execute("DELETE FROM bot_profiles WHERE project_id=?1 AND kind<>'main'", [id])
+        .map_err(|e| err(e.to_string()))?;
+    Ok(json!({"removed":true,"id":id}))
+}
+
 pub(crate) fn handles(tag: &str) -> bool {
     matches!(
         tag,
@@ -1558,14 +1589,7 @@ pub(crate) fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
         "bots.snapshot" => snapshot(),
         "bots.create" => create_bot_record(payload, "bot"),
         "bots.update" => update_bot(payload),
-        "bots.remove" => {
-            let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
-            let conn = conn()?;
-            conn.execute("DELETE FROM bot_profiles WHERE project_id=?1 AND kind<>'main'", [id])
-                .map_err(|e| err(e.to_string()))?;
-            let _ = crate::project_agent::handle("projectAgent.deleteGroup", &json!({"projectId":id}));
-            Ok(json!({"removed":true,"id":id}))
-        }
+        "bots.remove" => remove_bot(payload),
         "bots.updateSettings" => {
             let conn = conn()?;
             let mut current = settings(&conn);

@@ -5864,35 +5864,27 @@ impl Native {
             if mind_projects.len() > 1 {
                 let all_selected = self.mind_project_filter.is_none();
                 filter_row = filter_row.child(
-                    div()
-                        .id(ElementId::Name("mind-filter-all".into()))
-                        .cursor_pointer()
-                        .rounded_full()
-                        .px_2()
-                        .py_1()
-                        .text_xs()
-                        .when(all_selected, |d| d.bg(theme.secondary))
-                        .when(!all_selected, |d| d.hover(|h| h.bg(theme.secondary.opacity(0.65))))
-                        .child("All")
+                    Button::new("mind-filter-all")
+                        .outline()
+                        .compact()
+                        .h(px(24.))
+                        .when(all_selected, |b| b.primary())
+                        .label("All")
                         .on_click(cx.listener(|this, _e, _w, cx| {
                             this.mind_project_filter = None;
                             this.fetch_mind(cx);
                         })),
                 );
-                for (project_id, project_title) in mind_projects.iter().take(12).cloned() {
+                for (project_id, project_title) in mind_projects.iter().cloned() {
                     let selected = self.mind_project_filter.as_deref() == Some(project_id.as_str());
                     let click_project = project_id.clone();
                     filter_row = filter_row.child(
-                        div()
-                            .id(ElementId::Name(format!("mind-filter-{project_id}").into()))
-                            .cursor_pointer()
-                            .rounded_full()
-                            .px_2()
-                            .py_1()
-                            .text_xs()
-                            .when(selected, |d| d.bg(theme.secondary))
-                            .when(!selected, |d| d.hover(|h| h.bg(theme.secondary.opacity(0.65))))
-                            .child(project_title)
+                        Button::new(SharedString::from(format!("mind-filter-{project_id}")))
+                            .outline()
+                            .compact()
+                            .h(px(24.))
+                            .when(selected, |b| b.primary())
+                            .label(project_title)
                             .on_click(cx.listener(move |this, _e, _w, cx| {
                                 this.mind_project_filter = Some(click_project.clone());
                                 this.fetch_mind(cx);
@@ -5968,12 +5960,11 @@ impl Native {
                                     crate::rtl::h_flex_dir()
                                         .gap_2()
                                         .child(
-                                            div()
-                                                .id(ElementId::Name(format!("mind-edit-{memory_id}").into()))
-                                                .cursor_pointer()
-                                                .text_xs()
-                                                .text_color(theme.foreground)
-                                                .child("Edit")
+                                            Button::new(SharedString::from(format!("mind-edit-{memory_id}")))
+                                                .ghost()
+                                                .compact()
+                                                .h(px(24.))
+                                                .label("Edit")
                                                 .on_click(cx.listener(move |this, _e, w, cx| {
                                                     this.mind_editing = Some(edit_open_memory_id.clone());
                                                     this.mind_history_for = None;
@@ -5985,34 +5976,32 @@ impl Native {
                                                 })),
                                         )
                                         .child(
-                                            div()
-                                                .id(ElementId::Name(format!("mind-history-{memory_id}").into()))
-                                                .cursor_pointer()
-                                                .text_xs()
-                                                .text_color(theme.foreground)
-                                                .child("History")
+                                            Button::new(SharedString::from(format!("mind-history-{memory_id}")))
+                                                .ghost()
+                                                .compact()
+                                                .h(px(24.))
+                                                .label("History")
                                                 .on_click(cx.listener(move |this, _e, _w, cx| {
                                                     this.fetch_mind_history(history_project_id.clone(), history_memory_id.clone(), cx);
                                                 })),
                                         )
                                         .child(
-                                            div()
-                                                .id(ElementId::Name(format!("mind-pin-{memory_id}").into()))
-                                                .cursor_pointer()
-                                                .text_xs()
-                                                .text_color(theme.foreground)
-                                                .child(pin_label)
+                                            Button::new(SharedString::from(format!("mind-pin-{memory_id}")))
+                                                .ghost()
+                                                .compact()
+                                                .h(px(24.))
+                                                .label(pin_label)
                                                 .on_click(cx.listener(move |this, _e, _w, cx| {
                                                     this.mind_action("mind.setPinned", pin_method_payload.clone(), cx);
                                                 })),
                                         )
                                         .child(
-                                            div()
-                                                .id(ElementId::Name(format!("mind-forget-{memory_id}").into()))
-                                                .cursor_pointer()
-                                                .text_xs()
-                                                .text_color(theme.danger)
-                                                .child("Forget")
+                                            Button::new(SharedString::from(format!("mind-forget-{memory_id}")))
+                                                .ghost()
+                                                .compact()
+                                                .danger()
+                                                .h(px(24.))
+                                                .label("Forget")
                                                 .on_click(cx.listener(move |this, _e, _w, cx| {
                                                     this.mind_action("mind.forget", forget_payload.clone(), cx);
                                                 })),
@@ -6028,12 +6017,11 @@ impl Native {
                                         .justify_end()
                                         .gap_2()
                                         .child(
-                                            div()
-                                                .id(ElementId::Name(format!("mind-save-{memory_id}").into()))
-                                                .cursor_pointer()
-                                                .text_xs()
-                                                .text_color(theme.foreground)
-                                                .child("Save")
+                                            Button::new(SharedString::from(format!("mind-save-{memory_id}")))
+                                                .primary()
+                                                .compact()
+                                                .h(px(24.))
+                                                .label("Save")
                                                 .on_click(cx.listener(move |this, _e, _w, cx| {
                                                     let text = this.mind_edit_input.read(cx).value().to_string();
                                                     this.mind_editing = None;
@@ -6045,12 +6033,11 @@ impl Native {
                                                 })),
                                         )
                                         .child(
-                                            div()
-                                                .id(ElementId::Name(format!("mind-cancel-{memory_id}").into()))
-                                                .cursor_pointer()
-                                                .text_xs()
-                                                .text_color(theme.muted_foreground)
-                                                .child("Cancel")
+                                            Button::new(SharedString::from(format!("mind-cancel-{memory_id}")))
+                                                .ghost()
+                                                .compact()
+                                                .h(px(24.))
+                                                .label("Cancel")
                                                 .on_click(cx.listener(|this, _e, _w, cx| {
                                                     this.mind_editing = None;
                                                     cx.notify();
@@ -6083,7 +6070,7 @@ impl Native {
                         .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child("Mind")),
                 )
                 .child(
-                    v_flex().flex_1().items_center().child(
+                    v_flex().flex_1().items_center().overflow_y_scrollbar().child(
                         v_flex()
                             .w(px(680.))
                             .pt(px(24.))
@@ -6100,24 +6087,22 @@ impl Native {
                                     .items_center()
                                     .child(div().flex_1().child(Input::new(&self.mind_search_input).appearance(false)))
                                     .child(
-                                        div()
-                                            .id(ElementId::Name("mind-search-submit".into()))
-                                            .cursor_pointer()
-                                            .text_xs()
-                                            .text_color(theme.foreground)
-                                            .child("Search")
+                                        Button::new("mind-search-submit")
+                                            .primary()
+                                            .compact()
+                                            .h(px(28.))
+                                            .label("Search")
                                             .on_click(cx.listener(|this, _e, _w, cx| {
                                                 this.mind_query = this.mind_search_input.read(cx).value().to_string();
                                                 this.fetch_mind(cx);
                                             })),
                                     )
                                     .child(
-                                        div()
-                                            .id(ElementId::Name("mind-search-clear".into()))
-                                            .cursor_pointer()
-                                            .text_xs()
-                                            .text_color(theme.muted_foreground)
-                                            .child("Clear")
+                                        Button::new("mind-search-clear")
+                                            .ghost()
+                                            .compact()
+                                            .h(px(28.))
+                                            .label("Clear")
                                             .on_click(cx.listener(|this, _e, w, cx| {
                                                 this.mind_query.clear();
                                                 this.mind_search_input.update(cx, |state, cx| state.set_value("", w, cx));
@@ -6153,12 +6138,12 @@ impl Native {
                                         crate::rtl::h_flex_dir()
                                             .justify_end()
                                             .child(
-                                                div()
-                                                    .id(ElementId::Name("mind-profile-save".into()))
-                                                    .cursor_pointer()
-                                                    .text_xs()
-                                                    .text_color(theme.foreground)
-                                                    .child("Save profile")
+                                                Button::new("mind-profile-save")
+                                                    .primary()
+                                                    .compact()
+                                                    .h(px(26.))
+                                                    .disabled(mind_project_id.is_empty())
+                                                    .label("Save profile")
                                                     .on_click(cx.listener(move |this, _e, _w, cx| {
                                                         if mind_project_id.is_empty() {
                                                             return;
@@ -8571,16 +8556,11 @@ impl Native {
             if merge_proof_enabled && !worker.is_empty() && !pr_url.is_empty() {
                 let proof_thread = worker.clone();
                 actions = actions.child(
-                    div()
-                        .id(SharedString::from(format!("proof-bot-task-{index}")))
-                        .px_2()
-                        .py_1()
-                        .rounded(px(5.))
-                        .cursor_pointer()
-                        .text_size(px(11.))
-                        .text_color(theme.foreground)
-                        .hover(|d| d.bg(subtle))
-                        .child("Proof")
+                    Button::new(SharedString::from(format!("proof-bot-task-{index}")))
+                        .ghost()
+                        .compact()
+                        .h(px(24.))
+                        .label("Proof")
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             this.fetch_bot_merge_proof(proof_thread.clone(), cx);
                         })),
@@ -8589,16 +8569,11 @@ impl Native {
             if !worker.is_empty() {
                 let worker_open = worker.clone();
                 actions = actions.child(
-                    div()
-                        .id(SharedString::from(format!("open-bot-task-{index}")))
-                        .px_2()
-                        .py_1()
-                        .rounded(px(5.))
-                        .cursor_pointer()
-                        .text_size(px(11.))
-                        .text_color(theme.foreground)
-                        .hover(|d| d.bg(subtle))
-                        .child("Open")
+                    Button::new(SharedString::from(format!("open-bot-task-{index}")))
+                        .ghost()
+                        .compact()
+                        .h(px(24.))
+                        .label("Open")
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             this.open_split_thread(worker_open.clone(), cx);
                             if merge_proof_enabled && !pr_url.is_empty() {
@@ -8610,16 +8585,11 @@ impl Native {
             if active && !task_id.is_empty() {
                 let stop_id = task_id.clone();
                 actions = actions.child(
-                    div()
-                        .id(SharedString::from(format!("stop-bot-task-{index}")))
-                        .px_2()
-                        .py_1()
-                        .rounded(px(5.))
-                        .cursor_pointer()
-                        .text_size(px(11.))
-                        .text_color(theme.muted_foreground)
-                        .hover(|d| d.bg(subtle))
-                        .child("Stop")
+                    Button::new(SharedString::from(format!("stop-bot-task-{index}")))
+                        .ghost()
+                        .compact()
+                        .h(px(24.))
+                        .label("Stop")
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             this.stop_bot_task(stop_id.clone(), cx);
                         })),

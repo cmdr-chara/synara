@@ -5583,6 +5583,22 @@ impl Render for Native {
             |id: &'static str, icon: &'static [u8], active: bool, _cx: &mut Context<Self>| {
                 div()
                     .id(ElementId::Name(id.into()))
+                    .role(gpui::Role::Button)
+                    .aria_label(match id {
+                        "nav-home" => "Home",
+                        "nav-inbox" => "Inbox",
+                        "nav-spaces" => "Projects",
+                        "nav-mind" => "Mind",
+                        "nav-tasks" => "Tasks",
+                        "nav-pullrequests" => "Code review",
+                        "nav-automations" => "Automations",
+                        "nav-studio" => "Studio",
+                        "nav-sidebartoggle" => "Toggle sidebar",
+                        "nav-handoff" => "Git actions",
+                        "nav-env" => "Environment panel",
+                        "nav-dock" => "Changes panel",
+                        _ => id,
+                    })
                     .size(px(36.))
                     .flex()
                     .items_center()

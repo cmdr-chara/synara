@@ -306,6 +306,9 @@ impl Native {
             let provider_icon = provider_icon(&thread_provider);
             let mut el = crate::rtl::h_flex_dir()
                 .id(ElementId::Name(format!("thread-{tid}").into()))
+                .role(gpui::Role::Button)
+                .aria_label(title.to_string())
+                .aria_selected(is_sel)
                 .w_full()
                 .h(px(28. * self.density_scale()))
                 .psd(px(indent))
@@ -768,6 +771,8 @@ impl Native {
                 .id(ElementId::Name(
                     format!("project-{}", str_at(project, "id")).into(),
                 ))
+                .role(gpui::Role::Button)
+                .aria_label(format!("{} project", str_at(project, "title")))
                 .cursor_pointer()
                 .rounded_md()
                 .px_2()
@@ -879,6 +884,8 @@ impl Native {
                     page_row = page_row.child(
                         div()
                             .id(ElementId::Name(format!("pgm-{pid_key}").into()))
+                            .role(gpui::Role::Button)
+                            .aria_label("Show more threads")
                             .cursor_pointer()
                             .text_size(px(13.))
                             .text_color(theme.muted_foreground)
@@ -894,6 +901,8 @@ impl Native {
                     page_row = page_row.child(
                         div()
                             .id(ElementId::Name(format!("pgl-{pid_key}").into()))
+                            .role(gpui::Role::Button)
+                            .aria_label("Show fewer threads")
                             .cursor_pointer()
                             .text_size(px(13.))
                             .text_color(theme.muted_foreground)
@@ -913,6 +922,8 @@ impl Native {
         sidebar = sidebar.child(
             div()
                 .id("chats-toggle")
+                .role(gpui::Role::Button)
+                .aria_label(if self.chats_collapsed { "Expand chats" } else { "Collapse chats" })
                 .mt_2()
                 .cursor_pointer()
                 .text_size(px(13.))

@@ -1309,10 +1309,13 @@ fn answer_proposal_card(payload: &Value, card_id: &str) -> Result<Option<Value>,
         return Err(err("This card was already answered."));
     };
     let card = cards[position].clone();
-    let mut remaining = cards;
-    remaining.remove(position);
-    save_proposal_cards(&conn, remaining)?;
+    let remove_card = |conn: &Connection| {
+        let mut remaining = proposal_cards(conn);
+        remaining.retain(|entry| entry.get("id").and_then(Value::as_str) != Some(card_id));
+        save_proposal_cards(conn, remaining)
+    };
     if option_id == "dismiss" || option_id == "not-now" {
+        remove_card(&conn)?;
         return Ok(Some(json!({"cardId":card_id,"optionId":option_id,"createdBotIds":[]})));
     }
     if option_id != "create:0" {
@@ -1333,6 +1336,7 @@ fn answer_proposal_card(payload: &Value, card_id: &str) -> Result<Option<Value>,
         "modelSelection":caller.get("modelSelection").cloned().unwrap_or_else(default_model_selection),
     });
     let created = create_bot_record(&create, "bot")?;
+    remove_card(&conn)?;
     Ok(Some(json!({"cardId":card_id,"optionId":option_id,"createdBotIds":[created.get("id").cloned().unwrap_or(Value::Null)]})))
 }
 

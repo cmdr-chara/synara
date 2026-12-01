@@ -720,6 +720,7 @@ async fn intercept_todo(
     session_role: &str,
 ) -> Option<Option<ClientMessage>> {
     if !text.contains("\"todo.")
+        && !text.contains("\"mind.")
         && !text.contains("\"server.get")
         && !text.contains("\"shell.openInEditor\"")
         && !text.contains("\"git.")
@@ -861,6 +862,7 @@ async fn intercept_todo(
         && tag != "orchestration.subscribeThread"
         && tag != "orchestration.subscribeDomainEvents"
         && !crate::design_canvas_rpc::handles(tag)
+        && !tag.starts_with("mind.")
         && !crate::orchestration_reads::handles(tag)
         && !crate::orchestration_engine::handles(tag)
         && !crate::provider_cache::handles(tag)

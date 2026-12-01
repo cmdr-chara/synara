@@ -337,6 +337,26 @@ fn validate_scope(scope: &Value) -> Result<(), WsErr> {
     Ok(())
 }
 
+fn validate_scope_project_ids(conn: &Connection, scope: &Value) -> Result<(), WsErr> {
+    let Some(items) = scope.get("projects").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for item in items {
+        let id = item.as_str().unwrap_or("").trim();
+        let exists: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM projection_projects WHERE project_id=?1 AND deleted_at IS NULL",
+                [id],
+                |row| row.get(0),
+            )
+            .ok();
+        if exists.is_none() {
+            return Err(err("Bot scope includes a project that does not exist."));
+        }
+    }
+    Ok(())
+}
+
 fn validate_mascot(mascot: &Value) -> Result<(), WsErr> {
     let shape = mascot.get("shape").and_then(Value::as_str).unwrap_or("circle");
     if !matches!(shape, "synara"|"circle"|"square"|"pill"|"triangle"|"hexagon"|"gem"|"clover"|"star"|"drop") {
@@ -434,6 +454,10 @@ fn create_bot_record(payload: &Value, kind: &str) -> Result<Value, WsErr> {
         Some(value) => valid_task_model_selection(value)?,
         None => None,
     };
+    {
+        let scope_conn = conn()?;
+        validate_scope_project_ids(&scope_conn, &scope)?;
+    }
     let project_id = format!("bot-{}", uuid_v4());
     let slug = slugify(name);
     let suffix = &project_id.replace("bot-", "")[..8];
@@ -532,6 +556,7 @@ fn update_bot(payload: &Value) -> Result<Value, WsErr> {
     validate_scope(&scope)?;
     validate_mascot(&mascot)?;
     validate_pinned_skills(&skills)?;
+    validate_scope_project_ids(&conn, &scope)?;
     conn.execute(
         "UPDATE bot_profiles SET role=?2,mascot_shape=?3,mascot_color=?4,scope_json=?5,autonomy=?6,pinned_skills_json=?7,pinned=?8,task_model_selection_json=?10,revision=revision+1,updated_at=?9 WHERE project_id=?1",
         params![id,role,mascot.get("shape").and_then(Value::as_str).unwrap_or("circle"),mascot.get("color").and_then(Value::as_str).unwrap_or("#ff6b0d"),scope.to_string(),autonomy,skills.to_string(),if pinned{1}else{0},now(),task_model.as_ref().map(Value::to_string)],

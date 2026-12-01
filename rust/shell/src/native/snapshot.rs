@@ -2073,6 +2073,29 @@ impl Native {
         .detach();
     }
 
+    pub(super) fn update_bot_settings(&mut self, patch: Value, cx: &mut Context<Self>) {
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let updated = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(c) = ensure_client(&cell) else { return Value::Null };
+                    c.call("bots.updateSettings", patch).unwrap_or(Value::Null)
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                if updated.is_null() {
+                    this.bot_create_error = Some("Could not save SynBot settings.".to_string());
+                } else {
+                    this.bot_create_error = None;
+                }
+                cx.notify();
+                this.fetch_bots(cx);
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn fetch_bots(&self, cx: &mut Context<Self>) {
         let cell = self.client.clone();
         let provider = self.composer_model.0.clone();

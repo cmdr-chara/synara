@@ -7587,6 +7587,90 @@ impl Native {
                     .child(actions_row),
             );
         }
+        let bot_settings = get(&bots_snap, "settings").clone();
+        let recap_task = str_at(&bot_settings, "recapMode") == "task";
+        let control_without_asking = bot_settings.get("controlWithoutAsking").and_then(Value::as_bool).unwrap_or(true);
+        let merge_proof_enabled = bot_settings.get("mergeProofEnabled").and_then(Value::as_bool).unwrap_or(false);
+        let max_parallel = bot_settings.get("maxParallelTasks").and_then(Value::as_i64).unwrap_or(3).clamp(1,8);
+        let mut bot_settings_panel = v_flex()
+            .mx_1()
+            .mb_1()
+            .rounded(px(6.))
+            .child(
+                crate::rtl::h_flex_dir()
+                    .id("toggle-bot-settings")
+                    .h(px(26.))
+                    .px_2()
+                    .items_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(subtle))
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.bot_settings_open = !this.bot_settings_open;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme.muted_foreground)
+                            .child("SynBot settings"),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme.muted_foreground)
+                            .child(if self.bot_settings_open { "⌃" } else { "⌄" }),
+                    ),
+            );
+        if self.bot_settings_open {
+            let setting_row = |label: &'static str, value: String| {
+                crate::rtl::h_flex_dir()
+                    .h(px(24.))
+                    .px_2()
+                    .items_center()
+                    .child(div().text_size(px(11.)).text_color(theme.muted_foreground).child(label))
+                    .child(div().flex_1())
+                    .child(div().text_size(px(11.)).text_color(theme.foreground).child(value))
+            };
+            bot_settings_panel = bot_settings_panel
+                .child(
+                    div()
+                        .id("bot-setting-recap")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.update_bot_settings(json!({"recapMode":if recap_task {"request"} else {"task"}}), cx);
+                        }))
+                        .child(setting_row("Recaps", if recap_task { "Per task".into() } else { "Per request".into() })),
+                )
+                .child(
+                    div()
+                        .id("bot-setting-control")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.update_bot_settings(json!({"controlWithoutAsking":!control_without_asking}), cx);
+                        }))
+                        .child(setting_row("Control other chats", if control_without_asking { "Without asking".into() } else { "Ask first".into() })),
+                )
+                .child(
+                    div()
+                        .id("bot-setting-merge-proof")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.update_bot_settings(json!({"mergeProofEnabled":!merge_proof_enabled}), cx);
+                        }))
+                        .child(setting_row("Merge proof", if merge_proof_enabled { "On".into() } else { "Off".into() })),
+                )
+                .child(
+                    div()
+                        .id("bot-setting-parallel")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.update_bot_settings(json!({"maxParallelTasks":if max_parallel >= 8 {1} else {max_parallel + 1}}), cx);
+                        }))
+                        .child(setting_row("Parallel tasks", max_parallel.to_string())),
+                );
+        }
         let studio_panel = v_flex()
             .flex_1()
             .h_full()
@@ -7650,6 +7734,7 @@ impl Native {
                             .child(crate::i18n::t("workspace:newHub")),
                     ),
             )
+            .child(bot_settings_panel)
             .when(self.bot_create_open, |d| {
                 d.child(
                     v_flex()

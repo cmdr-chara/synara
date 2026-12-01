@@ -1356,7 +1356,7 @@ pub fn read_devin_cloud_transcript(
 pub fn supports_provider(provider: &str) -> bool {
     matches!(
         provider,
-        "devin" | "devinCloud" | "omp" | "cursor" | "grok" | "droid" | "antigravity"
+        "devin" | "devinCloud" | "omp" | "cursor" | "grok" | "droid" | "antigravity" | "copilot"
     )
 }
 

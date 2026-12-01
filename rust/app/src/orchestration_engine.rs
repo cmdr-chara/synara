@@ -3356,6 +3356,11 @@ fn thread_turn_resume(command: &Map<String, Value>) -> Result<Value, WsErr> {
             "Thread '{thread_id}' has no provider to resume with."
         )));
     };
+    // Quota failover: the reactor restarts the turn on the configured
+    // fallback provider instead of the dead one.
+    let provider = s(command, "providerOverride")
+        .filter(|p| !p.trim().is_empty())
+        .unwrap_or(provider);
     let supported = crate::codex_runner::supports_provider(&provider)
         || crate::claude_runner::supports_provider(&provider)
         || crate::opencode_runner::supports_provider(&provider)
@@ -3511,6 +3516,20 @@ pub fn fire_due_usage_limit_recoveries() -> usize {
         }
     }
     fired
+}
+
+/// crate-internal re-exports for the quota-failover reactor (kept narrow on
+/// purpose: the reactor must not reach into engine internals beyond these).
+pub fn open_state_rw_pub() -> Result<rusqlite::Connection, WsErr> {
+    open_state_rw()
+}
+
+pub fn iso_now_ms_pub() -> String {
+    iso_now_ms()
+}
+
+pub fn thread_turn_resume_pub(command: &Map<String, Value>) -> Result<Value, WsErr> {
+    thread_turn_resume(command)
 }
 
 /// Oversized goals would blow up every provider turn (the persisted goal is

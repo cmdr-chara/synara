@@ -102,6 +102,7 @@ mod provider_attachments;
 mod provider_cache;
 mod provider_env;
 mod provider_instances;
+mod quota_failover;
 mod provider_resume;
 mod provider_usage;
 mod pull_requests;
@@ -456,6 +457,10 @@ async fn main() {
                 let fired = orchestration_engine::fire_due_usage_limit_recoveries();
                 if fired > 0 {
                     eprintln!("usage-limit recovery: resumed {fired} thread(s) after reset");
+                }
+                let failed_over = quota_failover::fire_due_quota_failovers();
+                if failed_over > 0 {
+                    eprintln!("quota failover: restarted {failed_over} thread(s) on the fallback provider");
                 }
                 let woken = orchestration_engine::fire_due_thread_snoozes();
                 if woken > 0 {

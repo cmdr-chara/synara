@@ -882,6 +882,76 @@ impl Native {
                                     )
                                     .child(Self::seg_pick(window, cx, "seg-keepawake", "Keep computer awake", &["On", "Agent", "Off"], self.keep_awake_mode, &theme, Self::set_keep_awake)),
                             )
+                            .child(divider())
+                            .child({
+                                // Provider failover (community feature): when a
+                                // turn dies of quota exhaustion, restart it on
+                                // this fallback provider instead of stranding
+                                // the thread. Off = upstream behavior.
+                                let fo = get(get(&self.settings_data, "settings"), "providerFailover")
+                                    .clone();
+                                let fo_enabled = fo.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+                                let fo_provider = fo.get("fallbackProvider").and_then(Value::as_str).unwrap_or("").to_string();
+                                let fo_label = if fo_enabled && !fo_provider.is_empty() {
+                                    provider_display(&fo_provider).to_string()
+                                } else {
+                                    "Off".to_string()
+                                };
+                                let weak = cx.weak_entity();
+                                crate::rtl::h_flex_dir()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .px_3()
+                                    .py(px(10.))
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap(px(2.))
+                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::i18n::t_text("Provider failover")))
+                                            .child(div().w_full().text_size(px(13.)).text_color(theme.muted_foreground).child(crate::i18n::t_text("When a provider runs out of quota, continue the chat on the fallback provider.")))
+                                    )
+                                    .child(
+                                        Button::new("failover-provider-pick")
+                                            .ghost()
+                                            .compact()
+                                            .h(px(26.))
+                                            .label(fo_label)
+                                            .dropdown_caret(true)
+                                            .dropdown_menu(move |menu, _w, _cx| {
+                                                let mut m = menu.min_w(px(180.));
+                                                let weak_off = weak.clone();
+                                                m = m.item(
+                                                    PopupMenuItem::new("Off")
+                                                        .checked(!fo_enabled || fo_provider.is_empty())
+                                                        .on_click(move |_, _w, cx| {
+                                                            let _ = weak_off.update(cx, |this, cx| {
+                                                                this.set_setting_key("providerFailover", json!({"enabled": false, "fallbackProvider": ""}), cx);
+                                                            });
+                                                        }),
+                                                );
+                                                for pid in PROVIDER_ORDER {
+                                                    if pid == "devinCloud" {
+                                                        continue;
+                                                    }
+                                                    let weak2 = weak.clone();
+                                                    let active = fo_enabled && fo_provider == pid;
+                                                    m = m.item(
+                                                        PopupMenuItem::new(provider_display(pid))
+                                                            .checked(active)
+                                                            .on_click(move |_, _w, cx| {
+                                                                let _ = weak2.update(cx, |this, cx| {
+                                                                    this.set_setting_key("providerFailover", json!({"enabled": true, "fallbackProvider": pid}), cx);
+                                                                });
+                                                            }),
+                                                    );
+                                                }
+                                                m
+                                            }),
+                                    )
+                            })
                             .into_any_element(),
                             )
                             .into_any_element(),

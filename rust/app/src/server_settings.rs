@@ -65,6 +65,7 @@ fn default_settings() -> Value {
             "omp": {"enabled": true, "binaryPath": "omp", "customModels": [], "agentDir": ""},
         },
         "providerInstances": {},
+        "providerFailover": {"enabled": false, "fallbackProvider": ""},
         "skills": {"disabled": []},
         "newThreadDefaults": {"modelSelectionByProvider": {}, "activeProvider": null, "runtimeMode": null},
     })

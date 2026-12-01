@@ -1600,6 +1600,36 @@ async fn intercept_todo(
         }
         return Some(None);
     }
+    if tag == "bots.subscribe" {
+        let tx = native_tx.clone();
+        let rid = request_id.clone();
+        let task = tokio::spawn(async move {
+            let mut last: Option<String> = None;
+            loop {
+                match crate::bots::snapshot_event() {
+                    Ok(event) => {
+                        let enc = event.to_string();
+                        if last.as_deref() != Some(enc.as_str()) {
+                            last = Some(enc);
+                            let chunk = serde_json::json!({
+                                "_tag": "Chunk", "requestId": rid,
+                                "values": [event],
+                            });
+                            if tx.send(ClientMessage::Text(chunk.to_string().into())).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                    Err(_) => {}
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            }
+        });
+        if let Ok(mut map) = streams.lock() {
+            map.insert(rpc_id_key(&request_id), task);
+        }
+        return Some(None);
+    }
     if tag == "terminal.subscribeEvents" {
         let mut rx = crate::terminal::subscribe();
         let tx = native_tx.clone();

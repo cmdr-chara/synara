@@ -2051,23 +2051,45 @@ impl Native {
             return;
         }
         self.bots_polling = true;
+        let cell = self.client.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(5))
+                let cell2 = cell.clone();
+                let client = cx
+                    .background_executor()
+                    .spawn(async move { ensure_client(&cell2) })
                     .await;
-                let again = this.update(cx, |this: &mut Self, cx| {
-                    if this.view_studio {
-                        this.fetch_bots(cx);
-                        true
-                    } else {
-                        this.bots_polling = false;
-                        false
+                let Some(client) = client else {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(1))
+                        .await;
+                    continue;
+                };
+                let (tx, rx) = async_channel::unbounded::<Vec<Value>>();
+                let c = client.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        c.call_stream("bots.subscribe", json!({}), move |values| {
+                            let _ = tx.send_blocking(values);
+                        });
+                    })
+                    .detach();
+                while let Ok(values) = rx.recv().await {
+                    for event in values {
+                        if str_at(&event, "type") != "snapshot" {
+                            continue;
+                        }
+                        let snapshot = get(&event, "snapshot").clone();
+                        let _ = this.update(cx, |this: &mut Self, cx| {
+                            this.bots_snapshot = snapshot;
+                            this.bots_loading = false;
+                            cx.notify();
+                        });
                     }
-                }).unwrap_or(false);
-                if !again {
-                    break;
                 }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
             }
         })
         .detach();

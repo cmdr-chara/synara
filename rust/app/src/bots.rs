@@ -1629,6 +1629,10 @@ fn remove_bot(payload: &Value) -> Result<Value, WsErr> {
     Ok(json!({"removed":true,"id":id}))
 }
 
+pub(crate) fn snapshot_event() -> Result<Value, WsErr> {
+    Ok(json!({"type":"snapshot","snapshot":snapshot()?}))
+}
+
 pub(crate) fn handles(tag: &str) -> bool {
     matches!(
         tag,

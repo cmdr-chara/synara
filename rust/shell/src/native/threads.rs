@@ -621,6 +621,7 @@ impl Native {
 
     pub(super) fn open_split_thread(&mut self, thread_id: String, cx: &mut Context<Self>) {
         let old = self.split_stream_id.take();
+        self.split_open = true;
         self.split_thread = Some(thread_id.clone());
         self.focused_pane = 1;
         self.split_detail = None;

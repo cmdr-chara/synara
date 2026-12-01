@@ -8115,7 +8115,7 @@ impl Native {
                         .hover(|d| d.bg(subtle))
                         .child("Open")
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
-                            this.open_thread(worker_open.clone(), cx);
+                            this.open_split_thread(worker_open.clone(), cx);
                         })),
                 );
             }

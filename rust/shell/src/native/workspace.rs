@@ -5963,6 +5963,9 @@ impl Native {
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.split_thread = None;
                                 this.split_detail = None;
+                                if this.view_studio {
+                                    this.split_open = false;
+                                }
                                 cx.notify();
                             })),
                     );

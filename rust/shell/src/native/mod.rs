@@ -4860,7 +4860,106 @@ impl Render for Native {
         } else if self.view_autom {
             main = main.child(div().flex_1().child(autom_pane));
         } else if self.view_studio {
-            main = main.child(div().flex_1().child(studio_pane));
+            if self.split_open {
+                let ratio = self.split_ratio.clamp(0.30, 0.65);
+                let left = div()
+                    .id("synbot-task-left")
+                    .w(gpui::relative(ratio))
+                    .min_w_0()
+                    .h_full()
+                    .child(studio_pane);
+                let divider = div()
+                    .id("synbot-task-divider")
+                    .w(px(9.))
+                    .h_full()
+                    .msd(px(-4.))
+                    .med(px(-4.))
+                    .cursor_col_resize()
+                    .child(div().w(px(1.)).h_full().msd(px(4.)).bg(theme.border))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _ev, _w, cx| {
+                            this.split_dragging = true;
+                            cx.notify();
+                        }),
+                    );
+                let mut task_meta = v_flex().w_full();
+                if let Some(worker) = self.split_thread.clone() {
+                    if let Some(entry) = arr(&self.bots_snapshot, "tasks")
+                        .iter()
+                        .find(|entry| str_at(get(entry, "task"), "workerThreadId") == worker)
+                        .cloned()
+                    {
+                        let task = get(&entry, "task");
+                        let state = str_at(task, "state").to_string();
+                        let title = str_at(task, "title").to_string();
+                        let pr_url = str_at(task, "pullRequestUrl").to_string();
+                        let bot_name = arr(&self.bots_snapshot, "bots")
+                            .iter()
+                            .find(|bot| str_at(bot, "id") == str_at(&entry, "botId"))
+                            .map(|bot| str_at(bot, "name").to_string())
+                            .unwrap_or_else(|| "Bot".to_string());
+                        let mut row = crate::rtl::h_flex_dir()
+                            .w_full()
+                            .h(px(30.))
+                            .px_3()
+                            .items_center()
+                            .gap_2()
+                            .border_b_1()
+                            .border_color(theme.border)
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme.accent)
+                                    .child(state),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!("{bot_name} · {title}")),
+                            );
+                        if !pr_url.is_empty() {
+                            row = row.child(
+                                div()
+                                    .id("synbot-task-open-pr")
+                                    .cursor_pointer()
+                                    .text_size(px(11.))
+                                    .text_color(theme.accent)
+                                    .child("PR")
+                                    .on_click(cx.listener(move |_this, _ev, _w, cx| {
+                                        cx.open_url(&pr_url);
+                                    })),
+                            );
+                        }
+                        task_meta = task_meta.child(row);
+                    }
+                }
+                let right = v_flex()
+                    .id("synbot-task-right")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .border_l_1()
+                    .border_color(theme.border)
+                    .child(task_meta)
+                    .child(div().flex_1().min_h_0().child(split_pane))
+                    .child(split_bar);
+                main = main.child(
+                    crate::rtl::h_flex_dir()
+                        .id("synbot-task-cols")
+                        .flex_1()
+                        .h_full()
+                        .child(left)
+                        .child(divider)
+                        .child(right),
+                );
+            } else {
+                main = main.child(div().flex_1().child(studio_pane));
+            }
         } else {
             if self.view_browser {
                 let mut browser_surface = v_flex().flex_1().min_h_0().w_full().bg(content_bg);

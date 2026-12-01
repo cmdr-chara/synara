@@ -1357,9 +1357,6 @@ fn suggest_tool(args: &Value, caller_thread: &str) -> Result<Value, WsErr> {
         return Ok(json!({"cardId":Value::Null,"drafts":[]}));
     }
     let project_id = args.get("projectId").and_then(Value::as_str).unwrap_or("");
-    let project_name: String = conn()?.query_row(
-        "SELECT title FROM projection_projects WHERE project_id=?1", [project_id], |r| r.get(0),
-    ).unwrap_or_else(|_| "this project".into());
     let card_id = format!("synbot:card:suggest:{project_id}");
     let mut options: Vec<Value> = drafts.iter().enumerate().map(|(index,draft)| json!({
         "id":format!("create:{index}"),
@@ -1370,7 +1367,7 @@ fn suggest_tool(args: &Value, caller_thread: &str) -> Result<Value, WsErr> {
     options.push(json!({"id":"dismiss","label":"Not now","tone":"dismiss"}));
     let card = json!({
         "id":card_id,"kind":"bot-suggestions","botId":caller_id,
-        "title":format!("Bots that could help in {project_name}"),
+        "title":result.get("message").and_then(Value::as_str).unwrap_or("Set up bots for this project?"),
         "body":"Create only the specialists you want; each starts with a narrow project scope.",
         "options":options,"drafts":drafts,"createdAt":now(),
     });
@@ -1382,16 +1379,118 @@ fn suggest_tool(args: &Value, caller_thread: &str) -> Result<Value, WsErr> {
     Ok(json!({"cardId":card_id,"drafts":result.get("drafts").cloned().unwrap_or(json!([]))}))
 }
 
+const BOT_NAME_MAX: usize = 80;
+const BOT_ROLE_MAX: usize = 120;
+const BOT_SUGGESTIONS_MAX: usize = 3;
+const BOT_MASCOT_COLORS: [&str; 8] = ["#1a80fa","#ff6b0d","#2fb36b","#8b5cf6","#e5484d","#14a3a3","#d9a400","#8e8e93"];
+const BOT_MASCOT_SHAPES: [&str; 9] = ["circle","clover","square","hexagon","star","triangle","gem","drop","pill"];
+
+fn mascot_for_index(index: usize) -> Value {
+    json!({"shape":BOT_MASCOT_SHAPES[index % BOT_MASCOT_SHAPES.len()],"color":BOT_MASCOT_COLORS[index % BOT_MASCOT_COLORS.len()]})
+}
+
+fn scan_instructions(name: &str) -> &'static str {
+    match name {
+        "Frontend" => "You own the user interface. Match the existing components and design tokens, keep it accessible, and check your change in light and dark. Small steps; test what you touch.",
+        "Backend" => "You own the server side: APIs, data, jobs. Keep interfaces stable, migrations reversible and errors explicit. Add a test for every behavior you change.",
+        "CI" => "You own continuous integration and release automation. Keep workflows reproducible, explain failures with the exact check, and never weaken a test to make it pass.",
+        "Mobile" => "You own the mobile app. Follow the platform interface guidelines and existing patterns; run the relevant simulator or device checks before you finish.",
+        _ => "",
+    }
+}
+
+fn visible_scan_folder(name: &str) -> bool {
+    !name.starts_with('.') && !matches!(name, "node_modules" | "target" | "vendor" | "dist" | "build" | "Pods")
+}
+
+fn read_directories(root: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(root).ok().into_iter().flatten().filter_map(|entry| {
+        let entry = entry.ok()?;
+        entry.file_type().ok()?.is_dir().then(|| entry.file_name().to_string_lossy().to_string())
+    }).collect()
+}
+
+fn cut_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max { return text.to_string() }
+    format!("{}…", text.chars().take(max.saturating_sub(1)).collect::<String>().trim_end())
+}
+
+fn free_bot_name(base: &str, project_name: &str, taken: &[String]) -> String {
+    let used = |candidate: &str| taken.iter().any(|existing| existing.eq_ignore_ascii_case(candidate));
+    if !used(base) { return base.to_string() }
+    let longer = cut_chars(&format!("{base} · {project_name}"), BOT_NAME_MAX);
+    if used(&longer) { base.to_string() } else { longer }
+}
+
+fn sentence_list(items: &[String]) -> String {
+    if items.is_empty() { return String::new() }
+    if items.len() == 1 { return items[0].clone() }
+    format!("{} and {}", items[..items.len()-1].join(", "), items[items.len()-1])
+}
+
+fn scan_suggestions(project_id: &str, project_name: &str, top: &[String], apps: &[String], has_workflows: bool, taken: &[String]) -> (Vec<Value>, Vec<String>, String) {
+    let frontend_names = ["web","frontend","client","site","landing"];
+    let backend_names = ["api","server","backend","services","engine"];
+    let mobile_names = ["ios","android","mobile"];
+    let mut groups: Vec<(&str, Vec<String>)> = vec![("Frontend",vec![]),("Backend",vec![]),("Mobile",vec![])];
+    let mut place = |name: &str, folder: String| {
+        let lower = name.to_lowercase();
+        let index = if frontend_names.contains(&lower.as_str()) { Some(0) }
+            else if backend_names.contains(&lower.as_str()) { Some(1) }
+            else if mobile_names.contains(&lower.as_str()) { Some(2) }
+            else { None };
+        if let Some(index) = index { groups[index].1.push(folder); }
+    };
+    let mut top_sorted = top.iter().filter(|name| visible_scan_folder(name)).cloned().collect::<Vec<_>>();
+    top_sorted.sort();
+    for name in &top_sorted {
+        place(name, name.clone());
+        if name == "apps" {
+            let mut apps_sorted = apps.iter().filter(|name| visible_scan_folder(name)).cloned().collect::<Vec<_>>();
+            apps_sorted.sort();
+            for child in apps_sorted { place(&child, format!("apps/{child}")); }
+        }
+    }
+    let mut suggestions: Vec<(&str,Vec<String>,Vec<String>,String)> = groups.into_iter().filter(|(_,folders)| !folders.is_empty()).map(|(name,folders)| {
+        let paths = folders.iter().map(|folder| format!("{folder}/**")).collect::<Vec<_>>();
+        let role = cut_chars(&folders.join(", "), BOT_ROLE_MAX);
+        (name,folders,paths,role)
+    }).collect();
+    if has_workflows {
+        suggestions.push(("CI",vec![".github/workflows".into()],vec![".github/**".into()],"GitHub workflows".into()));
+    }
+    suggestions.truncate(BOT_SUGGESTIONS_MAX);
+    let scope = |paths: &[String]| json!({"projects":[project_id],"paths":paths});
+    let project_name = if project_name.trim().is_empty() { "Project" } else { project_name.trim() };
+    if suggestions.is_empty() {
+        return (vec![json!({
+            "name":cut_chars(project_name,BOT_NAME_MAX),"role":"","mascot":mascot_for_index(0),"instructions":"","scope":scope(&[]),
+        })], vec![], format!("{project_name} looks like one project. Set up a bot for it?"))
+    }
+    let found = suggestions.iter().flat_map(|(_,folders,_,_)| folders.clone()).collect::<Vec<_>>();
+    let drafts = suggestions.iter().enumerate().map(|(index,(name,_folders,paths,role))| {
+        let free = free_bot_name(name, project_name, taken);
+        json!({
+            "name":free,"role":role,"mascot":mascot_for_index(index),"instructions":scan_instructions(name),"scope":scope(paths),
+        })
+    }).collect::<Vec<_>>();
+    (drafts, found.clone(), format!("{project_name} has {}. Set up bots for them?", sentence_list(&found)))
+}
+
 fn suggest(payload: &Value) -> Result<Value, WsErr> {
     let project_id = payload.get("projectId").and_then(Value::as_str).unwrap_or("");
     let conn = conn()?;
-    let title: String = conn.query_row(
-        "SELECT title FROM projection_projects WHERE project_id=?1",
-        [project_id], |r| r.get(0)).unwrap_or_else(|_| "Project".into());
-    Ok(json!({"drafts":[
-        {"name":format!("{title} Implementer"),"role":"Implements focused code changes","scope":{"projects":[project_id],"paths":[]}},
-        {"name":format!("{title} Reviewer"),"role":"Reviews changes and verifies risky behavior","scope":{"projects":[project_id],"paths":[]}}
-    ]}))
+    let (title, root): (String, String) = conn.query_row(
+        "SELECT title,workspace_root FROM projection_projects WHERE project_id=?1",
+        [project_id], |r| Ok((r.get(0)?,r.get(1)?)),
+    ).map_err(|_| err("Project was not found."))?;
+    let root_path = std::path::PathBuf::from(&root);
+    let top = read_directories(&root_path);
+    let apps = if top.iter().any(|name| name == "apps") { read_directories(&root_path.join("apps")) } else { Vec::new() };
+    let has_workflows = root_path.join(".github").join("workflows").exists();
+    let taken = list_bots()?.iter().filter_map(|bot| bot.get("name").and_then(Value::as_str).map(str::to_string)).collect::<Vec<_>>();
+    let (drafts, found, message) = scan_suggestions(project_id, &title, &top, &apps, has_workflows, &taken);
+    Ok(json!({"drafts":drafts,"found":found,"message":message}))
 }
 
 pub(crate) fn handles(tag: &str) -> bool {
@@ -1603,6 +1702,28 @@ mod tests {
         assert!(kinds.contains(&"test-skipped"));
         assert!(kinds.contains(&"assertion-removed"));
         assert!(kinds.contains(&"outside-scope"));
+    }
+
+    #[test]
+    fn project_scan_suggests_folder_bots_and_ci() {
+        let top = vec!["apps".to_string(),"target".to_string(),".hidden".to_string()];
+        let apps = vec!["web".to_string(),"server".to_string(),"node_modules".to_string()];
+        let taken = vec!["Frontend".to_string()];
+        let (drafts,found,message) = scan_suggestions("project-1","api",&top,&apps,true,&taken);
+        assert_eq!(drafts.len(),3);
+        assert_eq!(drafts[0].get("name").and_then(Value::as_str),Some("Frontend · api"));
+        assert_eq!(drafts[0].get("scope").and_then(|v|v.get("paths")).and_then(Value::as_array).unwrap()[0],json!("apps/web/**"));
+        assert!(found.contains(&"apps/server".to_string()));
+        assert!(message.contains("apps/web"));
+    }
+
+    #[test]
+    fn project_scan_falls_back_to_whole_project() {
+        let (drafts,found,message) = scan_suggestions("project-1","Solo",&[],&[],false,&[]);
+        assert_eq!(drafts.len(),1);
+        assert_eq!(drafts[0].get("name").and_then(Value::as_str),Some("Solo"));
+        assert!(found.is_empty());
+        assert!(message.contains("one project"));
     }
 
     #[test]

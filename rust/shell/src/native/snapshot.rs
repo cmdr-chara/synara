@@ -2284,6 +2284,8 @@ impl Native {
         let name = self.bot_name_input.read(cx).value().trim().to_string();
         let role = self.bot_role_input.read(cx).value().trim().to_string();
         let instructions = self.bot_instructions_input.read(cx).value().trim().to_string();
+        let mascot_shape = self.bot_mascot_shape.clone();
+        let mascot_color = self.bot_mascot_color.clone();
         if name.is_empty() || role.is_empty() {
             return;
         }
@@ -2315,6 +2317,7 @@ impl Native {
                             "name": name,
                             "role": role,
                             "instructions": instructions,
+                            "mascot": {"shape":mascot_shape,"color":mascot_color},
                             "scope": {"projects":"all","paths":[]},
                             "modelSelection": {"provider":provider,"model":model,"options":{}},
                             "autonomy": autonomy,
@@ -2367,7 +2370,9 @@ impl Native {
                 .spawn(async move {
                     let Some(c) = ensure_client(&cell) else { return 0usize };
                     let mut created = 0usize;
-                    for (name, role, instructions) in crew {
+                    let crew_shapes = ["circle","clover","square","hexagon","star","triangle","gem","drop","pill"];
+                    let crew_colors = ["#1a80fa","#ff6b0d","#2fb36b","#8b5cf6","#e5484d","#14a3a3","#d9a400","#8e8e93"];
+                    for (index, (name, role, instructions)) in crew.into_iter().enumerate() {
                         let result = c.call(
                             "bots.create",
                             json!({
@@ -2375,6 +2380,7 @@ impl Native {
                                 "name": name,
                                 "role": role,
                                 "instructions": instructions,
+                                "mascot": {"shape":crew_shapes[index % crew_shapes.len()],"color":crew_colors[index % crew_colors.len()]},
                                 "scope": {"projects":"all","paths":[]},
                                 "modelSelection": {"provider":provider,"model":model,"options":{}},
                                 "autonomy": "auto",
@@ -2402,6 +2408,8 @@ impl Native {
         let Some(id) = self.bot_editing_id.clone() else { return };
         let role = self.bot_role_input.read(cx).value().trim().to_string();
         let instructions = self.bot_instructions_input.read(cx).value().trim().to_string();
+        let mascot_shape = self.bot_mascot_shape.clone();
+        let mascot_color = self.bot_mascot_color.clone();
         if role.is_empty() {
             return;
         }
@@ -2420,7 +2428,7 @@ impl Native {
                     let Some(c) = ensure_client(&cell) else { return Value::Null };
                     c.call(
                         "bots.update",
-                        json!({"id":id,"expectedRevision":revision,"role":role,"instructions":instructions,"autonomy":autonomy}),
+                        json!({"id":id,"expectedRevision":revision,"role":role,"instructions":instructions,"autonomy":autonomy,"mascot":{"shape":mascot_shape,"color":mascot_color}}),
                     )
                     .unwrap_or(Value::Null)
                 })

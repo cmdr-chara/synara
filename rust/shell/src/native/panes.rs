@@ -23,13 +23,23 @@ use gpui_kit::*;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
-const BOT_TEMPLATE_DATA: [(&str, &str, &str); 5] = [
-    ("Frontend", "Interfaces, components and styles", "You own the user interface. Match the existing components and design tokens, keep it accessible, and check your change in light and dark. Small steps; test what you touch."),
-    ("Backend", "APIs, data and services", "You own the server side: APIs, data, jobs. Keep interfaces stable, migrations reversible and errors explicit. Add a test for every behavior you change."),
-    ("QA", "Tests and reviews", "You keep the work honest: write and fix tests, and review what other bots change for bugs and regressions. Report what fails with the command that shows it."),
-    ("Docs", "Docs and release notes", "You keep the docs true: READMEs, guides, release notes. Short sentences, plain words, examples that run."),
-    ("iOS", "The iPhone app", "You own the iPhone app. Follow the Human Interface Guidelines and the existing SwiftUI patterns; run the tests in the simulator before you finish."),
+const BOT_TEMPLATE_DATA: [(&str, &str, &str, &str, &str); 5] = [
+    ("Frontend", "Interfaces, components and styles", "You own the user interface. Match the existing components and design tokens, keep it accessible, and check your change in light and dark. Small steps; test what you touch.", "clover", "#2fb36b"),
+    ("Backend", "APIs, data and services", "You own the server side: APIs, data, jobs. Keep interfaces stable, migrations reversible and errors explicit. Add a test for every behavior you change.", "square", "#8b5cf6"),
+    ("QA", "Tests and reviews", "You keep the work honest: write and fix tests, and review what other bots change for bugs and regressions. Report what fails with the command that shows it.", "hexagon", "#e5484d"),
+    ("Docs", "Docs and release notes", "You keep the docs true: READMEs, guides, release notes. Short sentences, plain words, examples that run.", "star", "#d9a400"),
+    ("iOS", "The iPhone app", "You own the iPhone app. Follow the Human Interface Guidelines and the existing SwiftUI patterns; run the tests in the simulator before you finish.", "triangle", "#1a80fa"),
 ];
+
+fn parse_bot_color(value: &str, fallback: Hsla) -> Hsla {
+    let hex = value.trim().trim_start_matches('#');
+    if hex.len() == 6 {
+        if let Ok(raw) = u32::from_str_radix(hex, 16) {
+            return rgba((raw << 8) | 0xff).into();
+        }
+    }
+    fallback
+}
 
 /// Review model menu entries as (label, value): the local CLI agents are
 /// static, the Devin Cloud section mirrors the live ACP `devin_version`
@@ -7454,6 +7464,8 @@ impl Native {
                 let role = str_at(bot, "role").to_string();
                 let instructions = str_at(bot, "instructions").to_string();
                 let autonomy = str_at(bot, "autonomy").to_string();
+                let mascot_shape = str_at(get(bot, "mascot"), "shape").to_string();
+                let mascot_color = str_at(get(bot, "mascot"), "color").to_string();
                 let status = str_at(bot, "status").to_string();
                 let kind = str_at(bot, "kind").to_string();
                 let selected = self
@@ -7485,7 +7497,7 @@ impl Native {
                         .child(
                             svg_icon(icons::ROBOT)
                                 .size(px(17.))
-                                .text_color(theme.accent),
+                                .text_color(parse_bot_color(&mascot_color, theme.accent)),
                         )
                         .child(
                             v_flex()
@@ -7526,6 +7538,8 @@ impl Native {
                                     this.bot_delete_confirm = false;
                                     this.bot_create_error = None;
                                     this.bot_autonomy_ask = autonomy == "ask";
+                                    this.bot_mascot_shape = mascot_shape.clone();
+                                    this.bot_mascot_color = mascot_color.clone();
                                     this.bot_name_input.update(cx, |s, cx| s.set_value(name.clone(), w, cx));
                                     this.bot_role_input.update(cx, |s, cx| s.set_value(role.clone(), w, cx));
                                     this.bot_instructions_input.update(cx, |s, cx| s.set_value(instructions.clone(), w, cx));
@@ -7685,7 +7699,7 @@ impl Native {
             .collect();
         let crew_missing = ["frontend", "backend", "qa"].iter().any(|name| !bot_names.contains(*name));
         let mut template_row = crate::rtl::h_flex_dir().gap_1().flex_wrap();
-        for (index, (template_name, template_role, template_instructions)) in BOT_TEMPLATE_DATA.iter().enumerate() {
+        for (index, (template_name, template_role, template_instructions, template_shape, template_color)) in BOT_TEMPLATE_DATA.iter().enumerate() {
             template_row = template_row.child(
                 div()
                     .id(SharedString::from(format!("bot-template-{index}")))
@@ -7701,6 +7715,8 @@ impl Native {
                         this.bot_name_input.update(cx, |s, cx| s.set_value((*template_name).to_string(), w, cx));
                         this.bot_role_input.update(cx, |s, cx| s.set_value((*template_role).to_string(), w, cx));
                         this.bot_instructions_input.update(cx, |s, cx| s.set_value((*template_instructions).to_string(), w, cx));
+                        this.bot_mascot_shape = (*template_shape).to_string();
+                        this.bot_mascot_color = (*template_color).to_string();
                         cx.notify();
                     })),
             );
@@ -7752,6 +7768,8 @@ impl Native {
                         this.bot_delete_confirm = false;
                         this.bot_create_error = None;
                         this.bot_autonomy_ask = false;
+                        this.bot_mascot_shape = "circle".to_string();
+                        this.bot_mascot_color = "#ff6b0d".to_string();
                         this.bot_name_input.update(cx, |s, cx| s.set_value("", w, cx));
                         this.bot_role_input.update(cx, |s, cx| s.set_value("", w, cx));
                         this.bot_instructions_input.update(cx, |s, cx| s.set_value("", w, cx));

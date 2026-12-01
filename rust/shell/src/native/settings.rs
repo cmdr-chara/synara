@@ -847,6 +847,151 @@ impl Native {
             .unwrap_or_else(|| default.to_string())
     }
 
+    /// Ordered effort ladder for one provider model. A catalog entry wins even
+    /// when it is empty (the provider exposes no ordered effort); before the
+    /// lazy catalog lands, the established five-step ladder is the fallback.
+    pub(super) fn effort_ladder_for(
+        &self,
+        provider: &str,
+        model: &str,
+    ) -> Vec<(String, String)> {
+        match self.model_efforts.get(&model_effort_key(provider, model)) {
+            Some(levels) => ordered_effort_ladder(levels),
+            None => fallback_effort_ladder(),
+        }
+    }
+
+    pub(super) fn draft_effort_index(&self, ladder: &[(String, String)]) -> Option<usize> {
+        if ladder.is_empty() {
+            None
+        } else {
+            Some(self.composer_effort_idx.min(ladder.len() - 1))
+        }
+    }
+
+    pub(super) fn thread_effort_position(
+        &self,
+        ladder: &[(String, String)],
+        options: &Value,
+    ) -> Option<(usize, String)> {
+        let effort = {
+            let value = str_at(options, "effort");
+            if value.is_empty() {
+                str_at(options, "reasoningEffort")
+            } else {
+                value
+            }
+        };
+        ladder
+            .iter()
+            .position(|(value, _)| value == effort)
+            .map(|index| (index, effort.to_string()))
+    }
+
+    /// Commit one ladder position. Drafts only move the picker state; started
+    /// threads persist the provider-specific option through thread.meta.update,
+    /// matching upstream's trait commit path.
+    pub(super) fn commit_effort_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(thread_id) = self.selected_thread.clone() else {
+            let ladder = self.effort_ladder_for(&self.composer_model.0, &self.composer_model.1);
+            if !ladder.is_empty() {
+                self.composer_effort_idx = index.min(ladder.len() - 1);
+                cx.notify();
+            }
+            return;
+        };
+        let detail = self.detail.clone().unwrap_or(Value::Null);
+        let mut selection = get(get(&detail, "thread"), "modelSelection").clone();
+        let provider = str_at(&selection, "provider").to_string();
+        let model = str_at(&selection, "model").to_string();
+        if provider.is_empty() || model.is_empty() {
+            return;
+        }
+        let ladder = self.effort_ladder_for(&provider, &model);
+        let Some((value, _)) = ladder.get(index.min(ladder.len().saturating_sub(1))) else {
+            return;
+        };
+        let value = value.clone();
+        let Some(selection_obj) = selection.as_object_mut() else {
+            return;
+        };
+        let options = selection_obj
+            .entry("options".to_string())
+            .or_insert_with(|| json!({}));
+        let Some(options_obj) = options.as_object_mut() else {
+            return;
+        };
+        if provider == "claudeAgent" {
+            options_obj.insert("effort".to_string(), json!(value));
+            options_obj.remove("reasoningEffort");
+        } else {
+            options_obj.insert("reasoningEffort".to_string(), json!(value));
+            options_obj.remove("effort");
+        }
+        self.composer_effort_idx = index;
+        if let Some(detail_mut) = self.detail.as_mut() {
+            if let Some(thread_obj) =
+                get_mut(detail_mut, "thread").and_then(|thread| thread.as_object_mut())
+            {
+                thread_obj.insert("modelSelection".to_string(), selection.clone());
+            }
+        }
+        cx.notify();
+        let cell = self.client.clone();
+        let payload = json!({
+            "type": "thread.meta.update",
+            "commandId": uuid(),
+            "threadId": thread_id,
+            "modelSelection": selection,
+        });
+        cx.spawn(async move |_this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = ensure_client(&cell)
+                        .and_then(|client| client.call("orchestration.dispatchCommand", payload));
+                })
+                .await;
+        })
+        .detach();
+    }
+
+    pub(super) fn step_composer_effort(&mut self, direction: i32, cx: &mut Context<Self>) {
+        let (ladder, current) = if self.selected_thread.is_some() {
+            let detail = self.detail.clone().unwrap_or(Value::Null);
+            let selection = get(get(&detail, "thread"), "modelSelection");
+            let provider = str_at(selection, "provider").to_string();
+            let model = str_at(selection, "model").to_string();
+            let ladder = self.effort_ladder_for(&provider, &model);
+            let current = self
+                .thread_effort_position(&ladder, get(selection, "options"))
+                .map(|(index, _)| index)
+                .unwrap_or_else(|| self.composer_effort_idx.min(ladder.len().saturating_sub(1)));
+            (ladder, current)
+        } else {
+            let ladder = self.effort_ladder_for(&self.composer_model.0, &self.composer_model.1);
+            let current = self.composer_effort_idx.min(ladder.len().saturating_sub(1));
+            (ladder, current)
+        };
+        if let Some(next) = step_effort_ladder_index(current, direction, ladder.len()) {
+            if next != current {
+                self.commit_effort_index(next, cx);
+            }
+        }
+    }
+
+    pub(super) fn wheel_composer_effort(
+        &mut self,
+        delta_y_px: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let now = std::time::Instant::now();
+        let (state, direction) = accumulate_effort_wheel(self.effort_wheel, delta_y_px, now);
+        self.effort_wheel = state;
+        if direction != 0 {
+            self.step_composer_effort(direction, cx);
+        }
+    }
+
     /// One-key appSettings write-through (same path as set_keep_awake):
     /// mirror locally, then server.updateSettings {key: value}. Client-only
     /// upstream localStorage keys persist in the shell's private settings file.

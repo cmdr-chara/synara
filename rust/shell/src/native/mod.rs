@@ -36,6 +36,8 @@ mod chrome;
 mod composer;
 mod dialogs;
 mod explorer;
+#[cfg(test)]
+mod effort_tests;
 mod git;
 #[cfg(test)]
 mod git_prompt_tests;
@@ -952,6 +954,123 @@ fn inbox_groups(
     (needs_you, working, finished, failed)
 }
 
+// ── Composer reasoning-effort ladder helpers (upstream composerTraits +
+// ComposerEffortBars.logic, reduced to the native fixed-point control) ─────
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct EffortWheelState {
+    accumulated_px: f32,
+    last_at: Option<std::time::Instant>,
+}
+
+const EFFORT_WHEEL_STEP_PX: f32 = 40.0;
+const EFFORT_WHEEL_GESTURE_GAP_MS: u128 = 250;
+
+pub(super) fn model_effort_key(provider: &str, model: &str) -> String {
+    format!("{provider}\u{1f}{model}")
+}
+
+pub(super) fn effort_label(value: &str) -> String {
+    match value {
+        "off" => "Off",
+        "none" => "None",
+        "minimal" => "Minimal",
+        "low" => "Low",
+        "medium" => "Medium",
+        "high" => "High",
+        "xhigh" => "Extra High",
+        "max" => "Max",
+        "ultra" => "Ultra",
+        other => return other.to_string(),
+    }
+    .to_string()
+}
+
+fn ordered_effort_rank(value: &str) -> Option<usize> {
+    [
+        "off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+    ]
+    .iter()
+    .position(|candidate| *candidate == value)
+}
+
+/// Canonical low-to-high ladder. Unknown or unordered values make the model
+/// picker-only upstream; the native composer keeps the same rule so bars never
+/// pretend a named variant select is a scale.
+pub(super) fn ordered_effort_ladder(
+    levels: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = levels
+        .iter()
+        .filter(|(value, _)| ordered_effort_rank(value).is_some())
+        .cloned()
+        .collect();
+    out.sort_by_key(|(value, _)| ordered_effort_rank(value).unwrap_or(usize::MAX));
+    out.dedup_by(|a, b| a.0 == b.0);
+    if out.len() < 2 {
+        Vec::new()
+    } else {
+        out
+    }
+}
+
+pub(super) fn fallback_effort_ladder() -> Vec<(String, String)> {
+    ["minimal", "low", "medium", "high", "max"]
+        .into_iter()
+        .map(|value| (value.to_string(), effort_label(value)))
+        .collect()
+}
+
+pub(super) fn step_effort_ladder_index(
+    index: usize,
+    direction: i32,
+    level_count: usize,
+) -> Option<usize> {
+    if level_count == 0 {
+        return None;
+    }
+    let next = if direction.is_negative() {
+        index.saturating_sub(1)
+    } else {
+        index.saturating_add(1)
+    };
+    Some(next.min(level_count - 1))
+}
+
+/// Wheel up (negative delta) means more effort. Trackpad travel accumulates;
+/// reversing direction or pausing starts a fresh gesture, matching upstream.
+pub(super) fn accumulate_effort_wheel(
+    state: EffortWheelState,
+    delta_y_px: f32,
+    now: std::time::Instant,
+) -> (EffortWheelState, i32) {
+    if delta_y_px == 0.0 {
+        return (state, 0);
+    }
+    let fresh = state
+        .last_at
+        .map(|last| now.duration_since(last).as_millis() > EFFORT_WHEEL_GESTURE_GAP_MS)
+        .unwrap_or(true);
+    let carried = if fresh || state.accumulated_px.signum() == -delta_y_px.signum() {
+        0.0
+    } else {
+        state.accumulated_px
+    };
+    let accumulated = carried + delta_y_px;
+    let direction = if accumulated.abs() >= EFFORT_WHEEL_STEP_PX {
+        if accumulated < 0.0 { 1 } else { -1 }
+    } else {
+        0
+    };
+    (
+        EffortWheelState {
+            accumulated_px: if direction == 0 { accumulated } else { 0.0 },
+            last_at: Some(now),
+        },
+        direction,
+    )
+}
+
 // ── GitHub inbox list helpers (upstream githubInbox.logic.ts +
 // pullRequestList.logic.ts, reduced to the native filter surface) ─────────
 
@@ -1448,8 +1567,12 @@ pub struct Native {
     /// Catalog rows (slug, display name, provider) from provider.listModels,
     /// empty until the first successful fetch.
     model_catalog: Vec<(String, String, String)>,
+    /// Supported reasoning-effort ladders by provider/model key. Presence with
+    /// an empty ladder means the catalog explicitly exposed no ordered effort.
+    model_efforts: std::collections::HashMap<String, Vec<(String, String)>>,
     /// Effort ladder index for the picker slider (upstream trait effort).
     composer_effort_idx: usize,
+    effort_wheel: EffortWheelState,
     /// Provider tab open in the model picker (upstream ComposerModelPickerTab).
     model_picker_provider: String,
     queued_turns: Vec<String>,
@@ -3627,7 +3750,9 @@ impl Native {
                 model_picker_search: cx
                     .new(|cx| InputState::new(window, cx).placeholder("Search models...")),
                 model_catalog: Vec::new(),
+                model_efforts: std::collections::HashMap::new(),
                 composer_effort_idx: 2,
+                effort_wheel: EffortWheelState::default(),
                 model_picker_provider: "codex".to_string(),
                 queued_turns: Vec::new(),
                 queue_paused: false,

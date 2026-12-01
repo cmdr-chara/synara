@@ -1991,6 +1991,29 @@ impl Native {
                 .appearance(false)
                 .w_full()
                 .text_size(px(12.));
+            let (picker_provider, picker_model) = if self.selected_thread.is_some() {
+                let picker_detail = self.detail.clone().unwrap_or(Value::Null);
+                let selection = get(
+                    get(&picker_detail, "thread"),
+                    "modelSelection",
+                );
+                let provider = str_at(selection, "provider").to_string();
+                let model = str_at(selection, "model").to_string();
+                if provider.is_empty() || model.is_empty() {
+                    (self.composer_model.0.clone(), self.composer_model.1.clone())
+                } else {
+                    (provider, model)
+                }
+            } else {
+                (self.composer_model.0.clone(), self.composer_model.1.clone())
+            };
+            let picker_ladder = self.effort_ladder_for(&picker_provider, &picker_model);
+            let picker_effort_count = picker_ladder.len();
+            let picker_effort_idx = self.draft_effort_index(&picker_ladder).unwrap_or(0);
+            let picker_effort_label = picker_ladder
+                .get(picker_effort_idx)
+                .map(|(_, label)| label.clone())
+                .unwrap_or_default();
             let _ = panel_bg;
             let panel = v_flex()
                 .w(px(300.))
@@ -2127,7 +2150,8 @@ impl Native {
                         .child(list),
                 )
                 // effort section
-                .child(
+                .when(picker_effort_count >= 2, |panel| {
+                    panel.child(
                     v_flex()
                         .w_full()
                         .px(px(10.))
@@ -2154,11 +2178,7 @@ impl Native {
                                         .text_size(px(12.))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(accent_orange)
-                                        .child({
-                                            const EFFORTS: [&str; 5] =
-                                                ["Minimal", "Low", "Medium", "High", "Max"];
-                                            EFFORTS[self.composer_effort_idx.min(4)].to_string()
-                                        }),
+                                        .child(picker_effort_label.clone()),
                                 )
                                 .child(div().w(px(24.)).flex().justify_flex_end().child(
                                     svg_icon(icons::UNDO).size(px(13.)).text_color(muted_fg),
@@ -2171,8 +2191,8 @@ impl Native {
                         // inner width; the thumb centre sits exactly on the
                         // active stop.
                         .child({
-                            let idx = self.composer_effort_idx.min(4);
-                            let frac = idx as f32 / 4.0;
+                            let idx = picker_effort_idx.min(picker_effort_count - 1);
+                            let frac = idx as f32 / (picker_effort_count - 1) as f32;
                             let stop_x = 14.0 + frac * 252.0;
                             let mut track = div()
                                 .id("effort-slider")
@@ -2180,6 +2200,19 @@ impl Native {
                                 .h(px(28.))
                                 .mt(px(4.))
                                 .cursor_pointer()
+                                .on_scroll(cx.listener(
+                                    |this, ev: &gpui::ScrollEvent, _w, cx| {
+                                        if ev.modifiers.control {
+                                            return;
+                                        }
+                                        let delta_y = match &ev.delta {
+                                            gpui::ScrollDelta::Pixels(delta) => f32::from(delta.y),
+                                            gpui::ScrollDelta::Lines(delta) => delta.y * 16.0,
+                                        };
+                                        cx.stop_propagation();
+                                        this.wheel_composer_effort(delta_y, cx);
+                                    },
+                                ))
                                 .on_mouse_down(
                                     gpui::MouseButton::Left,
                                     cx.listener(|this, ev: &gpui::MouseDownEvent, _w, cx| {
@@ -2220,8 +2253,8 @@ impl Native {
                                         .rounded(px(12.))
                                         .bg(accent_orange),
                                 )
-                                .children((0..5).map(|i| {
-                                    let f = i as f32 / 4.0;
+                                .children((0..picker_effort_count).map(|i| {
+                                    let f = i as f32 / (picker_effort_count - 1) as f32;
                                     let x = 14.0 + f * 252.0 - 2.0;
                                     let covered = x + 2.0 <= stop_x + 1.0;
                                     div()
@@ -2250,11 +2283,11 @@ impl Native {
                                         .bg(gpui::white())
                                         .shadow_sm(),
                                 );
-                            // stop click zones: five invisible slabs each
-                            // covering one stop's segment — simpler and more
-                            // reliable than coordinate math on the track.
-                            for i in 0..5usize {
-                                let f = i as f32 / 4.0;
+                            // Stop click zones: invisible slabs each covering one
+                            // stop's segment — simpler and more reliable than
+                            // coordinate math on the track.
+                            for i in 0..picker_effort_count {
+                                let f = i as f32 / (picker_effort_count - 1) as f32;
                                 let cx_pos = 14.0 + f * 252.0;
                                 track = track.child(
                                     div()
@@ -2269,8 +2302,7 @@ impl Native {
                                             cx.listener(
                                                 move |this, _ev: &gpui::MouseDownEvent, _w, cx| {
                                                     cx.stop_propagation();
-                                                    this.composer_effort_idx = i;
-                                                    cx.notify();
+                                                    this.commit_effort_index(i, cx);
                                                 },
                                             ),
                                         ),
@@ -2278,7 +2310,8 @@ impl Native {
                             }
                             track
                         }),
-                );
+                    )
+                });
             let panel = panel.on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|_this, _ev: &gpui::MouseDownEvent, _w, cx| {

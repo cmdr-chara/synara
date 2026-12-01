@@ -1236,6 +1236,11 @@ impl Native {
                         sw(cx, "composerEffortSlider", true),
                     ))
                     .child(divider())
+                    .child(srow("Effort bars",
+                        "Show reasoning effort as rising bars beside the composer's model trigger. Scroll over them or click a bar to change it.",
+                        sw(cx, "composerEffortBars", true),
+                    ))
+                    .child(divider())
                     .child(srow(&crate::i18n::t("settings:showSuggestions"),
                         "After a reply finishes, show a predicted next message in the empty composer. Press Tab to insert it as a draft you can edit before sending.",
                         sw(cx, "showComposerSuggestions", true),

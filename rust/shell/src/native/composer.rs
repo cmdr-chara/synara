@@ -3345,7 +3345,12 @@ impl Native {
                 selection.get("provider").and_then(Value::as_str).is_some()
                     && selection.get("model").and_then(Value::as_str).is_some()
             });
-        let this_effort = self.composer_effort_idx;
+        let composer_effort_ladder =
+            self.effort_ladder_for(&composer_model.0, &composer_model.1);
+        let this_effort = self
+            .draft_effort_index(&composer_effort_ladder)
+            .and_then(|index| composer_effort_ladder.get(index))
+            .map(|(value, _)| value.clone());
         // Attachments uploaded earlier keep the thread id they were staged
         // under (a fresh thread adopts it as its id).
         if self.composer_thread_id.is_none() && self.selected_thread.is_none() {
@@ -3374,12 +3379,14 @@ impl Native {
             // Upstream commits the trait row selection with the model: the
             // effort ladder position rides the provider-specific modelSelection effort option,
             // which the provider runners read back when spawning the CLI.
-            let effort_names = ["minimal", "low", "medium", "high", "max"];
-            let effort = effort_names[this_effort.min(4)];
-            let options = if composer_model.0 == "claudeAgent" {
-                json!({"effort": effort})
+            let options = if let Some(effort) = this_effort.as_deref() {
+                if composer_model.0 == "claudeAgent" {
+                    json!({"effort": effort})
+                } else {
+                    json!({"reasoningEffort": effort})
+                }
             } else {
-                json!({"reasoningEffort": effort})
+                json!({})
             };
             let model_selection = if selected.is_some() {
                 thread_model_selection.clone().unwrap_or_else(|| {

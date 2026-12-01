@@ -3866,27 +3866,25 @@ impl Native {
         // Upstream: a thread chip shows the effort only when the thread's
         // modelSelection pins one in its options; drafts always reflect the
         // picker slider.
-        let chip_effort: Option<usize> = if in_thread {
-            let options = get(get(thread_v, "modelSelection"), "options");
-            let eff = {
-                let effort = str_at(options, "effort");
-                if effort.is_empty() {
-                    str_at(options, "reasoningEffort")
-                } else {
-                    effort
-                }
-            };
-            match eff {
-                "minimal" => Some(0),
-                "low" => Some(1),
-                "medium" => Some(2),
-                "high" => Some(3),
-                "max" => Some(4),
-                _ => None,
-            }
+        let chip_model = if in_thread {
+            str_at(get(thread_v, "modelSelection"), "model").to_string()
         } else {
-            Some(self.composer_effort_idx.min(4))
+            self.composer_model.1.clone()
         };
+        let chip_ladder = self.effort_ladder_for(&chip_provider, &chip_model);
+        let chip_effort: Option<(usize, String)> = if in_thread {
+            self.thread_effort_position(
+                &chip_ladder,
+                get(get(thread_v, "modelSelection"), "options"),
+            )
+        } else {
+            self.draft_effort_index(&chip_ladder).and_then(|index| {
+                chip_ladder
+                    .get(index)
+                    .map(|(value, _)| (index, value.clone()))
+            })
+        };
+        let effort_bars_enabled = self.setting_bool("composerEffortBars", true);
         let theme_chip = theme.clone();
         let build_model_chip =
             move |cx: &mut Context<Self>| {
@@ -3915,12 +3913,80 @@ impl Native {
                                 .text_color(fg)
                                 .child(model_label.clone()),
                         )
-                        .children(chip_effort.map(|idx| {
-                            div().text_size(px(12.)).text_color(eff_muted).child({
-                                const EFFORTS: [&str; 5] =
-                                    ["Minimal", "Low", "Medium", "High", "Max"];
-                                EFFORTS[idx].to_string()
-                            })
+                        .children(chip_effort.clone().map(|(idx, effort_value)| {
+                            if effort_bars_enabled && chip_ladder.len() >= 2 {
+                                let count = chip_ladder.len();
+                                let mut bars = crate::rtl::h_flex_dir()
+                                    .id("composer-effort-bars")
+                                    .h(px(20.))
+                                    .items_end()
+                                    .gap(px(1.))
+                                    .cursor_pointer()
+                                    .on_scroll(cx.listener(
+                                        |this, ev: &gpui::ScrollEvent, _w, cx| {
+                                            if ev.modifiers.control {
+                                                return;
+                                            }
+                                            let delta_y = match &ev.delta {
+                                                gpui::ScrollDelta::Pixels(delta) => {
+                                                    f32::from(delta.y)
+                                                }
+                                                gpui::ScrollDelta::Lines(delta) => delta.y * 16.0,
+                                            };
+                                            cx.stop_propagation();
+                                            this.wheel_composer_effort(delta_y, cx);
+                                        },
+                                    ));
+                                for i in 0..count {
+                                    let height = if count == 1 {
+                                        10.0
+                                    } else {
+                                        4.0 + (6.0 * i as f32 / (count - 1) as f32)
+                                    };
+                                    let filled = i <= idx;
+                                    bars = bars.child(
+                                        div()
+                                            .id(ElementId::Name(
+                                                format!("composer-effort-bar-{i}").into(),
+                                            ))
+                                            .w(px(7.))
+                                            .h_full()
+                                            .flex()
+                                            .items_end()
+                                            .justify_center()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(
+                                                    move |this,
+                                                          _ev: &gpui::MouseDownEvent,
+                                                          _w,
+                                                          cx| {
+                                                        cx.stop_propagation();
+                                                        this.commit_effort_index(i, cx);
+                                                    },
+                                                ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w(px(3.))
+                                                    .h(px(height))
+                                                    .rounded(px(1.))
+                                                    .bg(eff_muted.opacity(if filled {
+                                                        1.0
+                                                    } else {
+                                                        0.25
+                                                    })),
+                                            ),
+                                    );
+                                }
+                                bars.into_any_element()
+                            } else {
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(eff_muted)
+                                    .child(effort_label(&effort_value))
+                                    .into_any_element()
+                            }
                         }))
                         .child(
                             svg_icon(icons::CHEVRON_DOWN)
@@ -3931,13 +3997,25 @@ impl Native {
                             this.model_picker_open = !this.model_picker_open;
                             if this.model_picker_open {
                                 // Open on the tab of the current model's provider.
-                                this.model_picker_provider = this.composer_model.0.clone();
+                                let picker_detail = this.detail.clone().unwrap_or(Value::Null);
+                                let thread_provider = str_at(
+                                    get(get(&picker_detail, "thread"), "modelSelection"),
+                                    "provider",
+                                );
+                                this.model_picker_provider = if this.selected_thread.is_some()
+                                    && !thread_provider.is_empty()
+                                {
+                                    thread_provider.to_string()
+                                } else {
+                                    this.composer_model.0.clone()
+                                };
                             }
                             if this.model_picker_open && this.model_catalog.is_empty() {
                                 // Lazy-fill the catalog from the backend once per
                                 // provider; rows render when they land.
                                 if let Some(client) = ensure_client(&this.client) {
                                     let mut out: Vec<(String, String, String)> = Vec::new();
+                                    this.model_efforts.clear();
                                     for prov in ["codex", "devin", "devinCloud", "claudeAgent", "pi", "copilot", "commandcode"] {
                                         if let Some(v) = client.call(
                                 "provider.listModels",
@@ -3956,6 +4034,28 @@ impl Native {
                                         if n.is_empty() { slug.to_string() } else { n.to_string() }
                                     };
                                     if !slug.is_empty() {
+                                        let efforts = arr(&m, "supportedReasoningEfforts")
+                                            .iter()
+                                            .filter_map(|effort| {
+                                                let value = str_at(effort, "value");
+                                                if value.is_empty() {
+                                                    return None;
+                                                }
+                                                let label = {
+                                                    let explicit = str_at(effort, "label");
+                                                    if explicit.is_empty() {
+                                                        effort_label(value)
+                                                    } else {
+                                                        explicit.to_string()
+                                                    }
+                                                };
+                                                Some((value.to_string(), label))
+                                            })
+                                            .collect::<Vec<_>>();
+                                        this.model_efforts.insert(
+                                            model_effort_key(prov, slug),
+                                            efforts,
+                                        );
                                         out.push((slug.to_string(), name, prov.to_string()));
                                     }
                                 }

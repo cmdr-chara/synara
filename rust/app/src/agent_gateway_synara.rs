@@ -2763,13 +2763,20 @@ fn interrupt_thread_tool(args: &Value, caller_thread: Option<&str>) -> Result<Va
     if !synbot_control {
         assert_may_drive_local(&conn, caller_thread, target_is_local)?;
     }
+    let active_turn: Option<String> = conn.query_row(
+        "SELECT active_turn_id FROM projection_thread_sessions WHERE thread_id=?1",
+        [&thread_id], |r| r.get::<_, Option<String>>(0),
+    ).ok().flatten().or_else(|| conn.query_row(
+        "SELECT turn_id FROM projection_turns WHERE thread_id=?1 AND state IN ('pending','running') ORDER BY row_id DESC LIMIT 1",
+        [&thread_id], |r| r.get::<_,String>(0),
+    ).ok());
     dispatch_command(json!({
         "type": "thread.turn.interrupt",
         "commandId": format!("gateway-mcp-{}-interrupt", crate::orchestration_engine::uuid_v4()),
         "threadId": thread_id,
         "createdAt": crate::todo::iso_now_ms(),
     }))?;
-    Ok(json!({"threadId": thread_id, "interrupted": true}))
+    Ok(json!({"threadId": thread_id, "interruptRequested": true, "hadActiveTurn": active_turn.is_some(), "activeTurnId": active_turn}))
 }
 
 fn set_thread_title_tool(args: &Value) -> Result<Value, String> {

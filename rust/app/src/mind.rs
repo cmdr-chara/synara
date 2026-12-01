@@ -244,6 +244,34 @@ fn digest(items: &[Value]) -> String {
     out
 }
 
+fn mind_relevance(text: &str, query: &str) -> f64 {
+    let haystack = text.to_lowercase();
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return 0.0;
+    }
+    let mut terms: Vec<&str> = needle.split_whitespace().collect();
+    terms.sort_unstable();
+    terms.dedup();
+    if terms.is_empty() {
+        return 0.0;
+    }
+    let mut score = if haystack.contains(&needle) { 4.0 } else { 0.0 };
+    let mut matched_terms = 0usize;
+    for term in &terms {
+        let count = haystack.matches(term).count();
+        if count > 0 {
+            matched_terms += 1;
+            score += 1.0 + count.saturating_sub(1).min(4) as f64 * 0.25;
+        }
+    }
+    if matched_terms == 0 {
+        0.0
+    } else {
+        score + matched_terms as f64 / terms.len() as f64
+    }
+}
+
 pub(crate) fn recall(
     project_id: &str,
     query: Option<&str>,
@@ -261,25 +289,30 @@ pub(crate) fn recall(
         .map_err(|e| err(e.to_string()))?
         .filter_map(|row| row.ok())
         .collect::<Vec<_>>();
+    let mut relevance = std::collections::HashMap::<String, f64>::new();
     if let Some(query) = query.map(str::trim).filter(|q| !q.is_empty()) {
-        let terms = query
-            .to_lowercase()
-            .split_whitespace()
-            .map(str::to_string)
-            .collect::<Vec<_>>();
+        for item in &rows {
+            let id = item.get("memoryId").and_then(Value::as_str).unwrap_or("").to_string();
+            let text = item.get("text").and_then(Value::as_str).unwrap_or("");
+            relevance.insert(id, mind_relevance(text, query));
+        }
         rows.retain(|item| {
-            let text = item
-                .get("text")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_lowercase();
-            terms.iter().all(|term| text.contains(term))
+            let id = item.get("memoryId").and_then(Value::as_str).unwrap_or("");
+            relevance.get(id).copied().unwrap_or(0.0) > 0.0
         });
     }
     rows.sort_by(|a, b| {
-        let aw = a.get("weight").and_then(Value::as_f64).unwrap_or(0.0);
-        let bw = b.get("weight").and_then(Value::as_f64).unwrap_or(0.0);
-        bw.partial_cmp(&aw).unwrap_or(std::cmp::Ordering::Equal)
+        let aid = a.get("memoryId").and_then(Value::as_str).unwrap_or("");
+        let bid = b.get("memoryId").and_then(Value::as_str).unwrap_or("");
+        let ar = relevance.get(aid).copied().unwrap_or(0.0);
+        let br = relevance.get(bid).copied().unwrap_or(0.0);
+        br.partial_cmp(&ar)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                let aw = a.get("weight").and_then(Value::as_f64).unwrap_or(0.0);
+                let bw = b.get("weight").and_then(Value::as_f64).unwrap_or(0.0);
+                bw.partial_cmp(&aw).unwrap_or(std::cmp::Ordering::Equal)
+            })
     });
     rows.truncate(limit);
     for item in &rows {
@@ -641,5 +674,13 @@ mod tests {
         let decision = effective_weight("decision", 1.0, 0, false, last, now);
         assert!(decision > episodic);
         assert_eq!(effective_weight("semantic", 0.7, 0, true, last, now), 0.7);
+    }
+
+    #[test]
+    fn mind_relevance_prefers_stronger_matches() {
+        let weak = mind_relevance("Bun is installed.", "bun test");
+        let strong = mind_relevance("Bun test runner: run bun test with bun.", "bun test");
+        assert!(strong > weak);
+        assert_eq!(mind_relevance("nothing relevant", "bun test"), 0.0);
     }
 }

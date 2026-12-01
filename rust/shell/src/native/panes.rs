@@ -5703,7 +5703,7 @@ impl Native {
                                                 .id(ElementId::Name(format!("mind-pin-{memory_id}").into()))
                                                 .cursor_pointer()
                                                 .text_xs()
-                                                .text_color(theme.accent)
+                                                .text_color(theme.foreground)
                                                 .child(pin_label)
                                                 .on_click(cx.listener(move |this, _e, _w, cx| {
                                                     this.mind_action("mind.setPinned", pin_method_payload.clone(), cx);

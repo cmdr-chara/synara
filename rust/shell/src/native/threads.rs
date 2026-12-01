@@ -32,11 +32,16 @@ impl Native {
         if let Some(value) = detail.as_ref() {
             let thread = get(value, "thread");
             let thread_id = str_at(thread, "id");
-            if !thread_id.is_empty()
-                && self.selected_thread.as_deref() == Some(thread_id)
-                && valid_cached_thread_detail(thread_id, value)
-            {
-                queue_thread_detail_cache_write(thread_id.to_string(), value.clone());
+            if !thread_id.is_empty() && self.selected_thread.as_deref() == Some(thread_id) {
+                let options = get(get(thread, "modelSelection"), "options");
+                self.fast_mode = options
+                    .get("fastMode")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                    || str_at(options, "speed") == "ultrafast";
+                if valid_cached_thread_detail(thread_id, value) {
+                    queue_thread_detail_cache_write(thread_id.to_string(), value.clone());
+                }
             }
         }
         self.detail = detail;

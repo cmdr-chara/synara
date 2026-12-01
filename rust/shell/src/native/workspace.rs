@@ -3700,8 +3700,8 @@ impl Native {
                         .checked(fast_on)
                         .on_click(move |_, _w, cx| {
                             let _ = weak.update(cx, |this, cx| {
-                                this.fast_mode = !this.fast_mode;
-                                cx.notify();
+                                let next = !this.fast_mode;
+                                this.commit_fast_mode(next, cx);
                             });
                         }),
                 )
@@ -4069,11 +4069,34 @@ impl Native {
                                                 Some((value.to_string(), label))
                                             })
                                             .collect::<Vec<_>>();
-                                        this.model_efforts.insert(
-                                            model_effort_key(prov, slug),
-                                            efforts,
-                                        );
-                                        out.push((slug.to_string(), name, prov.to_string(), instance_id.clone()));
+                                        let pairing_rows = arr(&m, "pairingVariants");
+                                        if pairing_rows.is_empty() {
+                                            this.model_efforts.insert(
+                                                model_effort_key(prov, slug),
+                                                efforts,
+                                            );
+                                            out.push((slug.to_string(), name, prov.to_string(), instance_id.clone()));
+                                        } else {
+                                            for pairing in pairing_rows {
+                                                let pair_slug = str_at(pairing, "model");
+                                                if pair_slug.is_empty() {
+                                                    continue;
+                                                }
+                                                let pair_name = {
+                                                    let compact = str_at(pairing, "compactLabel");
+                                                    if compact.is_empty() {
+                                                        str_at(pairing, "label").to_string()
+                                                    } else {
+                                                        compact.to_string()
+                                                    }
+                                                };
+                                                this.model_efforts.insert(
+                                                    model_effort_key(prov, pair_slug),
+                                                    efforts.clone(),
+                                                );
+                                                out.push((pair_slug.to_string(), pair_name, prov.to_string(), instance_id.clone()));
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -4577,7 +4600,8 @@ impl Native {
                                     }
                                 }
                                 "fast" => {
-                                    this.fast_mode = !this.fast_mode;
+                                    let next = !this.fast_mode;
+                                    this.commit_fast_mode(next, cx);
                                     this.set_draft("", w, cx);
                                 }
                                 "goal" => this.insert_goal(w, cx),

@@ -611,9 +611,11 @@ struct ParkedSession {
     child: Child,
     rpc: Rpc,
     session_id: String,
-    /// provider|model|runtimeMode|cwd — any change invalidates the parked
-    /// process because those are spawn-fixed in the CLI invocation.
+    /// provider|runtimeMode|cwd — spawn-fixed inputs invalidate the parked
+    /// process. Devin's model is deliberately excluded because current ACP
+    /// versions switch it live through the `model` config option.
     launch_key: String,
+    active_model: Option<String>,
     history: Arc<Mutex<Vec<String>>>,
 }
 
@@ -1052,10 +1054,73 @@ fn resolve_devin_runtime_variant(model: &str, model_selection: &Value) -> Option
         })
 }
 
+fn apply_devin_model_config_options(
+    rpc: &mut Rpc,
+    session_id: &str,
+    model_selection: &Value,
+    selected_model: Option<&str>,
+) -> Result<(), WsErr> {
+    let options = model_selection
+        .get("options")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let pairing = selected_model.is_some_and(|model| model.contains("-sidekick-"));
+    let thought = options
+        .get("thought_level")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            pairing
+                .then(|| options.get("reasoningEffort").and_then(Value::as_str))
+                .flatten()
+        })
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(value) = thought {
+        if !matches!(value, "low" | "medium" | "high" | "xhigh" | "max") {
+            return Err(err(format!(
+                "Devin does not advertise '{value}' for the 'thought_level' config option."
+            )));
+        }
+        rpc.call(
+            "session/set_config_option",
+            json!({"sessionId": session_id, "configId": "thought_level", "value": value}),
+        )
+        .map_err(|e| {
+            err(format!(
+                "Devin could not apply thought_level '{value}': {}",
+                e.0
+            ))
+        })?;
+    }
+    let speed = options
+        .get("speed")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(value) = speed {
+        if !matches!(value, "standard" | "ultrafast") {
+            return Err(err(format!(
+                "Devin does not advertise '{value}' for the 'speed' config option."
+            )));
+        }
+        rpc.call(
+            "session/set_config_option",
+            json!({"sessionId": session_id, "configId": "speed", "value": value}),
+        )
+        .map_err(|e| err(format!("Devin could not apply speed '{value}': {}", e.0)))?;
+    }
+    Ok(())
+}
+
 fn resolve_devin_selected_model(model_selection: &Value) -> Option<String> {
     let model = model_selection.get("model").and_then(Value::as_str)?.trim();
     if model.is_empty() {
         return None;
+    }
+    if let Some(canonical) =
+        crate::provider_cache::canonical_devin_pairing_model(model, model_selection)
+    {
+        return Some(canonical);
     }
     if let Some(resolved) = resolve_devin_runtime_variant(model, model_selection) {
         return Some(resolved);
@@ -1115,6 +1180,34 @@ fn devin_config_string<'a>(config: &'a Value, key: &str) -> Option<&'a str> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
+}
+
+fn acp_launch_key(
+    provider: &str,
+    instance_id: Option<&str>,
+    model: Option<&str>,
+    runtime_mode: &str,
+    cwd: &str,
+) -> String {
+    let launch_instance_id = instance_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(provider);
+    // Devin models are runtime config, not spawn-fixed identity: current ACP
+    // exposes live switching through the `model` config option.
+    let launch_model_key = if provider == "devin" {
+        ""
+    } else {
+        model.unwrap_or("")
+    };
+    let auto_engine = crate::server_settings::current()
+        .get("autoEngine")
+        .and_then(Value::as_str)
+        .unwrap_or("native")
+        .to_string();
+    format!(
+        "{provider}|{launch_instance_id}|{launch_model_key}|{runtime_mode}|{auto_engine}|{cwd}"
+    )
 }
 
 /// Apply the spawn-time Devin CLI configuration exposed by provider instances.
@@ -2056,13 +2149,12 @@ pub fn prewarm_thread(provider: &str, thread_id: &str) -> Result<bool, WsErr> {
             "Provider \"{provider}\" does not support ACP stdio"
         ))
     })?;
-    let launch_key = format!(
-        "{provider}|{}|{turn_runtime_mode}|{cwd}|{}",
-        selected_model.as_deref().unwrap_or(""),
-        model_value
-            .get("instanceId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
+    let launch_key = acp_launch_key(
+        provider,
+        model_value.get("instanceId").and_then(Value::as_str),
+        selected_model.as_deref(),
+        &turn_runtime_mode,
+        &cwd,
     );
     ensure_devin_cloud_cli_ready(provider, &launch)?;
     let mut launch_wrapped = {
@@ -2177,6 +2269,14 @@ pub fn prewarm_thread(provider: &str, thread_id: &str) -> Result<bool, WsErr> {
                 json!({"sessionId":session_id,"modeId":mode_id}),
             );
         }
+        if provider == "devin" {
+            apply_devin_model_config_options(
+                &mut rpc,
+                &session_id,
+                &model_value,
+                selected_model.as_deref(),
+            )?;
+        }
         if provider == "omp" {
             apply_omp_session_configuration(
                 &mut rpc,
@@ -2232,6 +2332,7 @@ pub fn prewarm_thread(provider: &str, thread_id: &str) -> Result<bool, WsErr> {
                         rpc,
                         session_id,
                         launch_key,
+                        active_model: selected_model.clone(),
                         history: Arc::new(Mutex::new(Vec::new())),
                     },
                 );
@@ -4367,14 +4468,12 @@ fn run_turn(
         selected_model.as_deref(),
     )?;
 
-    let auto_engine = crate::server_settings::current()
-        .get("autoEngine")
-        .and_then(Value::as_str)
-        .unwrap_or("native")
-        .to_string();
-    let launch_key = format!(
-        "{provider}|{launch_instance_id}|{}|{turn_runtime_mode}|{auto_engine}|{cwd}",
-        selected_model.as_deref().unwrap_or("")
+    let launch_key = acp_launch_key(
+        provider,
+        Some(launch_instance_id),
+        selected_model.as_deref(),
+        &turn_runtime_mode,
+        &cwd,
     );
 
     // Reuse the live process parked by the previous turn of this thread
@@ -4408,8 +4507,10 @@ fn run_turn(
         )
         .unwrap_or_else(|_| "default".to_string());
 
+    let mut active_model_out = selected_model.clone();
     let (mut child, mut rpc, stdin, reused_session_id) = match parked {
         Some(mut p) => {
+            active_model_out = p.active_model.clone();
             let stdin = p.rpc.stdin.clone();
             let history = p.history.clone();
             p.rpc.approval_ctx = Some(ApprovalCtx {
@@ -4501,7 +4602,33 @@ fn run_turn(
     let result = (|| -> Result<String, WsErr> {
         let session_id = if let Some(sid) = reused_session_id.clone() {
             // The parked process already completed initialize/authenticate
-            // and session setup; prompt the live session directly.
+            // and session setup. Devin's `session/set_model` method is absent
+            // in current CLIs, so live model changes use the `model` config
+            // option channel; failure is explicit rather than silently
+            // prompting on the previous model.
+            if provider == "devin" {
+                if let Some(desired) = selected_model.as_deref() {
+                    if active_model_out.as_deref() != Some(desired) {
+                        rpc.call(
+                            "session/set_config_option",
+                            json!({"sessionId": sid, "configId": "model", "value": desired}),
+                        )
+                        .map_err(|e| {
+                            err(format!(
+                                "Devin could not switch the live session to model '{desired}': {}. Start a new thread to use this model.",
+                                e.0
+                            ))
+                        })?;
+                        active_model_out = Some(desired.to_string());
+                    }
+                }
+                apply_devin_model_config_options(
+                    &mut rpc,
+                    &sid,
+                    &model_value,
+                    selected_model.as_deref(),
+                )?;
+            }
             sid
         } else {
             let initialize_result = rpc.call(
@@ -4689,6 +4816,14 @@ fn run_turn(
                     let _ = set_session(&conn, thread_id, "error", Some(""), Some(&issue), None);
                     return Err(err(issue));
                 }
+            }
+            if provider == "devin" {
+                apply_devin_model_config_options(
+                    &mut rpc,
+                    &session_id,
+                    &model_value,
+                    selected_model.as_deref(),
+                )?;
             }
             if provider == "omp" {
                 apply_omp_session_configuration(
@@ -5119,6 +5254,7 @@ fn run_turn(
                     rpc,
                     session_id: session_id_out.clone(),
                     launch_key,
+                    active_model: active_model_out.clone(),
                     history,
                 },
             );
@@ -5276,6 +5412,28 @@ mod tests {
         let mut cleared = acp_usage_snapshot(&cleared_update).unwrap();
         apply_acp_cost_patch(&mut cleared, &cleared_update, Some(&second));
         assert!(cleared.get("costAmount").is_none());
+    }
+
+    #[test]
+    fn devin_launch_key_excludes_live_switchable_model() {
+        let first = acp_launch_key(
+            "devin",
+            Some("devin"),
+            Some("fusion-lead-sidekick-a"),
+            "full-access",
+            "/tmp/work",
+        );
+        let second = acp_launch_key(
+            "devin",
+            Some("devin"),
+            Some("fusion-lead-sidekick-b"),
+            "full-access",
+            "/tmp/work",
+        );
+        assert_eq!(first, second);
+        let omp_first = acp_launch_key("omp", Some("omp"), Some("model-a"), "full-access", "/tmp/work");
+        let omp_second = acp_launch_key("omp", Some("omp"), Some("model-b"), "full-access", "/tmp/work");
+        assert_ne!(omp_first, omp_second);
     }
 
     #[test]

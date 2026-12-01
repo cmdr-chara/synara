@@ -3509,6 +3509,7 @@ impl Native {
         let mode = self.runtime_mode;
         let imode = self.interaction_mode;
         let composer_model = self.composer_model.clone();
+        let fast_mode = self.fast_mode;
         let thread_model_selection = self
             .detail
             .as_ref()
@@ -3551,16 +3552,25 @@ impl Native {
             // Upstream commits the trait row selection with the model: the
             // effort ladder position rides the provider-specific modelSelection effort option,
             // which the provider runners read back when spawning the CLI.
-            let options = if let Some(effort) = this_effort.as_deref() {
+            let mut option_map = serde_json::Map::new();
+            if let Some(effort) = this_effort.as_deref() {
                 if composer_model.0 == "claudeAgent" {
-                    json!({"effort": effort})
+                    option_map.insert("effort".into(), json!(effort));
+                } else if composer_model.0 == "devin" && composer_model.1.contains("-sidekick-") {
+                    option_map.insert("thought_level".into(), json!(effort));
                 } else {
-                    json!({"reasoningEffort": effort})
+                    option_map.insert("reasoningEffort".into(), json!(effort));
                 }
-            } else {
-                json!({})
-            };
-            let model_selection = if selected.is_some() {
+            }
+            if fast_mode {
+                if composer_model.0 == "devin" && composer_model.1.contains("-sidekick-") {
+                    option_map.insert("speed".into(), json!("ultrafast"));
+                } else {
+                    option_map.insert("fastMode".into(), json!(true));
+                }
+            }
+            let options = Value::Object(option_map);
+            let mut model_selection = if selected.is_some() {
                 thread_model_selection.clone().unwrap_or_else(|| {
                     json!({
                         "provider": composer_model.0,
@@ -3577,6 +3587,34 @@ impl Native {
                     "options": options,
                 })
             };
+            // The turn carries the composer's current fast/speed state even if
+            // the asynchronous thread.meta.update from the toggle has not landed yet.
+            if selected.is_some() {
+                let provider = str_at(&model_selection, "provider").to_string();
+                let model = str_at(&model_selection, "model").to_string();
+                if let Some(selection_obj) = model_selection.as_object_mut() {
+                    let options_value = selection_obj
+                        .entry("options".to_string())
+                        .or_insert_with(|| json!({}));
+                    if let Some(options_obj) = options_value.as_object_mut() {
+                        if provider == "devin" && model.contains("-sidekick-") {
+                            options_obj.remove("fastMode");
+                            if fast_mode {
+                                options_obj.insert("speed".into(), json!("ultrafast"));
+                            } else {
+                                options_obj.remove("speed");
+                            }
+                        } else {
+                            options_obj.remove("speed");
+                            if fast_mode {
+                                options_obj.insert("fastMode".into(), json!(true));
+                            } else {
+                                options_obj.remove("fastMode");
+                            }
+                        }
+                    }
+                }
+            }
             let tid = selected
                 .clone()
                 .unwrap_or_else(|| att_thread.clone().unwrap_or_else(uuid));

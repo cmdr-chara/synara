@@ -949,7 +949,12 @@ impl Native {
         let effort = {
             let value = str_at(options, "effort");
             if value.is_empty() {
-                str_at(options, "reasoningEffort")
+                let reasoning = str_at(options, "reasoningEffort");
+                if reasoning.is_empty() {
+                    str_at(options, "thought_level")
+                } else {
+                    reasoning
+                }
             } else {
                 value
             }
@@ -996,11 +1001,86 @@ impl Native {
         if provider == "claudeAgent" {
             options_obj.insert("effort".to_string(), json!(value));
             options_obj.remove("reasoningEffort");
+            options_obj.remove("thought_level");
+        } else if provider == "devin" && model.contains("-sidekick-") {
+            options_obj.insert("thought_level".to_string(), json!(value));
+            options_obj.remove("reasoningEffort");
+            options_obj.remove("effort");
         } else {
             options_obj.insert("reasoningEffort".to_string(), json!(value));
             options_obj.remove("effort");
+            options_obj.remove("thought_level");
         }
         self.composer_effort_idx = index;
+        if let Some(detail_mut) = self.detail.as_mut() {
+            if let Some(thread_obj) =
+                get_mut(detail_mut, "thread").and_then(|thread| thread.as_object_mut())
+            {
+                thread_obj.insert("modelSelection".to_string(), selection.clone());
+            }
+        }
+        cx.notify();
+        let cell = self.client.clone();
+        let payload = json!({
+            "type": "thread.meta.update",
+            "commandId": uuid(),
+            "threadId": thread_id,
+            "modelSelection": selection,
+        });
+        cx.spawn(async move |_this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = ensure_client(&cell)
+                        .and_then(|client| client.call("orchestration.dispatchCommand", payload));
+                })
+                .await;
+        })
+        .detach();
+    }
+
+    /// Persist the fast/speed trait on started threads, just like effort.
+    /// Fusion exposes speed as Devin's independent ACP axis; legacy matrix
+    /// models keep the older boolean fastMode trait.
+    pub(super) fn commit_fast_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.fast_mode = enabled;
+        let Some(thread_id) = self.selected_thread.clone() else {
+            cx.notify();
+            return;
+        };
+        let detail = self.detail.clone().unwrap_or(Value::Null);
+        let mut selection = get(get(&detail, "thread"), "modelSelection").clone();
+        let provider = str_at(&selection, "provider").to_string();
+        let model = str_at(&selection, "model").to_string();
+        if provider.is_empty() || model.is_empty() {
+            cx.notify();
+            return;
+        }
+        let Some(selection_obj) = selection.as_object_mut() else {
+            cx.notify();
+            return;
+        };
+        let options = selection_obj
+            .entry("options".to_string())
+            .or_insert_with(|| json!({}));
+        let Some(options_obj) = options.as_object_mut() else {
+            cx.notify();
+            return;
+        };
+        if provider == "devin" && model.contains("-sidekick-") {
+            options_obj.remove("fastMode");
+            if enabled {
+                options_obj.insert("speed".to_string(), json!("ultrafast"));
+            } else {
+                options_obj.remove("speed");
+            }
+        } else {
+            options_obj.remove("speed");
+            if enabled {
+                options_obj.insert("fastMode".to_string(), json!(true));
+            } else {
+                options_obj.remove("fastMode");
+            }
+        }
         if let Some(detail_mut) = self.detail.as_mut() {
             if let Some(thread_obj) =
                 get_mut(detail_mut, "thread").and_then(|thread| thread.as_object_mut())

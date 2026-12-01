@@ -520,6 +520,261 @@ fn parse_devin_models_output(output: &str) -> Vec<Value> {
     Vec::new()
 }
 
+#[derive(Clone, Debug)]
+struct DevinPairingVariant {
+    uid: String,
+    lead: String,
+    effort: String,
+    sidekick: String,
+    speed: &'static str,
+    canonical: bool,
+    label: Option<String>,
+}
+
+fn humanize_devin_token(value: &str) -> String {
+    value
+        .split(|ch| ch == '-' || ch == '_' || ch == '/' || ch == '.')
+        .filter(|part| !part.is_empty())
+        .map(|part| match part.to_ascii_lowercase().as_str() {
+            "gpt" => "GPT".to_string(),
+            "swe" => "SWE".to_string(),
+            "ai" => "AI".to_string(),
+            "xhigh" => "Extra High".to_string(),
+            other => {
+                let mut chars = other.chars();
+                chars
+                    .next()
+                    .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
+                    .unwrap_or_default()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn devin_pairing_speed(core: &str) -> (&str, &'static str) {
+    for (suffix, speed) in [
+        ("-ultrafast", "ultrafast"),
+        ("-lightning", "ultrafast"),
+        ("-priority", "fast"),
+        ("-fast", "fast"),
+    ] {
+        if let Some(stripped) = core.strip_suffix(suffix) {
+            if !stripped.is_empty() {
+                return (stripped, speed);
+            }
+        }
+    }
+    (core, "standard")
+}
+
+fn devin_pairing_effort(lead_core: &str) -> Option<(String, String)> {
+    const KNOWN: &[&str] = &[
+        "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "adaptive", "thinking",
+    ];
+    let (lead, effort) = lead_core.rsplit_once('-')?;
+    KNOWN
+        .contains(&effort)
+        .then(|| (lead.to_string(), effort.to_string()))
+}
+
+fn parse_devin_pairing_variants(slug: &str, variants: &[Value]) -> Vec<DevinPairingVariant> {
+    struct RawEntry {
+        uid: String,
+        label: Option<String>,
+        lead_core: String,
+        sidekick: String,
+        speed: &'static str,
+    }
+    let direct = format!("{slug}-");
+    let dotted = format!("{}-", slug.replace('.', "-"));
+    let raw_entries = variants
+        .iter()
+        .filter_map(|variant| {
+            let uid = variant.get("model").and_then(Value::as_str)?.trim();
+            if uid.is_empty() {
+                return None;
+            }
+            let rest = if let Some(rest) = uid.strip_prefix(&direct) {
+                rest
+            } else if dotted != direct {
+                uid.strip_prefix(&dotted)?
+            } else {
+                return None;
+            };
+            let (lead_part, sidekick) = rest.split_once("-sidekick-")?;
+            if lead_part.trim().is_empty() || sidekick.trim().is_empty() {
+                return None;
+            }
+            let (core, speed) = devin_pairing_speed(lead_part.trim());
+            if core.is_empty() {
+                return None;
+            }
+            Some(RawEntry {
+                uid: uid.to_string(),
+                label: variant
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                lead_core: core.to_string(),
+                sidekick: sidekick.trim().to_string(),
+                speed,
+            })
+        })
+        .collect::<Vec<_>>();
+    if raw_entries.is_empty() {
+        return Vec::new();
+    }
+    let mut known_leads = raw_entries
+        .iter()
+        .filter_map(|entry| devin_pairing_effort(&entry.lead_core).map(|(lead, _)| lead))
+        .collect::<Vec<_>>();
+    known_leads.sort_by_key(|lead| std::cmp::Reverse(lead.len()));
+    known_leads.dedup();
+    let mut parsed = raw_entries
+        .into_iter()
+        .map(|entry| {
+            let (lead, effort) =
+                if let Some((lead, effort)) = devin_pairing_effort(&entry.lead_core) {
+                    (lead, effort)
+                } else if let Some(lead) = known_leads
+                    .iter()
+                    .find(|lead| entry.lead_core.starts_with(&format!("{lead}-")))
+                {
+                    (lead.clone(), entry.lead_core[lead.len() + 1..].to_string())
+                } else {
+                    (entry.lead_core.clone(), String::new())
+                };
+            DevinPairingVariant {
+                uid: entry.uid,
+                lead,
+                effort,
+                sidekick: entry.sidekick,
+                speed: entry.speed,
+                canonical: false,
+                label: entry.label,
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut canonical_keys = std::collections::HashSet::new();
+    for index in 0..parsed.len() {
+        if parsed[index].speed != "standard" {
+            continue;
+        }
+        let key = format!("{}\0{}", parsed[index].lead, parsed[index].sidekick);
+        if canonical_keys.insert(key) {
+            parsed[index].canonical = true;
+        }
+    }
+    parsed
+}
+
+fn canonical_pairing_for_parts(
+    variants: &[DevinPairingVariant],
+    raw: &DevinPairingVariant,
+) -> Option<String> {
+    if raw.canonical {
+        return Some(raw.uid.clone());
+    }
+    variants
+        .iter()
+        .find(|candidate| {
+            candidate.canonical && candidate.lead == raw.lead && candidate.sidekick == raw.sidekick
+        })
+        .map(|candidate| candidate.uid.clone())
+}
+
+
+fn strip_label_suffix_case_insensitive<'a>(mut text: &'a str, suffix: &str) -> &'a str {
+    if text.len() > suffix.len() && text.to_ascii_lowercase().ends_with(&suffix.to_ascii_lowercase()) {
+        text = text[..text.len() - suffix.len()].trim_end();
+    }
+    text
+}
+
+fn devin_pairing_compact_label(variant: &DevinPairingVariant) -> String {
+    if let Some(label) = variant.label.as_deref() {
+        if let Some((lead_label, sidekick_label)) = label.split_once(" + ") {
+            let mut lead = lead_label.trim();
+            if variant.speed == "ultrafast" {
+                lead = strip_label_suffix_case_insensitive(lead, " Ultrafast");
+                lead = strip_label_suffix_case_insensitive(lead, " Lightning");
+            } else if variant.speed == "fast" {
+                lead = strip_label_suffix_case_insensitive(lead, " Fast");
+                lead = strip_label_suffix_case_insensitive(lead, " Priority");
+            }
+            if !variant.effort.is_empty() {
+                let effort_label = match variant.effort.as_str() {
+                    "none" => " None",
+                    "minimal" => " Minimal",
+                    "low" => " Low",
+                    "medium" => " Medium",
+                    "high" => " High",
+                    "xhigh" => " Extra High",
+                    "max" => " Max",
+                    "ultra" => " Ultra",
+                    "adaptive" => " Adaptive",
+                    "thinking" => " Thinking",
+                    _ => "",
+                };
+                if !effort_label.is_empty() {
+                    lead = strip_label_suffix_case_insensitive(lead, effort_label);
+                }
+            }
+            if !lead.is_empty() && !sidekick_label.trim().is_empty() {
+                return format!("{} + {}", lead, sidekick_label.trim());
+            }
+        }
+    }
+    format!(
+        "{} + {}",
+        humanize_devin_token(&variant.lead),
+        humanize_devin_token(&variant.sidekick)
+    )
+}
+
+fn devin_pairing_variants(slug: &str, variants: &[Value]) -> Vec<Value> {
+    parse_devin_pairing_variants(slug, variants)
+        .into_iter()
+        .filter(|variant| variant.canonical)
+        .map(|variant| {
+            let compact = devin_pairing_compact_label(&variant);
+            json!({
+                "model": variant.uid,
+                "label": variant.label.unwrap_or(compact.clone()),
+                "compactLabel": compact,
+                "lead": variant.lead,
+                "sidekick": variant.sidekick,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn canonical_devin_pairing_model(model: &str, selection: &Value) -> Option<String> {
+    let explicit = selection
+        .pointer("/options/modelVariant")
+        .and_then(Value::as_str)
+        .unwrap_or(model);
+    if !model.contains("-sidekick-") && !explicit.contains("-sidekick-") {
+        return None;
+    }
+    let models = devin_discovery_result();
+    let families = models.get("models").and_then(Value::as_array)?;
+    for family in families {
+        let variants = family.get("modelVariants").and_then(Value::as_array)?;
+        let slug = family.get("slug").and_then(Value::as_str).unwrap_or("");
+        let parsed = parse_devin_pairing_variants(slug, variants);
+        let Some(raw) = parsed
+            .iter()
+            .find(|variant| variant.uid == explicit || variant.uid == model)
+        else {
+            continue;
+        };
+        return canonical_pairing_for_parts(&parsed, raw);
+    }
+    None
+}
+
 fn devin_effort_label(value: &str) -> &'static str {
     match value {
         "none" => "None",
@@ -551,15 +806,21 @@ fn merge_devin_models(families: Vec<Value>) -> Vec<Value> {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let mut efforts = variants
-            .iter()
-            .filter_map(|variant| {
-                infer_devin_effort(
-                    variant.get("model").and_then(Value::as_str).unwrap_or(""),
-                    variant.get("label").and_then(Value::as_str),
-                )
-            })
-            .collect::<Vec<_>>();
+        let pairing_variants = devin_pairing_variants(slug, &variants);
+        let has_pairing = !pairing_variants.is_empty();
+        let mut efforts = if has_pairing {
+            vec!["low", "medium", "high", "xhigh", "max"]
+        } else {
+            variants
+                .iter()
+                .filter_map(|variant| {
+                    infer_devin_effort(
+                        variant.get("model").and_then(Value::as_str).unwrap_or(""),
+                        variant.get("label").and_then(Value::as_str),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
         efforts.sort_by_key(|effort| {
             effort_order
                 .iter()
@@ -583,7 +844,7 @@ fn merge_devin_models(families: Vec<Value>) -> Vec<Value> {
         } else {
             Vec::new()
         };
-        let has_fast = variants.iter().any(|variant| {
+        let has_fast = !has_pairing && variants.iter().any(|variant| {
             is_devin_fast_variant(
                 variant.get("model").and_then(Value::as_str).unwrap_or(""),
                 variant.get("label").and_then(Value::as_str),
@@ -615,7 +876,23 @@ fn merge_devin_models(families: Vec<Value>) -> Vec<Value> {
                     .map(|effort| json!({"value": effort, "label": devin_effort_label(effort)}))
                     .collect::<Vec<_>>()
             );
-            model["defaultReasoningEffort"] = json!(efforts[0]);
+            model["defaultReasoningEffort"] = json!(if has_pairing { "max" } else { efforts[0] });
+        }
+        if has_pairing {
+            model["pairingVariants"] = json!(pairing_variants);
+            model["optionDescriptors"] = json!([
+                {"id":"thought_level","label":"Thinking","type":"select","currentValue":"max","options":[
+                    {"id":"low","label":"Low"},
+                    {"id":"medium","label":"Medium"},
+                    {"id":"high","label":"High"},
+                    {"id":"xhigh","label":"Extra High"},
+                    {"id":"max","label":"Max","isDefault":true},
+                ]},
+                {"id":"speed","label":"Speed","type":"select","currentValue":"standard","options":[
+                    {"id":"standard","label":"Standard","isDefault":true},
+                    {"id":"ultrafast","label":"Ultrafast"},
+                ]},
+            ]);
         }
         if has_fast {
             model["supportsFastMode"] = json!(true);
@@ -633,6 +910,9 @@ fn merge_devin_models(families: Vec<Value>) -> Vec<Value> {
                 let variant_model = variant.get("model").and_then(Value::as_str)?;
                 let label = variant.get("label").and_then(Value::as_str);
                 let mut object = json!({"model": variant_model});
+                if let Some(label) = label {
+                    object["label"] = json!(label);
+                }
                 if let Some(effort) = infer_devin_effort(variant_model, label) {
                     object["reasoningEffort"] = json!(effort);
                 }
@@ -2810,5 +3090,66 @@ mod tests {
         let (kind, message) = devin_doctor_impact(report).unwrap();
         assert_eq!(kind, "notice");
         assert!(message.contains("Future"));
+    }
+
+    #[test]
+    fn devin_pairing_catalog_uses_canonical_standard_speed_values() {
+        let families = vec![json!({
+            "slug": "fusion",
+            "name": "Devin Fusion",
+            "variants": [
+                {"model": "fusion-claude-opus-5-5-high-sidekick-swe-2-medium", "label": "Claude Opus 5.5 High + SWE 2 Medium"},
+                {"model": "fusion-claude-opus-5-5-high-fast-sidekick-swe-2-medium", "label": "Claude Opus 5.5 High Fast + SWE 2 Medium"},
+                {"model": "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium", "label": "Claude Opus 5.5 Medium + SWE 2 Medium"}
+            ]
+        })];
+        let models = merge_devin_models(families);
+        assert_eq!(models.len(), 1);
+        let model = &models[0];
+        let pairing = model
+            .get("pairingVariants")
+            .and_then(Value::as_array)
+            .unwrap();
+        assert_eq!(pairing.len(), 1);
+        assert_eq!(
+            pairing[0].get("model").and_then(Value::as_str),
+            Some("fusion-claude-opus-5-5-high-sidekick-swe-2-medium")
+        );
+        assert_eq!(
+            pairing[0].get("compactLabel").and_then(Value::as_str),
+            Some("Claude Opus 5.5 + SWE 2 Medium")
+        );
+        assert!(model.get("supportsFastMode").is_none());
+        let efforts = model
+            .get("supportedReasoningEfforts")
+            .and_then(Value::as_array)
+            .unwrap();
+        assert_eq!(
+            efforts
+                .iter()
+                .filter_map(|entry| entry.get("value").and_then(Value::as_str))
+                .collect::<Vec<_>>(),
+            vec!["low", "medium", "high", "xhigh", "max"]
+        );
+        assert_eq!(
+            model.get("defaultReasoningEffort").and_then(Value::as_str),
+            Some("max")
+        );
+        let descriptors = model
+            .get("modelVariants")
+            .and_then(Value::as_array)
+            .unwrap();
+        assert!(
+            descriptors
+                .iter()
+                .all(|variant| variant.get("label").is_some())
+        );
+    }
+
+    #[test]
+    fn devin_pairing_parts_reject_non_pairing_models() {
+        let non_pairing = vec![json!({"model": "swe-2-1"}), json!({"model": "fusion-opus"})];
+        assert!(devin_pairing_variants("swe-2-1", &non_pairing).is_empty());
+        assert!(devin_pairing_variants("fusion", &non_pairing).is_empty());
     }
 }

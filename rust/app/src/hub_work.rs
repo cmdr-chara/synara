@@ -648,6 +648,13 @@ fn release_failed(work_item_id: &str) {
 
 /// Background admission loop: every few seconds each enabled hub project
 /// reconciles its queue reasons and admits waiting work while slots allow.
+fn max_parallel_tasks(conn: &rusqlite::Connection) -> i64 {
+    conn.query_row(
+        "SELECT json_extract(settings_json,'$.maxParallelTasks') FROM bot_settings WHERE id=1",
+        [], |r| r.get::<_,i64>(0),
+    ).unwrap_or(3).clamp(1,8)
+}
+
 pub(crate) fn spawn_admission_loop() {
     std::thread::spawn(|| {
         loop {
@@ -664,13 +671,14 @@ pub(crate) fn spawn_admission_loop() {
                     .map(|rows| rows.filter_map(|r| r.ok()).collect())
                     .unwrap_or_default()
             };
+            let parallel = max_parallel_tasks(&conn);
             drop(conn);
             for project_id in projects {
                 let _ = reconcile_worker_states(&project_id);
                 let _ = reconcile_queue_reasons(&project_id);
                 // Admit while items claim successfully; each admission spawns a
                 // worker thread so the loop naturally paces itself.
-                for _ in 0..4 {
+                for _ in 0..parallel {
                     match admit_next(&project_id) {
                         Ok(true) => {}
                         Ok(false) => break,

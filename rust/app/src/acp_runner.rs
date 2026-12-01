@@ -3178,6 +3178,7 @@ pub fn start_turn(
     cwd: String,
 ) {
     crate::hub_outputs::capture_baseline(&thread_id);
+    let text = crate::bots::provider_prompt_text(&thread_id, &message_id, &text);
     std::thread::spawn(move || {
         if let Err(e) = run_turn(&provider, &thread_id, &message_id, &text, &cwd) {
             tracing_error(&thread_id, &e);

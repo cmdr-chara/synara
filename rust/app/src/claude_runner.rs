@@ -344,6 +344,7 @@ pub fn supports_provider(provider: &str) -> bool {
 }
 
 pub fn start_turn(thread_id: String, message_id: String, text: String, cwd: String) {
+    let text = crate::bots::provider_prompt_text(&thread_id, &message_id, &text);
     std::thread::spawn(move || {
         if let Err(e) = run_turn(&thread_id, &message_id, &text, &cwd) {
             eprintln!("claude_runner: turn failed for {thread_id}: {}", e.0);

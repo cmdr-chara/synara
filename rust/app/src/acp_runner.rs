@@ -922,6 +922,147 @@ fn model_args(provider: &str, model: Option<&str>) -> Vec<String> {
     }
 }
 
+
+fn devin_instance_config(provider: &str, instance_id: Option<&str>) -> Option<Value> {
+    let settings = crate::server_settings::current();
+    crate::provider_instances::resolve_instance(&settings, instance_id, Some(provider))
+        .map(|instance| instance.config)
+}
+
+fn devin_config_string<'a>(config: &'a Value, key: &str) -> Option<&'a str> {
+    config
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+/// Apply the spawn-time Devin CLI configuration exposed by provider instances.
+/// Upstream evidence: `devin acp --help` documents --cloud, --process-model,
+/// --agent-type and --refusal-fallback; sandbox and verbosity are environment
+/// variables, not CLI flags. Cloud ignores local agent type/process model and
+/// the local sandbox, so those combinations are rejected before spawning.
+fn apply_devin_instance_launch(
+    launch: &mut AcpLaunchProfile,
+    provider: &str,
+    instance_id: Option<&str>,
+    model: Option<&str>,
+) -> Result<(), WsErr> {
+    if !matches!(provider, "devin" | "devinCloud") {
+        return Ok(());
+    }
+    let empty = json!({});
+    let config = devin_instance_config(provider, instance_id).unwrap_or(empty);
+    let execution = devin_config_string(&config, "execution").unwrap_or(if provider == "devinCloud" {
+        "cloud"
+    } else {
+        "local"
+    });
+    if !matches!(execution, "local" | "cloud") {
+        return Err(err("Devin execution must be `local` or `cloud`."));
+    }
+    let process_model = devin_config_string(&config, "processModel");
+    if let Some(value) = process_model {
+        if !matches!(value, "in-process" | "daemon") {
+            return Err(err("Devin processModel must be `in-process` or `daemon`."));
+        }
+    }
+    let agent_type = devin_config_string(&config, "agentType");
+    if let Some(value) = agent_type {
+        if !matches!(value, "default" | "review" | "codemap" | "summarizer") {
+            return Err(err(
+                "Devin agentType must be `default`, `review`, `codemap`, or `summarizer`.",
+            ));
+        }
+    }
+    let sandbox = config
+        .get("sandbox")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if execution == "cloud" {
+        if agent_type.is_some_and(|value| value != "default") {
+            return Err(err(
+                "Devin Cloud ignores --agent-type; remove it or use local execution.",
+            ));
+        }
+        if process_model.is_some() {
+            return Err(err(
+                "Devin Cloud sessions do not use a local process model; remove it or use local execution.",
+            ));
+        }
+        if sandbox {
+            return Err(err(
+                "Devin Cloud sessions run remotely; the local exec sandbox does not apply.",
+            ));
+        }
+    }
+
+    let mut args = vec!["acp".to_string()];
+    if execution == "cloud" {
+        args.push("--cloud".into());
+    } else if let Some(model) = model.map(str::trim).filter(|value| !value.is_empty()) {
+        args.push("--model".into());
+        args.push(model.to_string());
+    }
+    if let Some(value) = process_model {
+        args.push("--process-model".into());
+        args.push(value.to_string());
+    }
+    if let Some(value) = agent_type.filter(|value| *value != "default") {
+        args.push("--agent-type".into());
+        args.push(value.to_string());
+    }
+    if let Some(fallbacks) = config.get("refusalFallback").and_then(Value::as_array) {
+        for fallback in fallbacks.iter().filter_map(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
+            args.push("--refusal-fallback".into());
+            args.push(fallback.to_string());
+        }
+    }
+    launch.args = args;
+    if execution != "cloud" && sandbox {
+        launch.env.push(("DEVIN_SANDBOX", "1"));
+    }
+    if let Some(verbosity) = devin_config_string(&config, "verbosity") {
+        let level = match verbosity {
+            "quiet" => Some("0"),
+            "compact" => Some("1"),
+            "detailed" => Some("2"),
+            "verbose" => Some("3"),
+            _ => None,
+        };
+        let Some(level) = level else {
+            return Err(err(
+                "Devin verbosity must be `quiet`, `compact`, `detailed`, or `verbose`.",
+            ));
+        };
+        launch.env.push(("DEVIN_VERBOSITY", level));
+    }
+    Ok(())
+}
+
+fn normalize_devin_fast_context_update(provider: &str, update: &mut Value) {
+    if !matches!(provider, "devin" | "devinCloud") {
+        return;
+    }
+    if update.get("sessionUpdate").and_then(Value::as_str) != Some("tool_call") {
+        return;
+    }
+    if update
+        .pointer("/_meta/cognition.ai/inferenceToolName")
+        .and_then(Value::as_str)
+        != Some("find_code_context")
+    {
+        return;
+    }
+    let Some(title) = update.get("title").and_then(Value::as_str) else {
+        return;
+    };
+    if title.is_empty() || title.starts_with("Fast Context") {
+        return;
+    }
+    update["title"] = json!(format!("Fast Context: {title}"));
+}
+
 fn acp_launch_profile(
     provider: &str,
     runtime_mode: &str,
@@ -1204,6 +1345,7 @@ fn discover_acp_config_models_for_instance(
     if provider == "acp" {
         apply_generic_acp_instance_launch(&mut launch, instance_id)?;
     }
+    apply_devin_instance_launch(&mut launch, provider, instance_id, None)?;
     ensure_devin_cloud_cli_ready(provider, &launch)?;
     let mut launch_wrapped = {
         let mut b = launch.binary.clone();
@@ -4009,12 +4151,23 @@ fn run_turn(
         ))
     })?;
     let mut launch = launch;
+    let launch_instance_id = model_value
+        .get("instanceId")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(provider);
     if provider == "acp" {
         apply_generic_acp_instance_launch(
             &mut launch,
             model_value.get("instanceId").and_then(Value::as_str),
         )?;
     }
+    apply_devin_instance_launch(
+        &mut launch,
+        provider,
+        model_value.get("instanceId").and_then(Value::as_str),
+        selected_model.as_deref(),
+    )?;
 
     let auto_engine = crate::server_settings::current()
         .get("autoEngine")
@@ -4022,7 +4175,7 @@ fn run_turn(
         .unwrap_or("native")
         .to_string();
     let launch_key = format!(
-        "{provider}|{}|{turn_runtime_mode}|{auto_engine}|{cwd}",
+        "{provider}|{launch_instance_id}|{}|{turn_runtime_mode}|{auto_engine}|{cwd}",
         selected_model.as_deref().unwrap_or("")
     );
 
@@ -4422,7 +4575,8 @@ fn run_turn(
                 if v.get("method").and_then(Value::as_str) != Some("session/update") {
                     return;
                 }
-                let update = v.pointer("/params/update").cloned().unwrap_or(Value::Null);
+                let mut update = v.pointer("/params/update").cloned().unwrap_or(Value::Null);
+                normalize_devin_fast_context_update(provider, &mut update);
                 let kind = update
                     .get("sessionUpdate")
                     .and_then(Value::as_str)

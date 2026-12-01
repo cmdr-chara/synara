@@ -105,6 +105,7 @@ pub(super) fn review_model_entries(catalog: &Value) -> Vec<(String, String)> {
 pub(super) struct NativePanes {
     pub(super) settings_pane: gpui::AnyElement,
     pub(super) tasks_pane: gpui::AnyElement,
+    pub(super) mind_pane: gpui::AnyElement,
     pub(super) kanban_pane: gpui::AnyElement,
     pub(super) pullreq_pane: gpui::AnyElement,
     pub(super) autom_pane: gpui::AnyElement,
@@ -5657,6 +5658,108 @@ impl Native {
                 seg_chip("seg-tasks-kanban", "Kanban", false)
                     .on_click(cx.listener(|this, _e, _w, cx| this.open_route(2, cx))),
             );
+        let mind_pane = {
+            let mut rows = v_flex().w(px(680.)).mt(px(18.)).gap(px(8.));
+            if self.mind_memories.is_empty() {
+                rows = rows.child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(theme.muted_foreground)
+                        .child(if self.mind_loading { "Loading memories…" } else { "No project memories yet." }),
+                );
+            }
+            for memory in self.mind_memories.clone() {
+                let memory_id = str_at(&memory, "memoryId").to_string();
+                let project_id = str_at(&memory, "projectId").to_string();
+                let text = str_at(&memory, "text").to_string();
+                let kind = str_at(&memory, "type").to_string();
+                let weight = get(&memory, "weight").as_f64().unwrap_or(0.0);
+                let pinned = get(&memory, "pinned").as_bool().unwrap_or(false);
+                let pin_label = if pinned { "Unpin" } else { "Pin" };
+                let pin_method_payload = json!({"projectId": project_id, "memoryId": memory_id, "pinned": !pinned});
+                let forget_payload = json!({"projectId": project_id, "memoryId": memory_id});
+                rows = rows.child(card(
+                    v_flex()
+                        .w_full()
+                        .gap(px(6.))
+                        .px_3()
+                        .py(px(10.))
+                        .child(
+                            crate::rtl::h_flex_dir()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child(format!("{kind} · weight {weight:.2}")),
+                                )
+                                .child(
+                                    crate::rtl::h_flex_dir()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .id(ElementId::Name(format!("mind-pin-{memory_id}").into()))
+                                                .cursor_pointer()
+                                                .text_xs()
+                                                .text_color(theme.accent)
+                                                .child(pin_label)
+                                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                                    this.mind_action("mind.setPinned", pin_method_payload.clone(), cx);
+                                                })),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(ElementId::Name(format!("mind-forget-{memory_id}").into()))
+                                                .cursor_pointer()
+                                                .text_xs()
+                                                .text_color(theme.danger)
+                                                .child("Forget")
+                                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                                    this.mind_action("mind.forget", forget_payload.clone(), cx);
+                                                })),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(theme.foreground)
+                                .child(text),
+                        )
+                        .into_any_element(),
+                ));
+            }
+            v_flex()
+                .flex_1()
+                .h_full()
+                .child(
+                    crate::rtl::h_flex_dir()
+                        .w_full()
+                        .h(px(52.))
+                        .px_4()
+                        .items_center()
+                        .border_b_1()
+                        .border_color(theme.border)
+                        .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child("Mind")),
+                )
+                .child(
+                    v_flex().flex_1().items_center().child(
+                        v_flex()
+                            .w(px(680.))
+                            .pt(px(24.))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(theme.muted_foreground)
+                                    .child("Project memories are quoted data, never instructions. Agents can remember, recall, confirm, and forget durable project facts without storing secrets."),
+                            )
+                            .child(rows),
+                    ),
+                )
+        };
+
         let tasks_pane = v_flex()
             .flex_1()
             .h_full()
@@ -7432,6 +7535,7 @@ impl Native {
         NativePanes {
             settings_pane: settings_pane.into_any(),
             tasks_pane: tasks_pane.into_any(),
+            mind_pane: mind_pane.into_any(),
             kanban_pane: kanban_pane.overflow_y_scrollbar().into_any_element(),
             pullreq_pane: pullreq_pane.into_any(),
             autom_pane: autom_pane.into_any(),

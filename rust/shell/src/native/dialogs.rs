@@ -31,6 +31,7 @@ impl Native {
         self.view_inbox = false;
         self.view_settings = false;
         self.view_tasks = false;
+        self.view_mind = false;
         self.view_kanban = false;
         self.view_pullreq = false;
         self.view_autom = false;
@@ -54,6 +55,7 @@ impl Native {
             4 => self.view_autom,
             5 => self.view_studio,
             6 => self.view_spaces,
+            7 => self.view_mind,
             _ => false,
         };
         self.clear_views();
@@ -65,6 +67,7 @@ impl Native {
                 4 => self.view_autom = true,
                 5 => self.view_studio = true,
                 6 => self.view_spaces = true,
+                7 => self.view_mind = true,
                 _ => {}
             }
         }
@@ -73,6 +76,9 @@ impl Native {
         }
         if self.view_pullreq {
             self.fetch_github_inbox(cx);
+        }
+        if self.view_mind {
+            self.fetch_mind(cx);
         }
         if self.view_tasks || self.view_kanban {
             self.fetch_inbox(cx);

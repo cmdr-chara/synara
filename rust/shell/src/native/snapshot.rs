@@ -2029,6 +2029,49 @@ impl Native {
         .detach();
     }
 
+
+    pub(super) fn fetch_mind(&self, cx: &mut Context<Self>) {
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.mind_loading = true;
+                cx.notify();
+            });
+            let bundle = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(c) = ensure_client(&cell) else {
+                        return Value::Null;
+                    };
+                    c.call("mind.list", json!({"limit": 200})).unwrap_or(Value::Null)
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.mind_memories = arr(&bundle, "memories").to_vec();
+                this.mind_loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn mind_action(&mut self, method: &'static str, payload: Value, cx: &mut Context<Self>) {
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor()
+                .spawn(async move {
+                    if let Some(c) = ensure_client(&cell) {
+                        let _ = c.call(method, payload);
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.fetch_mind(cx);
+            });
+        })
+        .detach();
+    }
+
     /// Blocking RPC bundle for the settings panes: provider statuses,
     /// usage quotas, skills, connectors, integrations, worktrees,
     /// profile stats, computer backend status, archived thread count.

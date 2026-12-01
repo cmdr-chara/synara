@@ -1537,6 +1537,7 @@ pub struct Native {
     settings_section: &'static str,
     view_inbox: bool,
     view_tasks: bool,
+    view_mind: bool,
     view_kanban: bool,
     view_pullreq: bool,
     view_autom: bool,
@@ -1546,6 +1547,8 @@ pub struct Native {
     inbox_errors: Vec<Value>,
     inbox_loading: bool,
     inbox_tasks: Vec<Value>,
+    mind_memories: Vec<Value>,
+    mind_loading: bool,
     inbox_recap: Option<Value>,
     inbox_recap_prev: Option<Value>,
     inbox_usage: Vec<Value>,
@@ -3778,6 +3781,7 @@ impl Native {
                 settings_section: "general",
                 view_inbox: false,
                 view_tasks: false,
+                view_mind: false,
                 view_kanban: false,
                 view_pullreq: false,
                 view_autom: false,
@@ -3787,6 +3791,8 @@ impl Native {
                 inbox_errors: Vec::new(),
                 inbox_loading: false,
                 inbox_tasks: Vec::new(),
+                mind_memories: Vec::new(),
+                mind_loading: false,
                 inbox_recap: None,
                 inbox_recap_prev: None,
                 inbox_usage: Vec::new(),
@@ -4466,6 +4472,7 @@ impl Render for Native {
         let panes::NativePanes {
             settings_pane,
             tasks_pane,
+            mind_pane,
             kanban_pane,
             pullreq_pane,
             autom_pane,
@@ -4740,6 +4747,8 @@ impl Render for Native {
             main = main.child(div().flex_1().min_h_0().child(files_pane));
         } else if self.view_inbox {
             main = main.child(div().flex_1().min_h_0().child(inbox_pane));
+        } else if self.view_mind {
+            main = main.child(div().flex_1().child(mind_pane));
         } else if self.view_tasks {
             main = main.child(div().flex_1().child(tasks_pane));
         } else if self.view_kanban {
@@ -5310,6 +5319,7 @@ impl Render for Native {
             && !self.view_settings
             && !self.view_inbox
             && !self.view_tasks
+            && !self.view_mind
             && !self.view_kanban
             && !self.view_pullreq
             && !self.view_autom
@@ -5348,6 +5358,13 @@ impl Render for Native {
                 rail_btn("nav-spaces", icons::SPACES, self.view_spaces, cx).on_click(
                     cx.listener(|this, _ev, _w, cx| {
                         this.open_route(6, cx);
+                    }),
+                ),
+            )
+            .child(
+                rail_btn("nav-mind", icons::S_BRAIN, self.view_mind, cx).on_click(
+                    cx.listener(|this, _ev, _w, cx| {
+                        this.open_route(7, cx);
                     }),
                 ),
             )

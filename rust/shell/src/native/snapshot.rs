@@ -2337,6 +2337,67 @@ impl Native {
         .detach();
     }
 
+    pub(super) fn create_bot_crew(&mut self, cx: &mut Context<Self>) {
+        let existing: std::collections::HashSet<String> = arr(&self.bots_snapshot, "bots")
+            .iter()
+            .map(|bot| str_at(bot, "name").to_lowercase())
+            .collect();
+        let crew: Vec<(&str,&str,&str)> = [
+            ("Frontend", "Interfaces, components and styles", "You own the user interface. Match the existing components and design tokens, keep it accessible, and check your change in light and dark. Small steps; test what you touch."),
+            ("Backend", "APIs, data and services", "You own the server side: APIs, data, jobs. Keep interfaces stable, migrations reversible and errors explicit. Add a test for every behavior you change."),
+            ("QA", "Tests and reviews", "You keep the work honest: write and fix tests, and review what other bots change for bugs and regressions. Report what fails with the command that shows it."),
+        ].into_iter().filter(|(name,_,_)| !existing.contains(&name.to_lowercase())).collect();
+        if crew.is_empty() { return }
+        let cell = self.client.clone();
+        let main_model = arr(&self.bots_snapshot, "bots")
+            .iter()
+            .find(|bot| str_at(bot, "kind") == "main")
+            .map(|bot| get(bot, "modelSelection").clone())
+            .unwrap_or(Value::Null);
+        let provider = str_at(&main_model, "provider").to_string();
+        let model = str_at(&main_model, "model").to_string();
+        let (provider, model) = if provider.is_empty() || model.is_empty() {
+            (self.composer_model.0.clone(), self.composer_model.1.clone())
+        } else {
+            (provider, model)
+        };
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let created_count = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(c) = ensure_client(&cell) else { return 0usize };
+                    let mut created = 0usize;
+                    for (name, role, instructions) in crew {
+                        let result = c.call(
+                            "bots.create",
+                            json!({
+                                "requestId": format!("bot-crew-{}-{}", name.to_lowercase(), uuid()),
+                                "name": name,
+                                "role": role,
+                                "instructions": instructions,
+                                "scope": {"projects":"all","paths":[]},
+                                "modelSelection": {"provider":provider,"model":model,"options":{}},
+                                "autonomy": "auto",
+                            }),
+                        );
+                        if result.is_some_and(|value| !value.is_null()) { created += 1; }
+                    }
+                    created
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                if created_count == 0 {
+                    this.bot_create_error = Some("Could not create the bot team. Check that its provider is installed.".to_string());
+                } else {
+                    this.bot_create_error = None;
+                }
+                cx.notify();
+                this.fetch_bots(cx);
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn update_bot(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.bot_editing_id.clone() else { return };
         let role = self.bot_role_input.read(cx).value().trim().to_string();

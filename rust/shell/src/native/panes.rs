@@ -7679,6 +7679,11 @@ impl Native {
                         .child(setting_row("Parallel tasks", max_parallel.to_string())),
                 );
         }
+        let bot_names: std::collections::HashSet<String> = arr(&bots_snap, "bots")
+            .iter()
+            .map(|bot| str_at(bot, "name").to_lowercase())
+            .collect();
+        let crew_missing = ["frontend", "backend", "qa"].iter().any(|name| !bot_names.contains(*name));
         let mut template_row = crate::rtl::h_flex_dir().gap_1().flex_wrap();
         for (index, (template_name, template_role, template_instructions)) in BOT_TEMPLATE_DATA.iter().enumerate() {
             template_row = template_row.child(
@@ -7763,6 +7768,32 @@ impl Native {
                             .child(crate::i18n::t("workspace:newHub")),
                     ),
             )
+            .when(crew_missing, |d| {
+                d.child(
+                    crate::rtl::h_flex_dir()
+                        .id("new-bot-crew")
+                        .h(px(28.))
+                        .px_2()
+                        .gap_2()
+                        .items_center()
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(subtle))
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.create_bot_crew(cx);
+                        }))
+                        .child(
+                            svg_icon(icons::PLUS)
+                                .size(px(14.))
+                                .text_color(theme.muted_foreground),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .child("Create a team of bots"),
+                        ),
+                )
+            })
             .child(bot_settings_panel)
             .when(self.bot_create_open, |d| {
                 d.child(

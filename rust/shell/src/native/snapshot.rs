@@ -2470,10 +2470,15 @@ fn economy_bot_model(provider: String, model: String) -> (String, String) {
             cx.notify();
             return;
         }
+        let task_instance = self.bot_task_instance_id.trim().to_string();
         let task_model_selection = if task_provider.is_empty() {
             Value::Null
         } else {
-            json!({"provider":task_provider,"model":task_model,"options":{}})
+            let mut selection = json!({"provider":task_provider,"model":task_model,"options":{}});
+            if !task_instance.is_empty() {
+                selection["instanceId"] = json!(task_instance);
+            }
+            selection
         };
         let Some(pinned_skills) = self.parse_bot_skills_input(cx) else { return };
         if name.is_empty() || role.is_empty() {
@@ -2614,10 +2619,15 @@ fn economy_bot_model(provider: String, model: String) -> (String, String) {
             cx.notify();
             return;
         }
+        let task_instance = self.bot_task_instance_id.trim().to_string();
         let task_model_selection = if task_provider.is_empty() {
             Value::Null
         } else {
-            json!({"provider":task_provider,"model":task_model,"options":{}})
+            let mut selection = json!({"provider":task_provider,"model":task_model,"options":{}});
+            if !task_instance.is_empty() {
+                selection["instanceId"] = json!(task_instance);
+            }
+            selection
         };
         let Some(pinned_skills) = self.parse_bot_skills_input(cx) else { return };
         if role.is_empty() {

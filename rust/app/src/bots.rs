@@ -314,6 +314,58 @@ fn validate_model_binary(model: &Value) -> Result<(), WsErr> {
     Ok(())
 }
 
+fn validate_scope(scope: &Value) -> Result<(), WsErr> {
+    let projects_valid = scope.get("projects").is_some_and(|projects| {
+        projects.as_str() == Some("all")
+            || projects.as_array().is_some_and(|items| items.iter().all(|item| item.as_str().is_some_and(|id| !id.trim().is_empty())))
+    });
+    if !projects_valid {
+        return Err(err("Bot scope projects must be 'all' or an array of project ids."));
+    }
+    let Some(paths) = scope.get("paths").and_then(Value::as_array) else {
+        return Err(err("Bot scope paths must be an array."));
+    };
+    if paths.len() > 32 {
+        return Err(err("A bot can have at most 32 scope paths."));
+    }
+    if paths.iter().any(|path| {
+        path.as_str().map(str::trim).is_none_or(|path| path.is_empty() || path.chars().count() > 256)
+    }) {
+        return Err(err("Bot scope paths must be non-empty strings of at most 256 characters."));
+    }
+    Ok(())
+}
+
+fn validate_mascot(mascot: &Value) -> Result<(), WsErr> {
+    let shape = mascot.get("shape").and_then(Value::as_str).unwrap_or("circle");
+    if !matches!(shape, "synara"|"circle"|"square"|"pill"|"triangle"|"hexagon"|"gem"|"clover"|"star"|"drop") {
+        return Err(err("Unknown bot mascot shape."));
+    }
+    let color = mascot.get("color").and_then(Value::as_str).unwrap_or("#ff6b0d");
+    let hex = color.strip_prefix('#').unwrap_or("");
+    if hex.len() != 6 || !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return Err(err("Bot mascot color must be a hex color like #ff6b0d."));
+    }
+    Ok(())
+}
+
+fn validate_pinned_skills(skills: &Value) -> Result<(), WsErr> {
+    let Some(items) = skills.as_array() else {
+        return Err(err("Bot pinned skills must be an array."));
+    };
+    if items.len() > 16 {
+        return Err(err("A bot can pin at most 16 skills."));
+    }
+    for item in items {
+        let name = item.get("name").and_then(Value::as_str).unwrap_or("").trim();
+        let path = item.get("path").and_then(Value::as_str).unwrap_or("").trim();
+        if name.is_empty() || name.chars().count() > 160 || path.is_empty() || path.chars().count() > 2_048 {
+            return Err(err("Pinned skills need a name of at most 160 characters and a path of at most 2048 characters."));
+        }
+    }
+    Ok(())
+}
+
 fn create_bot_record(payload: &Value, kind: &str) -> Result<Value, WsErr> {
     let name = payload
         .get("name")
@@ -354,6 +406,9 @@ fn create_bot_record(payload: &Value, kind: &str) -> Result<Value, WsErr> {
             json!({"shape":"circle","color":"#ff6b0d"})
         }
     });
+    validate_scope(&scope)?;
+    validate_mascot(&mascot)?;
+    validate_pinned_skills(&payload.get("pinnedSkills").cloned().unwrap_or(json!([])))?;
     let autonomy = payload
         .get("autonomy")
         .and_then(Value::as_str)
@@ -449,6 +504,9 @@ fn update_bot(payload: &Value) -> Result<Value, WsErr> {
     let skills = payload.get("pinnedSkills").cloned().unwrap_or_else(|| existing.get("pinnedSkills").cloned().unwrap_or(json!([])));
     let pinned = payload.get("pinned").and_then(Value::as_bool).unwrap_or_else(|| existing.get("pinned").and_then(Value::as_bool).unwrap_or(false));
     let instructions = payload.get("instructions").and_then(Value::as_str).map(str::to_string);
+    validate_scope(&scope)?;
+    validate_mascot(&mascot)?;
+    validate_pinned_skills(&skills)?;
     conn.execute(
         "UPDATE bot_profiles SET role=?2,mascot_shape=?3,mascot_color=?4,scope_json=?5,autonomy=?6,pinned_skills_json=?7,pinned=?8,revision=revision+1,updated_at=?9 WHERE project_id=?1",
         params![id,role,mascot.get("shape").and_then(Value::as_str).unwrap_or("circle"),mascot.get("color").and_then(Value::as_str).unwrap_or("#ff6b0d"),scope.to_string(),autonomy,skills.to_string(),if pinned{1}else{0},now()],
@@ -2123,6 +2181,19 @@ mod tests {
         assert_eq!(drafts[0].get("name").and_then(Value::as_str),Some("Solo"));
         assert!(found.is_empty());
         assert!(message.contains("one project"));
+    }
+
+    #[test]
+    fn bot_contract_validation_rejects_bad_scope_mascot_and_skills() {
+        assert!(validate_scope(&json!({"projects":"all","paths":["apps/web/**"]})).is_ok());
+        assert!(validate_scope(&json!({"projects":"all","paths":vec!["";33]})).is_err());
+        assert!(validate_scope(&json!({"projects":"all","paths":[""]})).is_err());
+        assert!(validate_scope(&json!({"projects":"all","paths":"apps/web/**"})).is_err());
+        assert!(validate_mascot(&json!({"shape":"star","color":"#d9a400"})).is_ok());
+        assert!(validate_mascot(&json!({"shape":"robot","color":"#d9a400"})).is_err());
+        assert!(validate_mascot(&json!({"shape":"star","color":"gold"})).is_err());
+        assert!(validate_pinned_skills(&json!([{"name":"Rust","path":"skills/rust"}])).is_ok());
+        assert!(validate_pinned_skills(&json!([{"name":"","path":"skills/rust"}])).is_err());
     }
 
     #[test]

@@ -6,6 +6,9 @@ use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
 
 use crate::acp_runner::err;
 use crate::orchestration_engine::{open_state_rw, uuid_v4};
@@ -24,6 +27,41 @@ const PRUNE_MIN_ACCESS_COUNT: i64 = 2;
 const PRUNE_GRACE_DAYS: f64 = 45.0;
 const RECEIPT_RETENTION_DAYS: i64 = 30;
 const RECEIPT_PRUNE_MAX_ITEMS: usize = 100;
+const PRUNE_SWEEP_INTERVAL: Duration = Duration::from_secs(86_400);
+
+fn prune_sweep_schedule() -> &'static Mutex<HashMap<String, SystemTime>> {
+    static SCHEDULE: OnceLock<Mutex<HashMap<String, SystemTime>>> = OnceLock::new();
+    SCHEDULE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn maybe_sweep_safely(project_id: &str) {
+    let now = SystemTime::now();
+    {
+        let schedule = match prune_sweep_schedule().lock() {
+            Ok(schedule) => schedule,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if schedule
+            .get(project_id)
+            .and_then(|last| now.duration_since(*last).ok())
+            .is_some_and(|elapsed| elapsed < PRUNE_SWEEP_INTERVAL)
+        {
+            return;
+        }
+    }
+    match prune_due(project_id) {
+        Ok(_) => {
+            let mut schedule = match prune_sweep_schedule().lock() {
+                Ok(schedule) => schedule,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            schedule.insert(project_id.to_string(), now);
+        }
+        Err(error) => {
+            eprintln!("Mind hygiene sweep failed for {project_id}: {}", error.0);
+        }
+    }
+}
 
 fn now_iso() -> String {
     crate::todo::iso_now_ms()
@@ -248,6 +286,7 @@ pub(crate) fn remember(
             "Memory type must be semantic, episodic, procedural, or decision.",
         ));
     }
+    maybe_sweep_safely(project_id);
     let mut conn = conn()?;
     let hash = text_hash(&text);
     let operation_id = turn_id.map(|turn| format!("remember:{turn}:{hash}"));
@@ -496,6 +535,7 @@ pub(crate) fn confirm(
         &json!({"memoryId":memory_id}),
     )?;
     tx.commit().map_err(|e| err(format!("commit confirm: {e}")))?;
+    maybe_sweep_safely(project_id);
     Ok(updated)
 }
 
@@ -543,6 +583,9 @@ pub(crate) fn forget(
         put_operation_receipt(&tx, project_id, operation_id.as_deref(), "forget", &result)?;
     }
     tx.commit().map_err(|e| err(format!("commit forget: {e}")))?;
+    if result.get("deleted").and_then(Value::as_bool).unwrap_or(false) {
+        maybe_sweep_safely(project_id);
+    }
     Ok(result)
 }
 
@@ -619,6 +662,7 @@ pub(crate) fn set_pinned(project_id: &str, memory_id: &str, pinned: bool) -> Res
         None,
         None,
     )?;
+    maybe_sweep_safely(project_id);
     get_memory(&conn, project_id, memory_id)
 }
 
@@ -735,6 +779,7 @@ pub(crate) fn update(
         params![text, hash, kind, now, project_id, memory_id],
     )
     .map_err(|e| err(format!("update memory: {e}")))?;
+    maybe_sweep_safely(project_id);
     get_memory(&conn, project_id, memory_id)
 }
 

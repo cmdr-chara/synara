@@ -760,7 +760,7 @@ fn snapshot() -> Result<Value, WsErr> {
         }).map_err(|e| err(e.to_string()))?;
         tasks.extend(rows.filter_map(|r| r.ok()));
     }
-    let cards: Vec<Value> = delegations.iter().filter(|d| d.get("state").and_then(Value::as_str)==Some("awaiting-start")).map(|d| {
+    let mut cards: Vec<Value> = delegations.iter().filter(|d| d.get("state").and_then(Value::as_str)==Some("awaiting-start")).map(|d| {
         let bot_name = |id: &str| bots.iter().find(|bot| bot.get("id").and_then(Value::as_str)==Some(id)).and_then(|bot| bot.get("name").and_then(Value::as_str)).unwrap_or(id).to_string();
         let from_id = d.get("fromBotId").and_then(Value::as_str).unwrap_or("A bot");
         let to_id = d.get("toBotId").and_then(Value::as_str).unwrap_or("bot");
@@ -772,7 +772,10 @@ fn snapshot() -> Result<Value, WsErr> {
             "createdAt":d.get("createdAt")
         })
     }).collect();
-    Ok(json!({"bots":bots,"settings":settings(&conn),"delegations":delegations,"tasks":tasks,"cards":cards}))
+    cards.extend(proposal_cards(&conn));
+    let mut public_settings = settings(&conn);
+    public_settings.as_object_mut().map(|o| o.remove("proposalCards"));
+    Ok(json!({"bots":bots,"settings":public_settings,"delegations":delegations,"tasks":tasks,"cards":cards}))
 }
 
 fn iso_ms(value: &str) -> i64 {
@@ -1204,6 +1207,11 @@ fn update_branch_rpc(payload: &Value) -> Result<Value, WsErr> {
 
 fn card_action(payload: &Value) -> Result<Value, WsErr> {
     let option_id = payload.get("optionId").and_then(Value::as_str).unwrap_or("");
+    if let Some(card_id) = payload.get("cardId").and_then(Value::as_str).filter(|id| id.starts_with("synbot:card:propose:")) {
+        if let Some(result) = answer_proposal_card(payload, card_id)? {
+            return Ok(result);
+        }
+    }
     let mut delegation_id = payload.get("delegationId").and_then(Value::as_str).unwrap_or("").to_string();
     if delegation_id.is_empty() {
         delegation_id = payload.get("cardId").and_then(Value::as_str).unwrap_or("")
@@ -1244,6 +1252,88 @@ fn card_action(payload: &Value) -> Result<Value, WsErr> {
         return Ok(json!({"cardId":payload.get("cardId").cloned().unwrap_or(Value::Null),"optionId":option_id,"cancelled":true,"delegationId":delegation_id}));
     }
     Err(err("Unknown SynBot card option."))
+}
+
+fn proposal_stable_id(bot_id: &str, draft: &Value) -> String {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let canonical = serde_json::to_string(&json!([bot_id,draft])).unwrap_or_default();
+    let mut h = DefaultHasher::new();
+    canonical.hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+fn proposal_cards(conn: &Connection) -> Vec<Value> {
+    settings(conn).get("proposalCards").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+fn save_proposal_cards(conn: &Connection, cards: Vec<Value>) -> Result<(), WsErr> {
+    let mut current = settings(conn);
+    current["proposalCards"] = json!(cards);
+    save_settings(conn, &current)
+}
+
+fn propose_tool(args: &Value, caller_thread: &str) -> Result<Value, WsErr> {
+    let caller = caller_bot(caller_thread)?;
+    let caller_id = caller.get("id").and_then(Value::as_str).unwrap_or("");
+    let draft = args.get("draft").cloned().unwrap_or_else(|| args.clone());
+    let name = draft.get("name").and_then(Value::as_str).unwrap_or("").trim();
+    let role = draft.get("role").and_then(Value::as_str).unwrap_or("").trim();
+    if name.is_empty() || role.is_empty() {
+        return Err(err("Bot proposal needs draft.name and draft.role."));
+    }
+    let digest = proposal_stable_id(caller_id, &draft);
+    let card_id = format!("synbot:card:propose:{digest}");
+    let card = json!({
+        "id":card_id,"kind":"bot-proposal","botId":caller_id,
+        "title":format!("Save \"{name}\" as a bot?"),
+        "body":args.get("reason").and_then(Value::as_str).unwrap_or("").chars().take(4_000).collect::<String>(),
+        "options":[{"id":"create:0","label":"Create bot","tone":"primary"},{"id":"dismiss","label":"Not now","tone":"dismiss"}],
+        "drafts":[{"name":name,"role":role,"instructions":draft.get("instructions").cloned().unwrap_or(Value::Null),"scope":draft.get("scope").cloned().unwrap_or(json!({"projects":"all","paths":[]})),"autonomy":draft.get("autonomy").cloned().unwrap_or(json!("ask")),"pinnedSkills":draft.get("pinnedSkills").cloned().unwrap_or(json!([]))}],
+        "createdAt":now(),
+    });
+    let conn = conn()?;
+    let mut cards = proposal_cards(&conn);
+    cards.retain(|existing| existing.get("id").and_then(Value::as_str) != Some(card_id.as_str()));
+    cards.push(card);
+    cards = cards.into_iter().rev().take(20).collect::<Vec<_>>().into_iter().rev().collect();
+    save_proposal_cards(&conn, cards)?;
+    Ok(json!({"cardId":card_id,"proposed":true}))
+}
+
+fn answer_proposal_card(payload: &Value, card_id: &str) -> Result<Option<Value>, WsErr> {
+    let option_id = payload.get("optionId").and_then(Value::as_str).unwrap_or("");
+    let conn = conn()?;
+    let cards = proposal_cards(&conn);
+    let Some(position) = cards.iter().position(|card| card.get("id").and_then(Value::as_str)==Some(card_id)) else {
+        return Err(err("This card was already answered."));
+    };
+    let card = cards[position].clone();
+    let mut remaining = cards;
+    remaining.remove(position);
+    save_proposal_cards(&conn, remaining)?;
+    if option_id == "dismiss" || option_id == "not-now" {
+        return Ok(Some(json!({"cardId":card_id,"optionId":option_id,"createdBotIds":[]})));
+    }
+    if option_id != "create:0" {
+        return Err(err("Unknown SynBot card option."));
+    }
+    let draft = card.get("drafts").and_then(Value::as_array).and_then(|v|v.first()).cloned().unwrap_or(json!({}));
+    let bot_id = card.get("botId").and_then(Value::as_str).unwrap_or("");
+    let caller = load_bot(&conn, bot_id)?;
+    let name = draft.get("name").and_then(Value::as_str).unwrap_or("");
+    let role = draft.get("role").and_then(Value::as_str).unwrap_or("");
+    let create = json!({
+        "requestId":format!("synbot-card:{card_id}"),
+        "name":name,"role":role,
+        "instructions":draft.get("instructions").cloned().unwrap_or(Value::Null),
+        "scope":draft.get("scope").cloned().unwrap_or(json!({"projects":"all","paths":[]})),
+        "autonomy":draft.get("autonomy").cloned().unwrap_or(json!("ask")),
+        "pinnedSkills":draft.get("pinnedSkills").cloned().unwrap_or(json!([])),
+        "modelSelection":caller.get("modelSelection").cloned().unwrap_or_else(default_model_selection),
+    });
+    let created = create_bot_record(&create, "bot")?;
+    Ok(Some(json!({"cardId":card_id,"optionId":option_id,"createdBotIds":[created.get("id").cloned().unwrap_or(Value::Null)]})))
 }
 
 fn suggest(payload: &Value) -> Result<Value, WsErr> {
@@ -1441,7 +1531,7 @@ pub(crate) fn tool_call(name: &str, args: &Value, caller_thread: Option<&str>, c
             json!({"created":true,"botId":bot.get("id"),"threadId":bot.get("threadId"),"name":bot.get("name")})
         }),
         "synara_bot_suggest" => suggest(args).map_err(|e|e.0),
-        "synara_bot_propose" => Ok(json!({"proposed":true,"note":"Bot proposal cards are not implemented natively yet; ask the user before creating the bot."})),
+        "synara_bot_propose" => propose_tool(args, thread).map_err(|e| e.0),
         "synara_bot_add_project" => add_project_to_caller_scope(args, thread).map_err(|e| e.0),
         _ => Err(format!("Unknown tool: {name}")),
     }

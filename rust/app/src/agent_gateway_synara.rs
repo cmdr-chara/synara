@@ -4411,7 +4411,7 @@ fn enforce_thread_scope(args: &Value, caller_thread: Option<&str>) -> Result<(),
     let check_thread = |thread_id: &str, field: &str| -> Result<(), String> {
         let project = thread_project(&conn, thread_id)
             .ok_or_else(|| format!("Thread referenced by {field} was not found."))?;
-        if project != caller_project {
+        if project != caller_project && !crate::bots::full_control_for(caller_thread, thread_id) {
             return Err(format!("{field} is outside the calling thread's project."));
         }
         Ok(())

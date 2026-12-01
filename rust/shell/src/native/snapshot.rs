@@ -2306,6 +2306,14 @@ impl Native {
         .detach();
     }
 
+fn economy_bot_model(provider: String, model: String) -> (String, String) {
+    match provider.as_str() {
+        "codex" => (provider, "gpt-6-luna".to_string()),
+        "claudeAgent" => (provider, "claude-sonnet-5".to_string()),
+        _ => (provider, model),
+    }
+}
+
     fn parse_bot_skills_input(&mut self, cx: &mut Context<Self>) -> Option<Value> {
         let raw = self.bot_skills_input.read(cx).value();
         let mut skills = Vec::new();
@@ -2364,6 +2372,7 @@ impl Native {
         } else {
             (provider, model)
         };
+        let (provider, model) = Self::economy_bot_model(provider, model);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let created = cx
                 .background_executor()
@@ -2427,6 +2436,7 @@ impl Native {
         } else {
             (provider, model)
         };
+        let (provider, model) = Self::economy_bot_model(provider, model);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let created_count = cx
                 .background_executor()
@@ -2963,4 +2973,16 @@ fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
         .read_to_end(&mut bytes)
         .ok()?;
     Some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Native;
+
+    #[test]
+    fn economy_bot_model_picks_cheaper_siblings() {
+        assert_eq!(Native::economy_bot_model("codex".into(), "gpt-6.2-sol".into()), ("codex".into(), "gpt-6-luna".into()));
+        assert_eq!(Native::economy_bot_model("claudeAgent".into(), "claude-opus-5-5".into()), ("claudeAgent".into(), "claude-sonnet-5".into()));
+        assert_eq!(Native::economy_bot_model("commandcode".into(), "gpt-5.2-codex".into()), ("commandcode".into(), "gpt-5.2-codex".into()));
+    }
 }

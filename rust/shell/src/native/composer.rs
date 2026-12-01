@@ -3564,7 +3564,7 @@ impl Native {
                 thread_model_selection.clone().unwrap_or_else(|| {
                     json!({
                         "provider": composer_model.0,
-                        "instanceId": composer_model.0,
+                        "instanceId": composer_model.3,
                         "model": composer_model.1,
                         "options": options,
                     })
@@ -3572,7 +3572,7 @@ impl Native {
             } else {
                 json!({
                     "provider": composer_model.0,
-                    "instanceId": composer_model.0,
+                    "instanceId": composer_model.3,
                     "model": composer_model.1,
                     "options": options,
                 })

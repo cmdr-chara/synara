@@ -1826,14 +1826,14 @@ impl Native {
             };
             // Rows: the open provider tab's catalog slice, or its seeded list.
             let active_prov = self.model_picker_provider.clone();
-            let mut rows: Vec<(String, String, String)> = self
+            let mut rows: Vec<(String, String, String, String)> = self
                 .model_catalog
                 .iter()
-                .filter(|(_, _, prov)| *prov == active_prov)
+                .filter(|(_, _, prov, _)| *prov == active_prov)
                 .cloned()
                 .collect();
             if rows.is_empty() {
-                rows = match active_prov.as_str() {
+                rows = (match active_prov.as_str() {
                     "devin" => vec![
                         ("swe-2-1".into(), "SWE 2.1".into(), "devin".into()),
                         ("adaptive".into(), "Adaptive".into(), "devin".into()),
@@ -1877,13 +1877,19 @@ impl Native {
                         ("gpt-5.4-mini".into(), "5.4 Mini".into(), "codex".into()),
                         ("gpt-5.3-codex".into(), "5.3 Codex".into(), "codex".into()),
                     ],
-                };
+                })
+                .into_iter()
+                .map(|(slug, name, prov): (String, String, String)| {
+                    let instance = prov.clone();
+                    (slug, name, prov, instance)
+                })
+                .collect();
             }
             let query = self.model_picker_search.read(cx).value().to_lowercase();
             let cur_slug = self.composer_model.1.clone();
             let mut list = v_flex().w_full().py(px(4.));
             let mut idx = 0;
-            for (slug, name, prov) in rows.iter() {
+            for (slug, name, prov, inst) in rows.iter() {
                 if !query.is_empty() && !name.to_lowercase().contains(query.as_str()) {
                     continue;
                 }
@@ -1897,6 +1903,7 @@ impl Native {
                 let slug_c = slug.clone();
                 let name_c = name.clone();
                 let prov_c = prov.clone();
+                let inst_c = inst.clone();
                 let star_rows = crate::rtl::h_flex_dir()
                     .gap_1()
                     .items_center()
@@ -1958,7 +1965,7 @@ impl Native {
                         if prov_c == "devin" && slug_c == "swe-2-1" {
                             this.composer_effort_idx = 4;
                         }
-                        this.composer_model = (prov_c.clone(), slug_c.clone(), name_c.clone());
+                        this.composer_model = (prov_c.clone(), slug_c.clone(), name_c.clone(), inst_c.clone());
                         this.composer_model_defaulted = false;
                         this.model_picker_open = false;
                         cx.notify();

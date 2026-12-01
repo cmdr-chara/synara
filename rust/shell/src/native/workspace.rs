@@ -4014,12 +4014,29 @@ impl Native {
                                 // Lazy-fill the catalog from the backend once per
                                 // provider; rows render when they land.
                                 if let Some(client) = ensure_client(&this.client) {
-                                    let mut out: Vec<(String, String, String)> = Vec::new();
+                                    let mut out: Vec<(String, String, String, String)> = Vec::new();
                                     this.model_efforts.clear();
+                                    let settings = client
+                                        .call("server.getSettings", json!({}))
+                                        .unwrap_or(Value::Null);
+                                    let mut targets: Vec<(&str, String)> = Vec::new();
                                     for prov in ["codex", "devin", "devinCloud", "claudeAgent", "pi", "copilot", "commandcode", "acp"] {
+                                        targets.push((prov, prov.to_string()));
+                                        if let Some(entries) = settings.get("providerInstances").and_then(Value::as_object) {
+                                            for (instance_id, entry) in entries {
+                                                if str_at(entry, "driver") == prov
+                                                    && entry.get("enabled").and_then(Value::as_bool).unwrap_or(true)
+                                                    && instance_id != prov
+                                                {
+                                                    targets.push((prov, instance_id.clone()));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    for (prov, instance_id) in targets {
                                         if let Some(v) = client.call(
                                 "provider.listModels",
-                                json!({"provider": prov, "instanceId": prov, "cwd": null}),
+                                json!({"provider": prov, "instanceId": instance_id, "cwd": null}),
                             ) {
                                 let rows = v
                                     .get("models")
@@ -4056,7 +4073,7 @@ impl Native {
                                             model_effort_key(prov, slug),
                                             efforts,
                                         );
-                                        out.push((slug.to_string(), name, prov.to_string()));
+                                        out.push((slug.to_string(), name, prov.to_string(), instance_id.clone()));
                                     }
                                 }
                             }

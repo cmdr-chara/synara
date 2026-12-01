@@ -119,12 +119,14 @@ impl Native {
                 "codex".to_string(),
                 "gpt-6.2-sol".to_string(),
                 "GPT-6.2 Sol".to_string(),
+                "codex".to_string(),
             );
         } else if self.provider_cli_ready("claudeAgent") {
             self.composer_model = (
                 "claudeAgent".to_string(),
                 "claude-opus-5-5".to_string(),
                 "Claude Opus 5.5".to_string(),
+                "claudeAgent".to_string(),
             );
         }
     }

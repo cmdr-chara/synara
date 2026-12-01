@@ -1555,7 +1555,7 @@ pub struct Native {
     interaction_mode: &'static str,
     fast_mode: bool,
     /// Composer model selection: (provider, model slug, display label).
-    composer_model: (String, String, String),
+    composer_model: (String, String, String, String),
     /// True while the composer still carries the CLI-detected startup default;
     /// the first explicit picker selection clears it so late provider statuses
     /// never override the user.
@@ -1566,7 +1566,7 @@ pub struct Native {
     model_picker_search: Entity<InputState>,
     /// Catalog rows (slug, display name, provider) from provider.listModels,
     /// empty until the first successful fetch.
-    model_catalog: Vec<(String, String, String)>,
+    model_catalog: Vec<(String, String, String, String)>,
     /// Supported reasoning-effort ladders by provider/model key. Presence with
     /// an empty ladder means the catalog explicitly exposed no ordered effort.
     model_efforts: std::collections::HashMap<String, Vec<(String, String)>>,
@@ -3789,6 +3789,7 @@ impl Native {
                     "codex".to_string(),
                     "gpt-6.2-sol".to_string(),
                     "GPT-6.2 Sol".to_string(),
+                    "codex".to_string(),
                 ),
                 composer_model_defaulted: true,
                 model_picker_open: false,

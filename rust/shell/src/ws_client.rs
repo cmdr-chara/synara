@@ -366,10 +366,13 @@ impl Client {
         let _ = self.pending.lock().map(|mut m| m.remove(request_id));
     }
 
-    /// One request -> one Success value (or None on failure/timeout).
-    pub fn call(&self, tag: &str, payload: Value) -> Option<Value> {
-        let (id, rx) = self.request(tag, payload)?;
+    /// One request -> one Success value, preserving the server's failure text.
+    pub fn call_result(&self, tag: &str, payload: Value) -> Result<Option<Value>, String> {
+        let Some((id, rx)) = self.request(tag, payload) else {
+            return Err("Could not send the request.".to_string());
+        };
         let mut out = None;
+        let mut failure = None;
         for _ in 0..600 {
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(msg) => {
@@ -381,15 +384,38 @@ impl Client {
                         out = Some(exit.get("value").cloned().unwrap_or(Value::Null));
                     } else {
                         eprintln!("ws_client: {tag} failed: {msg}");
+                        failure = Some(
+                            exit.get("message")
+                                .and_then(Value::as_str)
+                                .or_else(|| exit.get("error").and_then(Value::as_str))
+                                .or_else(|| exit.get("defect").and_then(Value::as_str))
+                                .or_else(|| exit.pointer("/cause/0/error/message").and_then(Value::as_str))
+                                .map(str::to_string)
+                                .unwrap_or_else(|| format!("{tag} failed.")),
+                        );
                     }
                     break;
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(_) => break,
+                Err(_) => {
+                    failure = Some("Connection closed before the server answered.".to_string());
+                    break;
+                }
             }
         }
         let _ = self.pending.lock().map(|mut m| m.remove(&id));
-        out
+        if let Some(failure) = failure {
+            Err(failure)
+        } else if out.is_some() {
+            Ok(out)
+        } else {
+            Err(format!("{tag} timed out."))
+        }
+    }
+
+    /// One request -> one Success value (or None on failure/timeout).
+    pub fn call(&self, tag: &str, payload: Value) -> Option<Value> {
+        self.call_result(tag, payload).ok().flatten()
     }
 
     /// First Chunk of a stream request, then Interrupt. For subscribe-style

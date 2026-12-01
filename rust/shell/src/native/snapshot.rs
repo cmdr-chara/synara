@@ -2636,20 +2636,24 @@ fn economy_bot_model(provider: String, model: String) -> (String, String) {
                 .background_executor()
                 .spawn(async move {
                     let Some(c) = ensure_client(&cell) else { return Value::Null };
-                    c.call(
+                    match c.call_result(
                         "bots.update",
                         json!({"id":id,"expectedRevision":revision,"role":role,"instructions":instructions,"autonomy":autonomy,"mascot":{"shape":mascot_shape,"color":mascot_color},"scope":{"projects":scope_projects,"paths":scope_paths},"taskModelSelection":task_model_selection,"pinnedSkills":pinned_skills}),
-                    )
-                    .unwrap_or(Value::Null)
+                    ) {
+                        Ok(value) => json!({"value":value}),
+                        Err(error) => json!({"error":error}),
+                    }
                 })
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
-                if updated.is_null() {
-                    this.bot_create_error = Some("Could not update the bot.".to_string());
-                } else {
+                if let Some(error) = updated.get("error").and_then(Value::as_str) {
+                    this.bot_create_error = Some(error.to_string());
+                } else if updated.get("value").is_some_and(|value| !value.is_null()) {
                     this.bot_create_error = None;
                     this.bot_create_open = false;
                     this.bot_editing_id = None;
+                } else {
+                    this.bot_create_error = Some("Could not update the bot.".to_string());
                 }
                 cx.notify();
                 this.fetch_bots(cx);

@@ -1622,7 +1622,14 @@ pub(crate) fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
             let conn = conn()?;
             let mut current = settings(&conn);
             for key in ["recapMode","controlWithoutAsking","mergeProofEnabled","maxParallelTasks"] {
-                if let Some(value) = payload.get(key) { current[key] = value.clone(); }
+                if let Some(value) = payload.get(key) {
+                    match key {
+                        "recapMode" if !matches!(value.as_str(),Some("request"|"task")) => return Err(err("recapMode must be request or task.")),
+                        "controlWithoutAsking"|"mergeProofEnabled" if !value.is_boolean() => return Err(err(format!("{key} must be a boolean."))),
+                        "maxParallelTasks" if !matches!(value.as_i64(),Some(1..=8)) => return Err(err("maxParallelTasks must be between 1 and 8.")),
+                        _ => current[key] = value.clone(),
+                    }
+                }
             }
             save_settings(&conn, &current)?;
             Ok(current)

@@ -2205,6 +2205,7 @@ fn provider_icon(provider: &str) -> &'static [u8] {
         "opencode" => icons::P_OPENCODE,
         "omp" => icons::P_OMP,
         "copilot" => icons::P_COPILOT,
+        "commandcode" => icons::ZAP,
         "droid" => icons::P_DROID,
         "antigravity" => icons::P_ANTIGRAVITY,
         "grok" => icons::P_GROK,

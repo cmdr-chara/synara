@@ -1417,6 +1417,7 @@ pub(crate) fn sanitize_provider_options(value: &Value) -> Value {
         "pi",
         "omp",
         "copilot",
+        "commandcode",
     ];
     let mut out = obj.clone();
     let mut changed = false;
@@ -1737,6 +1738,7 @@ fn thread_delete(command: &Map<String, Value>) -> Result<Value, WsErr> {
     crate::claude_runner::drop_thread_resources(&thread_id);
     crate::opencode_runner::drop_thread_resources(&thread_id);
     crate::pi_runner::drop_thread_resources(&thread_id);
+    crate::commandcode_runner::drop_thread_resources(&thread_id);
     crate::terminal::close_thread_sessions(&thread_id);
     // Reclaim the managed worktree while the projection row still names it.
     // Dirty worktrees are left in place with their data, matching upstream:
@@ -1932,7 +1934,8 @@ pub(crate) fn thread_meta_update(command: &Map<String, Value>) -> Result<Value, 
             || crate::codex_runner::has_running_turn(&thread_id)
             || crate::claude_runner::has_running_turn(&thread_id)
             || crate::opencode_runner::has_running_turn(&thread_id)
-            || crate::pi_runner::has_running_turn(&thread_id);
+            || crate::pi_runner::has_running_turn(&thread_id)
+            || crate::commandcode_runner::has_running_turn(&thread_id);
         if session_running || provider_turn_live {
             return Err(err(format!(
                 "Thread '{thread_id}' still has a running turn."
@@ -2050,7 +2053,8 @@ pub(crate) fn thread_meta_update(command: &Map<String, Value>) -> Result<Value, 
                         || crate::codex_runner::has_running_turn(&thread_id)
                         || crate::claude_runner::has_running_turn(&thread_id)
                         || crate::opencode_runner::has_running_turn(&thread_id)
-                        || crate::pi_runner::has_running_turn(&thread_id);
+                        || crate::pi_runner::has_running_turn(&thread_id)
+                        || crate::commandcode_runner::has_running_turn(&thread_id);
                     let sidechat_expired: bool = conn
                         .query_row(
                             "SELECT sidechat_expired_at FROM projection_threads WHERE thread_id = ?1",
@@ -2863,7 +2867,8 @@ fn thread_turn_start(command: &Map<String, Value>) -> Result<Value, WsErr> {
         || crate::codex_runner::has_running_turn(&thread_id)
         || crate::claude_runner::has_running_turn(&thread_id)
         || crate::opencode_runner::has_running_turn(&thread_id)
-        || crate::pi_runner::has_running_turn(&thread_id);
+        || crate::pi_runner::has_running_turn(&thread_id)
+        || crate::commandcode_runner::has_running_turn(&thread_id);
     // Codex app-server and Claude streaming-input both accept native mid-turn
     // input. Unsupported steers queue and interrupt the active turn instead
     // of spawning a parallel provider turn.
@@ -3223,6 +3228,9 @@ fn thread_turn_start(command: &Map<String, Value>) -> Result<Value, WsErr> {
                 .is_some_and(crate::pi_runner::supports_provider)
             || provider
                 .as_deref()
+                .is_some_and(crate::commandcode_runner::supports_provider)
+            || provider
+                .as_deref()
                 .is_some_and(crate::acp_runner::supports_provider)
         {
             let cwd: Option<String> = conn
@@ -3259,6 +3267,13 @@ fn thread_turn_start(command: &Map<String, Value>) -> Result<Value, WsErr> {
                     );
                 } else if crate::pi_runner::supports_provider(&pname) {
                     crate::pi_runner::start_turn(
+                        thread_id.clone(),
+                        message_id.clone(),
+                        text.clone(),
+                        cwd,
+                    );
+                } else if crate::commandcode_runner::supports_provider(&pname) {
+                    crate::commandcode_runner::start_turn(
                         thread_id.clone(),
                         message_id.clone(),
                         text.clone(),
@@ -3311,7 +3326,8 @@ fn thread_turn_resume(command: &Map<String, Value>) -> Result<Value, WsErr> {
         || crate::codex_runner::has_running_turn(&thread_id)
         || crate::claude_runner::has_running_turn(&thread_id)
         || crate::opencode_runner::has_running_turn(&thread_id)
-        || crate::pi_runner::has_running_turn(&thread_id);
+        || crate::pi_runner::has_running_turn(&thread_id)
+        || crate::commandcode_runner::has_running_turn(&thread_id);
     if provider_turn_live {
         return Err(err(format!(
             "Thread '{thread_id}' already has a turn in flight."
@@ -3365,6 +3381,7 @@ fn thread_turn_resume(command: &Map<String, Value>) -> Result<Value, WsErr> {
         || crate::claude_runner::supports_provider(&provider)
         || crate::opencode_runner::supports_provider(&provider)
         || crate::pi_runner::supports_provider(&provider)
+        || crate::commandcode_runner::supports_provider(&provider)
         || crate::acp_runner::supports_provider(&provider);
     if !supported {
         return Err(err(format!("Provider '{provider}' cannot resume turns.")));
@@ -3430,6 +3447,8 @@ fn thread_turn_resume(command: &Map<String, Value>) -> Result<Value, WsErr> {
         crate::opencode_runner::start_turn(thread_id.clone(), message_id, continuation, cwd);
     } else if crate::pi_runner::supports_provider(&provider) {
         crate::pi_runner::start_turn(thread_id.clone(), message_id, continuation, cwd);
+    } else if crate::commandcode_runner::supports_provider(&provider) {
+        crate::commandcode_runner::start_turn(thread_id.clone(), message_id, continuation, cwd);
     } else {
         crate::acp_runner::start_turn(provider, thread_id.clone(), message_id, continuation, cwd);
     }
@@ -3961,6 +3980,7 @@ fn cancel_any_provider_turn(thread_id: &str) {
     crate::claude_runner::cancel_turn(thread_id);
     crate::opencode_runner::cancel_turn(thread_id);
     crate::pi_runner::cancel_turn(thread_id);
+    crate::commandcode_runner::cancel_turn(thread_id);
 }
 
 /// After a provider turn completes, start the oldest queued user message
@@ -4017,6 +4037,8 @@ pub(crate) fn continue_queued_turn(thread_id: &str) {
         crate::opencode_runner::start_turn(tid, message_id, text, cwd);
     } else if crate::pi_runner::supports_provider(&provider) {
         crate::pi_runner::start_turn(tid, message_id, text, cwd);
+    } else if crate::commandcode_runner::supports_provider(&provider) {
+        crate::commandcode_runner::start_turn(tid, message_id, text, cwd);
     } else if crate::acp_runner::supports_provider(&provider) {
         crate::acp_runner::start_turn(provider, tid, message_id, text, cwd);
     }
@@ -7181,6 +7203,9 @@ fn dispatch_queued(command: &Map<String, Value>) -> Result<Value, WsErr> {
             .is_some_and(crate::pi_runner::supports_provider)
         || provider
             .as_deref()
+            .is_some_and(crate::commandcode_runner::supports_provider)
+        || provider
+            .as_deref()
             .is_some_and(crate::acp_runner::supports_provider)
     {
         let message = conn
@@ -7211,6 +7236,8 @@ fn dispatch_queued(command: &Map<String, Value>) -> Result<Value, WsErr> {
                 crate::opencode_runner::start_turn(thread_id.clone(), message_id, text, cwd);
             } else if crate::pi_runner::supports_provider(&pname) {
                 crate::pi_runner::start_turn(thread_id.clone(), message_id, text, cwd);
+            } else if crate::commandcode_runner::supports_provider(&pname) {
+                crate::commandcode_runner::start_turn(thread_id.clone(), message_id, text, cwd);
             } else {
                 crate::acp_runner::start_turn(pname, thread_id.clone(), message_id, text, cwd);
             }

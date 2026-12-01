@@ -20,6 +20,7 @@ pub const BUILT_IN_PROVIDER_KINDS: &[&str] = &[
     "opencode",
     "pi",
     "omp",
+    "commandcode",
 ];
 
 const UNRESOLVED_AUTOMATION_INSTANCE_PREFIX: &str = "synara_unresolved_automation_";

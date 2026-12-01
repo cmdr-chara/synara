@@ -1863,6 +1863,11 @@ impl Native {
                             "claudeAgent".into(),
                         ),
                     ],
+                    "commandcode" => vec![(
+                        "deepseek/deepseek-v4.1-flash".into(),
+                        "DeepSeek V4.1 Flash".into(),
+                        "commandcode".into(),
+                    )],
                     _ => vec![
                         ("gpt-6.2-sol".into(), "Sol 6.2".into(), "codex".into()),
                         ("gpt-6-astra".into(), "6 Astra".into(), "codex".into()),
@@ -2051,6 +2056,7 @@ impl Native {
                                 ("claudeAgent", icons::P_CLAUDE),
                                 ("pi", icons::P_PI),
                                 ("copilot", icons::P_COPILOT),
+                                ("commandcode", icons::ZAP),
                             ]
                             .into_iter()
                             .map(|(prov, icon)| {

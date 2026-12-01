@@ -29,6 +29,7 @@ mod claude_workflow_runtime;
 mod claude_workflow_script;
 mod codex_runner;
 mod codex_usage;
+mod commandcode_runner;
 mod computer_approval;
 mod computer_audit;
 mod computer_control;
@@ -521,6 +522,7 @@ async fn main() {
     crate::claude_runner::drop_all_resources();
     crate::opencode_runner::drop_all_resources();
     crate::pi_runner::drop_all_resources();
+    crate::commandcode_runner::drop_all_resources();
     crate::browser_automation::shutdown_browser_automation().await;
     crate::computer_shield::stop_shared_host();
     if let Some(lock) = DATABASE_LIFECYCLE_LOCK

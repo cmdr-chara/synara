@@ -1264,6 +1264,17 @@ fn pi_discovery_result(payload: &Value) -> Result<Value, WsErr> {
     }))
 }
 
+fn commandcode_discovery_result(payload: &Value) -> Result<Value, WsErr> {
+    let cwd = payload.get("cwd").and_then(Value::as_str).unwrap_or("");
+    let instance = payload.get("instanceId").and_then(Value::as_str);
+    let models = crate::commandcode_runner::discover_models(cwd, instance)?;
+    Ok(json!({
+        "models": models,
+        "source": "commandcode.cli",
+        "cached": false,
+    }))
+}
+
 fn merge_opencode_models(server_models: Vec<Value>, cli_models: Vec<Value>) -> Vec<Value> {
     let mut models = server_models;
     for cli_model in cli_models {
@@ -1359,6 +1370,7 @@ fn dynamic_discovery_result_uncached(
     match provider {
         "opencode" => Some(opencode_discovery_result(payload)),
         "pi" => Some(pi_discovery_result(payload)),
+        "commandcode" => Some(commandcode_discovery_result(payload)),
         "codex" => Some(codex_discovery_result(payload)),
         "devin" => Some(Ok(devin_discovery_result())),
         "devinCloud" => Some(Ok(json!({
@@ -1505,6 +1517,9 @@ fn composer_capabilities(payload: &Value) -> Result<Value, WsErr> {
         }
         "pi" => {
             json!({"provider":provider,"supportsSkillMentions":true,"supportsSkillDiscovery":true,"supportsNativeSlashCommandDiscovery":true,"supportsPluginMentions":false,"supportsPluginDiscovery":false,"supportsRuntimeModelList":true,"supportsThreadCompaction":true,"supportsThreadImport":false})
+        }
+        "commandcode" => {
+            json!({"provider":provider,"supportsSkillMentions":false,"supportsSkillDiscovery":false,"supportsNativeSlashCommandDiscovery":false,"supportsPluginMentions":false,"supportsPluginDiscovery":false,"supportsRuntimeModelList":true,"supportsThreadCompaction":false,"supportsThreadImport":false})
         }
         _ => return Err(err(format!("unsupported provider '{provider}'"))),
     };

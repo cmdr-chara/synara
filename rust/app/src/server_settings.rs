@@ -63,6 +63,7 @@ fn default_settings() -> Value {
             "pi": {"enabled": true, "binaryPath": "pi", "customModels": [], "agentDir": ""},
             "copilot": {"enabled": true, "binaryPath": "copilot", "customModels": []},
             "omp": {"enabled": true, "binaryPath": "omp", "customModels": [], "agentDir": ""},
+            "commandcode": {"enabled": true, "binaryPath": if cfg!(windows) { "cmdc" } else { "cmd" }, "customModels": []},
         },
         "providerInstances": {},
         "providerFailover": {"enabled": false, "fallbackProvider": ""},

@@ -25,6 +25,7 @@ mod desktop_identity;
 mod feature_tour;
 mod i18n;
 mod lsp;
+mod mermaid;
 mod native;
 mod product_analytics;
 mod reliability;

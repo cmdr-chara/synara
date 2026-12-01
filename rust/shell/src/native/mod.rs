@@ -40,6 +40,7 @@ mod git;
 #[cfg(test)]
 mod git_prompt_tests;
 mod keybindings;
+mod mermaid_view;
 mod overlays;
 mod palette;
 mod panes;

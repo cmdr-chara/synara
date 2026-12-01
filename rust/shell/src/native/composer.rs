@@ -1340,6 +1340,10 @@ impl Native {
             } else {
                 // Upstream transcript body: 13px chat font at 1.625 line-height
                 // (measured computed web values); the markdown TextView inherits both.
+                // Mermaid fences leave the markdown and render as native
+                // diagram elements after it (upstream has no such feature —
+                // community invention, no visual reference).
+                let md_segments = crate::mermaid::split_mermaid_blocks(&text);
                 let mut wrap = div().text_size(px(13.)).line_height(relative(1.625));
                 if is_match {
                     wrap = wrap.border_l_2().border_color(theme.warning).pl_2();
@@ -1434,110 +1438,132 @@ impl Native {
                     crate::rtl::h_flex_dir().w_full().justify_center().child(
                         div().w_full().max_w(chat_mw).child(
                             v_flex()
-                                .child(
-                                    wrap.child(
-                                        TextView::markdown(
-                                            ElementId::Name(
-                                                format!("md-{i}-{}", str_at(m, "id")).into(),
-                                            ),
-                                            text,
-                                        )
-                                        .image_source({
-                                            let cache = self.md_images.clone();
-                                            move |uri: &SharedUri| -> ImageSource {
-                                                let key = uri.as_str();
-                                                if let Some(img) =
-                                                    cache.lock().unwrap().get(key).cloned()
-                                                {
-                                                    ImageSource::Render(img)
-                                                } else if key.starts_with("http://")
-                                                    || key.starts_with("https://")
-                                                {
-                                                    // Remote image still in flight: perpetual-loading
-                                                    // custom source; the cache fill re-renders.
-                                                    ImageSource::Custom(std::sync::Arc::new(
-                                                        |_w, _cx| None,
-                                                    ))
-                                                } else {
-                                                    uri.clone().into()
+                                .child(wrap.child({
+                                    let mut seg_col = v_flex();
+                                    let mut md_seg = 0usize;
+                                    for (is_mmd, seg) in &md_segments {
+                                        if *is_mmd {
+                                            if let Some(el) =
+                                                crate::native::mermaid_view::render_diagram(
+                                                    seg, dark_ui,
+                                                )
+                                            {
+                                                seg_col = seg_col
+                                                    .child(div().mt(px(6.)).mb(px(2.)).child(el));
+                                            }
+                                            continue;
+                                        }
+                                        if seg.trim().is_empty() {
+                                            continue;
+                                        }
+                                        let seg_text = seg.clone();
+                                        seg_col = seg_col.child(
+                                            TextView::markdown(
+                                                ElementId::Name(
+                                                    format!("md-{i}-{}-{md_seg}", str_at(m, "id"))
+                                                        .into(),
+                                                ),
+                                                seg_text,
+                                            )
+                                            .image_source({
+                                                let cache = self.md_images.clone();
+                                                move |uri: &SharedUri| -> ImageSource {
+                                                    let key = uri.as_str();
+                                                    if let Some(img) =
+                                                        cache.lock().unwrap().get(key).cloned()
+                                                    {
+                                                        ImageSource::Render(img)
+                                                    } else if key.starts_with("http://")
+                                                        || key.starts_with("https://")
+                                                    {
+                                                        // Remote image still in flight: perpetual-loading
+                                                        // custom source; the cache fill re-renders.
+                                                        ImageSource::Custom(std::sync::Arc::new(
+                                                            |_w, _cx| None,
+                                                        ))
+                                                    } else {
+                                                        uri.clone().into()
+                                                    }
                                                 }
-                                            }
-                                        })
-                                        .style({
-                                            // Code starts below upstream's 27px header row
-                                            // plus the 8px pre padding (35px).
-                                            let mut s = markdown_style(theme.is_dark());
-                                            s.code_block.padding.top = Some(px(35.).into());
-                                            s
-                                        })
-                                        .code_block_actions({
-                                            // Upstream chat-markdown-codeblock__header: language
-                                            // 11.52px mono 10px from the left; wrap, then copy, as
-                                            // 24px buttons (12px icons) 6px from the right, muted.
-                                            // gpui pins this slot 8px from the top-right on a muted
-                                            // chip, so the row spans the block, sits 7px higher and
-                                            // repaints the block colour over the chip.
-                                            let hdr_ink = theme.foreground.opacity(0.58);
-                                            let page_bg: gpui::Hsla = if dark_ui {
-                                                rgb(0x111111).into()
-                                            } else {
-                                                theme.background
-                                            };
-                                            let hdr_bg = page_bg.blend(if dark_ui {
-                                                gpui::hsla(0.0, 0.0, 0.988, 0.027)
-                                            } else {
-                                                gpui::hsla(0.0, 0.0, 0.0, 0.03)
-                                            });
-                                            let hdr_w = if chat_mw < px(2000.) {
-                                                chat_mw - px(18.)
-                                            } else {
-                                                px(700.)
-                                            };
-                                            move |cb, _w, _cx| {
-                                                let lang = cb
-                                                    .lang()
-                                                    .map(|l| l.to_string())
-                                                    .unwrap_or_default();
-                                                let btn = |icon: &'static [u8]| {
-                                                    div()
-                                                        .size(px(24.))
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .rounded(px(6.))
-                                                        .child(
-                                                            svg_icon(icon)
-                                                                .size(px(12.))
-                                                                .text_color(hdr_ink),
-                                                        )
+                                            })
+                                            .style({
+                                                // Code starts below upstream's 27px header row
+                                                // plus the 8px pre padding (35px).
+                                                let mut s = markdown_style(theme.is_dark());
+                                                s.code_block.padding.top = Some(px(35.).into());
+                                                s
+                                            })
+                                            .code_block_actions({
+                                                // Upstream chat-markdown-codeblock__header: language
+                                                // 11.52px mono 10px from the left; wrap, then copy, as
+                                                // 24px buttons (12px icons) 6px from the right, muted.
+                                                // gpui pins this slot 8px from the top-right on a muted
+                                                // chip, so the row spans the block, sits 7px higher and
+                                                // repaints the block colour over the chip.
+                                                let hdr_ink = theme.foreground.opacity(0.58);
+                                                let page_bg: gpui::Hsla = if dark_ui {
+                                                    rgb(0x111111).into()
+                                                } else {
+                                                    theme.background
                                                 };
-                                                crate::rtl::h_flex_dir()
-                                                    .w(hdr_w)
-                                                    .h(px(24.))
-                                                    .mt(px(-7.))
-                                                    .med(px(-2.))
-                                                    .bg(hdr_bg)
-                                                    .items_center()
-                                                    .justify_between()
-                                                    .child(
+                                                let hdr_bg = page_bg.blend(if dark_ui {
+                                                    gpui::hsla(0.0, 0.0, 0.988, 0.027)
+                                                } else {
+                                                    gpui::hsla(0.0, 0.0, 0.0, 0.03)
+                                                });
+                                                let hdr_w = if chat_mw < px(2000.) {
+                                                    chat_mw - px(18.)
+                                                } else {
+                                                    px(700.)
+                                                };
+                                                move |cb, _w, _cx| {
+                                                    let lang = cb
+                                                        .lang()
+                                                        .map(|l| l.to_string())
+                                                        .unwrap_or_default();
+                                                    let btn = |icon: &'static [u8]| {
                                                         div()
-                                                            .font_family("JetBrains Mono")
-                                                            .text_size(px(11.52))
-                                                            .line_height(px(16.128))
-                                                            .text_color(hdr_ink)
-                                                            .child(lang),
-                                                    )
-                                                    .child(
-                                                        crate::rtl::h_flex_dir()
-                                                            .gap(px(2.))
-                                                            .child(btn(icons::TEXT_WRAP))
-                                                            .child(btn(icons::COPY)),
-                                                    )
-                                            }
-                                        })
-                                        .selectable(true),
-                                    ),
-                                )
+                                                            .size(px(24.))
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .rounded(px(6.))
+                                                            .child(
+                                                                svg_icon(icon)
+                                                                    .size(px(12.))
+                                                                    .text_color(hdr_ink),
+                                                            )
+                                                    };
+                                                    crate::rtl::h_flex_dir()
+                                                        .w(hdr_w)
+                                                        .h(px(24.))
+                                                        .mt(px(-7.))
+                                                        .med(px(-2.))
+                                                        .bg(hdr_bg)
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .child(
+                                                            div()
+                                                                .font_family("JetBrains Mono")
+                                                                .text_size(px(11.52))
+                                                                .line_height(px(16.128))
+                                                                .text_color(hdr_ink)
+                                                                .child(lang),
+                                                        )
+                                                        .child(
+                                                            crate::rtl::h_flex_dir()
+                                                                .gap(px(2.))
+                                                                .child(btn(icons::TEXT_WRAP))
+                                                                .child(btn(icons::COPY)),
+                                                        )
+                                                }
+                                            })
+                                            .selectable(true),
+                                        );
+                                        md_seg += 1;
+                                    }
+                                    seg_col
+                                }))
                                 .child(footer),
                         ),
                     ),

@@ -721,6 +721,7 @@ async fn intercept_todo(
 ) -> Option<Option<ClientMessage>> {
     if !text.contains("\"todo.")
         && !text.contains("\"mind.")
+        && !text.contains("secretRequest.answer")
         && !text.contains("\"server.get")
         && !text.contains("\"shell.openInEditor\"")
         && !text.contains("\"git.")

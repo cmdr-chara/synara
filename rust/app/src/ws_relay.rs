@@ -639,7 +639,8 @@ async fn upgrade(
 }
 
 fn owner_only_rpc(tag: &str, payload: &serde_json::Value) -> bool {
-    tag.starts_with("account.")
+    tag.starts_with("mind.")
+        || tag.starts_with("account.")
         || tag.starts_with("hosts.")
         || (tag == "server.updateSettings"
             && (payload.get("legacyProviders").is_some()
@@ -2428,6 +2429,14 @@ mod admission_tests {
         assert!(!super::owner_only_rpc(
             "server.updateSettings",
             &serde_json::json!({})
+        ));
+        assert!(super::owner_only_rpc(
+            "mind.update",
+            &serde_json::json!({"projectId":"project","memoryId":"memory","text":"fact"})
+        ));
+        assert!(super::owner_only_rpc(
+            "mind.list",
+            &serde_json::json!({"projectId":"project"})
         ));
         assert!(!super::owner_only_rpc(
             "orchestration.getSnapshot",

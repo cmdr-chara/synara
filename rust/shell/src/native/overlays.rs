@@ -127,6 +127,13 @@ impl Native {
                 .unwrap_or_default();
             let is_pinned = self.pinned_threads.contains(&menu_tid);
             let ws_path = self.thread_workspace_cwd(&menu_tid);
+            let can_quick_review = ws_path.is_some()
+                && self.snapshot.as_ref().is_some_and(|snapshot| {
+                    arr(snapshot, "threads").iter().any(|thread| {
+                        str_at(thread, "id") == menu_tid
+                            && str_at(get(thread, "modelSelection"), "provider") == "devin"
+                    })
+                });
             let row = |id: &'static str,
                        label: String,
                        cb: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static>| {
@@ -138,6 +145,7 @@ impl Native {
                     "ctx-markunread" => Some(icons::EYE),
                     "ctx-markdone" => Some(icons::CHECK),
                     "ctx-handoff" => Some(icons::HANDOFF),
+                    "ctx-quick-review" => Some(icons::SEARCH),
                     "ctx-stop-agent" => Some(icons::ROBOT),
                     "ctx-open-term" => Some(icons::TERMINAL),
                     "ctx-open-cloud" => Some(icons::CLOUD),
@@ -163,6 +171,7 @@ impl Native {
                         | "ctx-markdone"
                         | "ctx-snooze-cancel"
                         | "ctx-handoff"
+                        | "ctx-quick-review"
                         | "ctx-stop-agent"
                         | "ctx-open-term"
                         | "ctx-open-cloud"
@@ -642,6 +651,16 @@ impl Native {
                             this.lineage(tid_hand.clone(), true, None, cx);
                         }),
                     ))
+                    .when(can_quick_review, |m| {
+                        let tid_review = menu_tid.clone();
+                        m.child(row(
+                            "ctx-quick-review",
+                            "Quick Review".to_string(),
+                            Box::new(move |this, _w, cx| {
+                                this.quick_review_thread(tid_review.clone(), cx);
+                            }),
+                        ))
+                    })
                     .when(can_stop_agent, |m| {
                         let tid_stop = menu_tid.clone();
                         m.child(row(
@@ -671,7 +690,8 @@ impl Native {
                     + if clear.is_some() { 30.0 } else { 0.0 }
                     + if unread_stamp.is_some() { 30.0 } else { 0.0 }
                     + 30.0
-                    + if is_snoozed { 30.0 } else { 0.0 };
+                    + if is_snoozed { 30.0 } else { 0.0 }
+                    + if can_quick_review { 30.0 } else { 0.0 };
                 menu = menu.child(prow("ctx-fork", "fork", "Fork", y));
                 y += 34.0;
                 // Copy group has separatorBefore:true upstream.

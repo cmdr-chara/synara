@@ -399,6 +399,88 @@ impl Native {
             .detach();
     }
 
+    /// Spawn a read-only Devin Quick Review in the source thread's workspace.
+    /// The Rust backend already supports ordinary thread.create/turn.start;
+    /// upstream's review agent-type is spawn configuration, so the review
+    /// scope travels in the first prompt exactly like the web implementation.
+    pub(super) fn quick_review_thread(&mut self, tid: String, cx: &mut Context<Self>) {
+        let Some(source) = self.snapshot.as_ref().and_then(|snapshot| {
+            arr(snapshot, "threads")
+                .iter()
+                .find(|thread| str_at(thread, "id") == tid)
+                .cloned()
+        }) else {
+            return;
+        };
+        let client = self.client.clone();
+        cx.background_executor()
+            .spawn(async move {
+                let Some(client) = ensure_client(&client) else {
+                    return;
+                };
+                let review_thread_id = uuid();
+                let title = str_at(&source, "title").trim().split_whitespace().collect::<Vec<_>>().join(" ");
+                let title = if title.is_empty() {
+                    "Review".to_string()
+                } else {
+                    format!("Review: {title}")
+                };
+                let created_at = now_iso();
+                let mut create = json!({
+                    "type": "thread.create",
+                    "commandId": uuid(),
+                    "threadId": review_thread_id,
+                    "projectId": str_at(&source, "projectId"),
+                    "title": title,
+                    "modelSelection": get(&source, "modelSelection"),
+                    "runtimeMode": str_at(&source, "runtimeMode"),
+                    "interactionMode": str_at(&source, "interactionMode"),
+                    "envMode": if str_at(&source, "envMode").is_empty() {
+                        if str_at(&source, "worktreePath").is_empty() { "local" } else { "worktree" }
+                    } else {
+                        str_at(&source, "envMode")
+                    },
+                    "branch": get(&source, "branch"),
+                    "worktreePath": get(&source, "worktreePath"),
+                    "workingDirectory": get(&source, "workingDirectory"),
+                    "associatedWorktreePath": get(&source, "associatedWorktreePath"),
+                    "associatedWorktreeBranch": get(&source, "associatedWorktreeBranch"),
+                    "associatedWorktreeRef": get(&source, "associatedWorktreeRef"),
+                    "createBranchFlowCompleted": get(&source, "createBranchFlowCompleted"),
+                    "creationSource": "quickReview",
+                    "sourceThreadId": str_at(&source, "id"),
+                    "createdAt": created_at,
+                });
+                for key in ["branch", "worktreePath", "workingDirectory", "associatedWorktreePath", "associatedWorktreeBranch", "associatedWorktreeRef"] {
+                    if create.get(key).is_some_and(Value::is_null) {
+                        create[key] = Value::Null;
+                    }
+                }
+                let created = client.call("orchestration.dispatchCommand", create);
+                if created.is_none() {
+                    return;
+                }
+                let prompt = "Review the changes in this working tree: the uncommitted changes (staged and unstaged) plus the committed diff of the current branch against its base branch.\n\nInspect them with git (status, diff, and the merge-base diff against the base branch) and read the affected files for context. Report findings ordered by severity with file and line references; focus on bugs, regressions, and correctness or security risks.\n\nThis is a read-only review. Do not modify files or commit anything.";
+                let turn = json!({
+                    "type": "thread.turn.start",
+                    "commandId": uuid(),
+                    "threadId": review_thread_id,
+                    "message": {
+                        "messageId": uuid(),
+                        "role": "user",
+                        "text": prompt,
+                        "attachments": [],
+                    },
+                    "runtimeMode": str_at(&source, "runtimeMode"),
+                    "interactionMode": str_at(&source, "interactionMode"),
+                    "createdAt": now_iso(),
+                });
+                client.call("orchestration.dispatchCommand", turn);
+            })
+            .detach();
+        cx.notify();
+    }
+
     /// Upstream resolveThreadWorkspaceCwd: worktree threads resolve to their
     /// worktreePath (or a workingDirectory inside it); local threads resolve
     /// to workingDirectory or the project's workspaceRoot.

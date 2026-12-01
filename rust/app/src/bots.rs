@@ -706,38 +706,165 @@ fn snapshot() -> Result<Value, WsErr> {
     Ok(json!({"bots":bots,"settings":settings(&conn),"delegations":delegations,"tasks":tasks}))
 }
 
+fn iso_ms(value: &str) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .map(|d| d.timestamp_millis())
+        .unwrap_or(0)
+}
+
 fn settle_loop_once() {
     let Ok(conn) = conn() else { return };
-    let rows: Vec<(String,String,String,String,String)> = conn
-        .prepare(&format!("SELECT delegation_id,to_thread_id,from_thread_id,brief,state FROM bot_delegations WHERE state IN ('sent','working','waiting')"))
+    let rows: Vec<(String,String,String,String,String,String,String)> = conn
+        .prepare("SELECT delegation_id,to_thread_id,from_thread_id,brief,state,message_id,to_project_id FROM bot_delegations WHERE state IN ('sent','working','waiting')")
         .and_then(|mut s| {
-            let rows = s.query_map([], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+            let rows = s.query_map([], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)))?;
             Ok(rows.filter_map(|r| r.ok()).collect())
         })
         .unwrap_or_default();
     drop(conn);
-    for (id, target_thread, from_thread, brief, _state) in rows {
+    for (id, target_thread, from_thread, brief, _state, message_id, target_project) in rows {
         let Ok(conn2) = self::conn() else { continue };
-        let latest: Option<(String,String)> = conn2.query_row(
-            "SELECT state,COALESCE(completed_at,'') FROM projection_turns WHERE thread_id=?1 ORDER BY row_id DESC LIMIT 1",
-            [&target_thread], |r| Ok((r.get(0)?,r.get(1)?))).ok();
-        let Some((turn_state, completed_at)) = latest else { continue };
-        if turn_state == "running" || completed_at.is_empty() {
+        let turns: Vec<(Option<String>,Option<String>,String,String,Option<String>,Option<String>)> = conn2
+            .prepare("SELECT turn_id,pending_message_id,state,requested_at,completed_at,assistant_message_id FROM projection_turns WHERE thread_id=?1 ORDER BY row_id ASC")
+            .and_then(|mut st| {
+                let rows = st.query_map([&target_thread], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
+                Ok(rows.filter_map(|r| r.ok()).collect())
+            })
+            .unwrap_or_default();
+        if !turns.iter().any(|t| t.1.as_deref() == Some(message_id.as_str())) {
             continue;
         }
-        let summary = if turn_state == "completed" {
-            format!("Completed delegated work: {}", brief.chars().take(240).collect::<String>())
-        } else {
-            format!("Delegated work ended as {turn_state}: {}", brief.chars().take(220).collect::<String>())
+
+        // Follow onward hand-offs: reports wake the target in later turns, and those
+        // turns can hand work onward again. Fixed-point iteration keeps chains nested.
+        let mut report_ids = std::collections::HashSet::<String>::new();
+        let mut included: Vec<(Option<String>,Option<String>,String,String,Option<String>,Option<String>)> = Vec::new();
+        for _ in 0..8 {
+            included = turns.iter().cloned().filter(|t| {
+                t.1.as_deref() == Some(message_id.as_str())
+                    || t.1.as_ref().is_some_and(|pending| report_ids.contains(pending))
+            }).collect();
+            let turn_ids: std::collections::HashSet<String> = included.iter().filter_map(|t| t.0.clone()).collect();
+            let mut stmt = match conn2.prepare("SELECT report_message_id,reported_at,from_turn_id FROM bot_delegations WHERE from_thread_id=?1") {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            let onward: Vec<(Option<String>,Option<String>,Option<String>)> = stmt.query_map([&target_thread], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))
+                .map(|rows| rows.filter_map(|r| r.ok()).collect())
+                .unwrap_or_default();
+            let before = report_ids.len();
+            for (report, _reported, from_turn) in onward {
+                if from_turn.as_ref().is_some_and(|turn| turn_ids.contains(turn)) {
+                    if let Some(report) = report.filter(|v| !v.is_empty()) {
+                        report_ids.insert(report);
+                    }
+                }
+            }
+            if report_ids.len() == before {
+                break;
+            }
+        }
+        included = turns.iter().cloned().filter(|t| {
+            t.1.as_deref() == Some(message_id.as_str())
+                || t.1.as_ref().is_some_and(|pending| report_ids.contains(pending))
+        }).collect();
+        if included.iter().any(|t| matches!(t.2.as_str(), "pending" | "running")) {
+            continue;
+        }
+        let turn_ids: std::collections::HashSet<String> = included.iter().filter_map(|t| t.0.clone()).collect();
+
+        // Hub work items claimed by those turns hold settlement open as upstream does.
+        let mut items: Vec<(String,String,String)> = Vec::new();
+        if let Ok(mut stmt) = conn2.prepare("SELECT work_item_id,state,record_json FROM project_agent_work_items WHERE project_id=?1") {
+            if let Ok(rows) = stmt.query_map([&target_project], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))) {
+                for row in rows.flatten() {
+                    let record = serde_json::from_str::<Value>(&row.2).unwrap_or(json!({}));
+                    let delegation_turn = record.get("delegationTurnId").and_then(Value::as_str).unwrap_or("");
+                    if !delegation_turn.is_empty() && turn_ids.contains(delegation_turn) {
+                        items.push(row);
+                    }
+                }
+            }
+        }
+        if items.iter().any(|(_, state, _)| matches!(state.as_str(), "queued" | "starting" | "running" | "working")) {
+            let _ = conn2.execute("UPDATE bot_delegations SET state='working',updated_at=?2 WHERE delegation_id=?1 AND state<>'working'", params![id, now()]);
+            continue;
+        }
+        if items.iter().any(|(_, state, _)| state == "waiting") {
+            let _ = conn2.execute("UPDATE bot_delegations SET state='waiting',updated_at=?2 WHERE delegation_id=?1 AND state<>'waiting'", params![id, now()]);
+            continue;
+        }
+
+        // A bot that handed work onward must hear the end of that chain. Treat an
+        // unreported child as open; a fresh report without its wake turn is open too.
+        let mut stmt = match conn2.prepare("SELECT report_message_id,reported_at,from_turn_id FROM bot_delegations WHERE from_thread_id=?1") {
+            Ok(v) => v,
+            Err(_) => continue,
         };
-        let final_state = if turn_state == "completed" {"completed"} else {"failed"};
+        let onward: Vec<(Option<String>,Option<String>,Option<String>)> = stmt.query_map([&target_thread], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let woken: std::collections::HashSet<String> = included.iter().filter_map(|t| t.1.clone()).collect();
+        let onward_open = onward.iter().any(|(report, reported, from_turn)| {
+            if !from_turn.as_ref().is_some_and(|turn| turn_ids.contains(turn)) {
+                return false;
+            }
+            if reported.as_deref().unwrap_or("").is_empty() {
+                return true;
+            }
+            if let Some(report) = report.as_ref().filter(|v| !v.is_empty()) {
+                !woken.contains(report) && now_ms - iso_ms(reported.as_deref().unwrap_or("")) < 60_000
+            } else {
+                false
+            }
+        });
+        if onward_open {
+            continue;
+        }
+
+        if !items.is_empty() {
+            let last_item_update = items.iter().map(|(_,_,raw)| {
+                serde_json::from_str::<Value>(raw).ok()
+                    .and_then(|record| record.get("updatedAt").and_then(Value::as_str).map(str::to_string))
+                    .map(|v| iso_ms(&v))
+                    .unwrap_or(0)
+            }).max().unwrap_or(0);
+            let last_turn_done = included.iter().filter_map(|t| t.4.as_deref()).map(iso_ms).max().unwrap_or(0);
+            if now_ms - last_item_update.max(last_turn_done) < 60_000 {
+                continue;
+            }
+        }
+
+        let all_turns_failed = !included.is_empty() && included.iter().all(|t| matches!(t.2.as_str(), "error" | "interrupted"));
+        let any_item_failed = items.iter().any(|(_,state,_)| matches!(state.as_str(), "failed" | "cancelled"));
+        let completed = !all_turns_failed && !any_item_failed && included.iter().any(|t| t.2 == "completed");
+        let final_state = if completed { "completed" } else { "failed" };
+        let last_assistant = included.iter().rev().find_map(|t| t.5.clone());
+        let assistant_text = last_assistant.as_deref().and_then(|message| {
+            conn2.query_row(
+                "SELECT text FROM projection_thread_messages WHERE thread_id=?1 AND message_id=?2",
+                params![target_thread,message], |r| r.get::<_,String>(0),
+            ).ok()
+        }).unwrap_or_default();
+        let clipped_assistant: String = assistant_text.trim().chars().take(4_000).collect();
+        let summary = if completed {
+            if clipped_assistant.is_empty() {
+                format!("Completed delegated work: {}", brief.chars().take(240).collect::<String>())
+            } else {
+                clipped_assistant
+            }
+        } else {
+            format!("Delegated work ended as failed: {}", brief.chars().take(220).collect::<String>())
+        };
         let stamp = now();
         let report_id = format!("synbot:report:{id}");
         let text = format!("SynBot report\n\n{summary}");
         if send_turn(&from_thread, &text, "synbot", &report_id).is_ok() {
+            let task_ids = json!(items.iter().map(|(item,_,_)| item.clone()).collect::<Vec<_>>());
             let _ = conn2.execute(
-                "UPDATE bot_delegations SET state=?2,result_summary=?3,settled_at=?4,reported_at=?4,report_message_id=?5,updated_at=?4 WHERE delegation_id=?1",
-                params![id,final_state,summary,stamp,report_id],
+                "UPDATE bot_delegations SET state=?2,result_summary=?3,task_ids_json=?4,settled_at=?5,reported_at=?5,report_message_id=?6,updated_at=?5 WHERE delegation_id=?1",
+                params![id,final_state,summary,task_ids.to_string(),stamp,report_id],
             );
         }
     }

@@ -3,7 +3,7 @@
 //! common credential-shaped text is rejected before it reaches durable state.
 
 use regex::Regex;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
@@ -106,6 +106,70 @@ fn journal(
     Ok(())
 }
 
+fn operation_receipt(
+    conn: &Connection,
+    project_id: &str,
+    operation_id: Option<&str>,
+) -> Result<Option<Value>, WsErr> {
+    let Some(operation_id) = operation_id else { return Ok(None) };
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT result_json FROM mind_operation_receipts WHERE project_id=?1 AND operation_id=?2",
+            params![project_id, operation_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| err(format!("read mind receipt: {e}")))?;
+    Ok(raw.and_then(|raw| serde_json::from_str::<Value>(&raw).ok()))
+}
+
+fn put_operation_receipt(
+    conn: &Connection,
+    project_id: &str,
+    operation_id: Option<&str>,
+    op: &str,
+    result: &Value,
+) -> Result<(), WsErr> {
+    let Some(operation_id) = operation_id else { return Ok(()) };
+    conn.execute(
+        "INSERT OR IGNORE INTO mind_operation_receipts (project_id,operation_id,op,result_json,created_at) VALUES (?1,?2,?3,?4,?5)",
+        params![project_id, operation_id, op, result.to_string(), now_iso()],
+    )
+    .map_err(|e| err(format!("write mind receipt: {e}")))?;
+    Ok(())
+}
+
+fn replayed_value(mut value: Value) -> Value {
+    value["replayed"] = json!(true);
+    value
+}
+
+fn remember_journal_exists(conn: &Connection, memory_id: &str, turn_id: Option<&str>) -> bool {
+    let Some(turn_id) = turn_id else { return false };
+    conn.query_row(
+        "SELECT 1 FROM mind_journal WHERE memory_id=?1 AND turn_id=?2 AND op IN ('remember','confirm') LIMIT 1",
+        params![memory_id, turn_id],
+        |row| row.get::<_, i64>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some()
+}
+
+fn confirm_journal_exists(conn: &Connection, memory_id: &str, turn_id: Option<&str>) -> bool {
+    let Some(turn_id) = turn_id else { return false };
+    conn.query_row(
+        "SELECT 1 FROM mind_journal WHERE memory_id=?1 AND turn_id=?2 AND op='confirm' LIMIT 1",
+        params![memory_id, turn_id],
+        |row| row.get::<_, i64>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some()
+}
+
 fn parse_time_ms(value: &str) -> f64 {
     chrono::DateTime::parse_from_rfc3339(value)
         .map(|dt| dt.timestamp_millis() as f64)
@@ -182,23 +246,36 @@ pub(crate) fn remember(
             "Memory type must be semantic, episodic, procedural, or decision.",
         ));
     }
-    let conn = conn()?;
+    let mut conn = conn()?;
     let hash = text_hash(&text);
-    if let Ok((id, peak, access_count)) = conn.query_row(
+    let operation_id = turn_id.map(|turn| format!("remember:{turn}:{hash}"));
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| err(format!("remember transaction: {e}")))?;
+    if let Some(receipt) = operation_receipt(&tx, project_id, operation_id.as_deref())? {
+        return Ok(replayed_value(receipt));
+    }
+    if let Ok((id, peak, access_count)) = tx.query_row(
         "SELECT id,peak_weight,access_count FROM mind_memories WHERE project_id=?1 AND text_hash=?2",
         params![project_id, hash],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?, row.get::<_, i64>(2)?)),
     ) {
+        if remember_journal_exists(&tx, &id, turn_id) {
+            return Ok(json!({"memoryId": id, "created": false, "reinforced": true, "accessCount": access_count, "replayed": true}));
+        }
         let new_peak = (peak + CONFIRM_WEIGHT_BUMP).min(1.0);
-        conn.execute(
+        tx.execute(
             "UPDATE mind_memories SET peak_weight=?1,access_count=access_count+1,last_accessed_at=?2 WHERE id=?3",
             params![new_peak, now_iso(), id],
         )
         .map_err(|e| err(format!("reinforce memory: {e}")))?;
-        journal(&conn, project_id, &id, "confirm", provider, thread_id, turn_id)?;
-        return Ok(json!({"memoryId": id, "created": false, "reinforced": true, "accessCount": access_count + 1}));
+        journal(&tx, project_id, &id, "remember", provider, thread_id, turn_id)?;
+        let result = json!({"memoryId": id, "created": false, "reinforced": true, "accessCount": access_count + 1, "replayed": false});
+        put_operation_receipt(&tx, project_id, operation_id.as_deref(), "remember", &result)?;
+        tx.commit().map_err(|e| err(format!("commit remember: {e}")))?;
+        return Ok(result);
     }
-    let count: i64 = conn
+    let count: i64 = tx
         .query_row(
             "SELECT COUNT(*) FROM mind_memories WHERE project_id=?1",
             params![project_id],
@@ -212,15 +289,18 @@ pub(crate) fn remember(
     }
     let id = uuid_v4();
     let now = now_iso();
-    conn.execute(
+    tx.execute(
         "INSERT INTO mind_memories (id,project_id,text,type,text_hash,peak_weight,access_count,pinned,created_at,last_accessed_at,source_thread_id,source_provider) VALUES (?1,?2,?3,?4,?5,?6,0,0,?7,?7,?8,?9)",
         params![id, project_id, text, kind, hash, INITIAL_WEIGHT, now, thread_id, provider],
     )
     .map_err(|e| err(format!("remember memory: {e}")))?;
     journal(
-        &conn, project_id, &id, "remember", provider, thread_id, turn_id,
+        &tx, project_id, &id, "remember", provider, thread_id, turn_id,
     )?;
-    Ok(json!({"memoryId": id, "created": true, "reinforced": false}))
+    let result = json!({"memoryId": id, "created": true, "reinforced": false, "replayed": false});
+    put_operation_receipt(&tx, project_id, operation_id.as_deref(), "remember", &result)?;
+    tx.commit().map_err(|e| err(format!("commit remember: {e}")))?;
+    Ok(result)
 }
 
 fn digest(items: &[Value]) -> String {
@@ -382,21 +462,39 @@ pub(crate) fn confirm(
     thread_id: Option<&str>,
     turn_id: Option<&str>,
 ) -> Result<Value, WsErr> {
-    let conn = conn()?;
-    let memory = get_memory(&conn, project_id, memory_id)?;
+    let mut conn = conn()?;
+    let operation_id = turn_id.map(|turn| format!("confirm:{turn}:{memory_id}"));
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| err(format!("confirm transaction: {e}")))?;
+    if operation_receipt(&tx, project_id, operation_id.as_deref())?.is_some()
+        || confirm_journal_exists(&tx, memory_id, turn_id)
+    {
+        return get_memory(&tx, project_id, memory_id);
+    }
+    let memory = get_memory(&tx, project_id, memory_id)?;
     let peak = memory
         .get("peakWeight")
         .and_then(Value::as_f64)
         .unwrap_or(INITIAL_WEIGHT);
-    conn.execute(
-        "UPDATE mind_memories SET peak_weight=?1,last_accessed_at=?2 WHERE id=?3",
+    tx.execute(
+        "UPDATE mind_memories SET peak_weight=?1,access_count=access_count+1,last_accessed_at=?2 WHERE id=?3",
         params![(peak + CONFIRM_WEIGHT_BUMP).min(1.0), now_iso(), memory_id],
     )
     .map_err(|e| err(format!("confirm memory: {e}")))?;
     journal(
-        &conn, project_id, memory_id, "confirm", provider, thread_id, turn_id,
+        &tx, project_id, memory_id, "confirm", provider, thread_id, turn_id,
     )?;
-    get_memory(&conn, project_id, memory_id)
+    let updated = get_memory(&tx, project_id, memory_id)?;
+    put_operation_receipt(
+        &tx,
+        project_id,
+        operation_id.as_deref(),
+        "confirm",
+        &json!({"memoryId":memory_id}),
+    )?;
+    tx.commit().map_err(|e| err(format!("commit confirm: {e}")))?;
+    Ok(updated)
 }
 
 pub(crate) fn forget(
@@ -406,19 +504,44 @@ pub(crate) fn forget(
     thread_id: Option<&str>,
     turn_id: Option<&str>,
 ) -> Result<Value, WsErr> {
-    let conn = conn()?;
-    let deleted = conn
+    let mut conn = conn()?;
+    let operation_id = turn_id.map(|turn| format!("forget:{turn}:{memory_id}"));
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| err(format!("forget transaction: {e}")))?;
+    if let Some(receipt) = operation_receipt(&tx, project_id, operation_id.as_deref())? {
+        return Ok(replayed_value(receipt));
+    }
+    let owner: Option<String> = tx
+        .query_row(
+            "SELECT project_id FROM mind_memories WHERE id=?1",
+            [memory_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| err(format!("read memory: {e}")))?;
+    if owner.as_deref() != Some(project_id) {
+        return Ok(json!({"memoryId":memory_id,"deleted":false,"alreadyGone":true}));
+    }
+    let deleted = tx
         .execute(
             "DELETE FROM mind_memories WHERE project_id=?1 AND id=?2",
             params![project_id, memory_id],
         )
         .map_err(|e| err(format!("forget memory: {e}")))?;
-    if deleted > 0 {
+    let result = if deleted > 0 {
         journal(
-            &conn, project_id, memory_id, "forget", provider, thread_id, turn_id,
+            &tx, project_id, memory_id, "forget", provider, thread_id, turn_id,
         )?;
+        json!({"memoryId":memory_id,"deleted":true,"alreadyGone":false})
+    } else {
+        json!({"memoryId":memory_id,"deleted":false,"alreadyGone":true})
+    };
+    if deleted > 0 {
+        put_operation_receipt(&tx, project_id, operation_id.as_deref(), "forget", &result)?;
     }
-    Ok(json!({"deleted": deleted > 0}))
+    tx.commit().map_err(|e| err(format!("commit forget: {e}")))?;
+    Ok(result)
 }
 
 pub(crate) fn status(project_id: &str) -> Result<Value, WsErr> {

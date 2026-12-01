@@ -3834,7 +3834,6 @@ fn apply_generic_acp_instance_launch(
                 .map(str::to_string)
                 .collect::<Vec<_>>()
         })
-        .filter(|args| !args.is_empty())
         .unwrap_or_else(|| vec!["acp".to_string()]);
     Ok(())
 }

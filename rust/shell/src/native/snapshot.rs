@@ -2081,6 +2081,33 @@ impl Native {
                         }
                         let snapshot = get(&event, "snapshot").clone();
                         let _ = this.update(cx, |this: &mut Self, cx| {
+                            let first_snapshot = this.bots_snapshot.is_null();
+                            let previous = this.bot_statuses.clone();
+                            let mut next_statuses = std::collections::HashMap::new();
+                            for bot in arr(&snapshot, "bots") {
+                                let id = str_at(bot, "id").to_string();
+                                let status = str_at(bot, "status").to_string();
+                                let name = str_at(bot, "name").to_string();
+                                let thread_id = str_at(bot, "threadId").to_string();
+                                if !first_snapshot && status == "waiting" && previous.get(&id).is_some_and(|before| before != "waiting") {
+                                    let start_brief = arr(&snapshot, "delegations").iter().find(|d| {
+                                        str_at(d, "toBotId") == id && str_at(d, "state") == "awaiting-start"
+                                    }).map(|d| str_at(d, "brief").to_string()).unwrap_or_default();
+                                    let waiting_task = arr(&snapshot, "tasks").iter().find(|entry| {
+                                        str_at(entry, "botId") == id && str_at(get(entry, "task"), "state") == "waiting"
+                                    }).map(|entry| str_at(get(entry, "task"), "title").to_string()).unwrap_or_default();
+                                    let body = if !start_brief.is_empty() {
+                                        format!("Start requested: {start_brief}")
+                                    } else if !waiting_task.is_empty() {
+                                        format!("Task waiting: {waiting_task}")
+                                    } else {
+                                        "Open SynBot to answer.".to_string()
+                                    };
+                                    this.deliver_activity_notification(&thread_id, format!("{name} needs you"), body, false, cx);
+                                }
+                                next_statuses.insert(id, status);
+                            }
+                            this.bot_statuses = next_statuses;
                             this.bots_snapshot = snapshot;
                             this.bots_loading = false;
                             cx.notify();

@@ -14,13 +14,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use rusqlite::params;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::acp_runner::{
     append_activity, append_assistant_text, err, session_set_event, set_session, set_turn_state,
 };
 use crate::orchestration_engine::{open_state_rw, uuid_v4};
-use crate::todo::{iso_now_ms, WsErr};
+use crate::todo::{WsErr, iso_now_ms};
 
 struct RunningTurn {
     child: Arc<Mutex<Child>>,
@@ -502,6 +502,7 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
     let cancelled = Arc::new(AtomicBool::new(false));
 
     let mut final_usage: Option<Value> = None;
+    let mut started_tool_calls = std::collections::HashSet::new();
     let result = (|| -> Result<String, WsErr> {
         if turn_runtime_mode != "full-access" {
             return Err(err(
@@ -657,7 +658,28 @@ fn run_turn(thread_id: &str, message_id: &str, text: &str, cwd: &str) -> Result<
                             }
                         }
                     }
-                    "tool_queued" | "tool_running" | "tool_completed" | "tool_error" => {
+                    "tool_queued" | "tool_running" => {
+                        let key = event
+                            .get("toolCallId")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                            .unwrap_or_else(|| {
+                                format!(
+                                    "{}:{}",
+                                    event_type,
+                                    event
+                                        .get("toolName")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("tool")
+                                )
+                            });
+                        if started_tool_calls.insert(key) {
+                            if let Ok(c) = open_state_rw() {
+                                append_tool_activity(&c, thread_id, &turn_id, &event);
+                            }
+                        }
+                    }
+                    "tool_completed" | "tool_error" => {
                         if let Ok(c) = open_state_rw() {
                             append_tool_activity(&c, thread_id, &turn_id, &event);
                         }

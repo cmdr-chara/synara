@@ -41,6 +41,22 @@ fn parse_bot_color(value: &str, fallback: Hsla) -> Hsla {
     fallback
 }
 
+
+fn bot_shape_glyph(shape: &str) -> &'static str {
+    match shape {
+        "square" => "■",
+        "pill" => "▬",
+        "triangle" => "▲",
+        "hexagon" => "⬢",
+        "gem" => "◆",
+        "clover" => "♣",
+        "star" => "★",
+        "drop" => "◉",
+        "synara" => "⌘",
+        _ => "●",
+    }
+}
+
 /// Review model menu entries as (label, value): the local CLI agents are
 /// static, the Devin Cloud section mirrors the live ACP `devin_version`
 /// catalog fetched into settings_data.catalog — models Devin ships later
@@ -7505,9 +7521,13 @@ impl Native {
                             }
                         }))
                         .child(
-                            svg_icon(icons::ROBOT)
-                                .size(px(17.))
-                                .text_color(parse_bot_color(&mascot_color, theme.accent)),
+                            div()
+                                .w(px(17.))
+                                .text_center()
+                                .text_size(px(14.))
+                                .line_height(px(17.))
+                                .text_color(parse_bot_color(&mascot_color, theme.accent))
+                                .child(bot_shape_glyph(&mascot_shape)),
                         )
                         .child(
                             v_flex()
@@ -7752,6 +7772,49 @@ impl Native {
                     })),
             );
         }
+        let mut shape_picker = crate::rtl::h_flex_dir().items_center().gap_1().flex_wrap();
+        for (index, shape) in ["synara", "circle", "square", "pill", "triangle", "hexagon", "gem", "clover", "star", "drop"].iter().enumerate() {
+            let selected = self.bot_mascot_shape == *shape;
+            shape_picker = shape_picker.child(
+                div()
+                    .id(SharedString::from(format!("bot-shape-{index}")))
+                    .w(px(22.))
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .text_color(if selected { theme.accent } else { theme.muted_foreground })
+                    .when(selected, |d| d.bg(subtle))
+                    .hover(|d| d.bg(subtle))
+                    .child(bot_shape_glyph(shape))
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.bot_mascot_shape = (*shape).to_string();
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut color_picker = crate::rtl::h_flex_dir().items_center().gap_1().flex_wrap();
+        for (index, color) in ["#1a80fa", "#ff6b0d", "#2fb36b", "#8b5cf6", "#e5484d", "#14a3a3", "#d9a400", "#8e8e93"].iter().enumerate() {
+            let selected = self.bot_mascot_color.eq_ignore_ascii_case(color);
+            color_picker = color_picker.child(
+                div()
+                    .id(SharedString::from(format!("bot-color-{index}")))
+                    .size(px(14.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(parse_bot_color(color, theme.accent))
+                    .border_1()
+                    .border_color(if selected { theme.foreground } else { rgba(0x00000000).into() })
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.bot_mascot_color = (*color).to_string();
+                        cx.notify();
+                    })),
+            );
+        }
+
         let studio_panel = v_flex()
             .flex_1()
             .h_full()
@@ -7866,6 +7929,8 @@ impl Native {
                                 .child(if self.bot_editing_id.is_some() { "Edit bot" } else { "Create a specialist bot" }),
                         )
                         .when(self.bot_editing_id.is_none(), |d| d.child(template_row))
+                        .child(shape_picker)
+                        .child(color_picker)
                         .child(Input::new(&self.bot_name_input).appearance(false))
                         .child(Input::new(&self.bot_role_input).appearance(false))
                         .child(Input::new(&self.bot_instructions_input).appearance(false))

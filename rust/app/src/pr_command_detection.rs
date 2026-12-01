@@ -12,13 +12,13 @@ static SHELL_WRAPPER_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^\s*(?:\S*/)?(?:ba|z|da)?sh\s+(?:-[a-z]*c[a-z]*)\s+").unwrap()
 });
 static CREATE_COMMAND: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|[;&|(\n]|&&|\|\|)\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|env|time|nohup|command)\s+)*(?:\S*/)?gh\s+pr\s+create\b").unwrap()
+    Regex::new(r"(?:^|[;&|(\n]|&&|\|\|)\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|env|time|nohup|command)\s+)*(?:\S*/)?(?:gh\s+pr|glab\s+mr)\s+create\b").unwrap()
 });
 static LISTS_PULL_REQUESTS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\bgh\s+(?:pr\s+(?:list|view|status|checks|diff)|search\s+prs|api)\b").unwrap()
+    Regex::new(r"\b(?:gh\s+(?:pr\s+(?:list|view|status|checks|diff)|search\s+prs|api)|glab\s+(?:mr\s+(?:list|view|status|diff)|api))\b").unwrap()
 });
 static URL_LINE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^[ \t]*(https://github\.com/[^/\s]+/[^/\s]+/pull/\d+)[ \t]*$").unwrap()
+    Regex::new(r"(?m)^[ \t]*(https://github\.com/[^/\s]+/[^/\s]+/pull/\d+|https://[^/\s]+/[^/\s]+/(?:[^/\s]+/)*-/merge_requests/\d+)[ \t]*$").unwrap()
 });
 static HEREDOC_START: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"<<-?\s*['"]?(\w+)['"]?"#).unwrap());
@@ -251,6 +251,42 @@ mod tests {
         });
         let urls = detect_created_pull_request_urls("command_execution", Some("completed"), &data);
         assert_eq!(urls, vec!["https://github.com/o/r/pull/42"]);
+    }
+
+    #[test]
+    fn detects_glab_mr_create() {
+        let data = json!({
+            "command": "glab mr create --title x --description y",
+            "output": "https://gitlab.com/group/project/-/merge_requests/42\n"
+        });
+        let urls = detect_created_pull_request_urls("command_execution", Some("completed"), &data);
+        assert_eq!(
+            urls,
+            vec!["https://gitlab.com/group/project/-/merge_requests/42"]
+        );
+    }
+
+    #[test]
+    fn detects_glab_mr_nested_groups_self_hosted() {
+        let data = json!({
+            "command": "glab mr create --title x",
+            "output": "https://gitlab.example.com/team/sub/project/-/merge_requests/7\n"
+        });
+        let urls = detect_created_pull_request_urls("command_execution", Some("completed"), &data);
+        assert_eq!(
+            urls,
+            vec!["https://gitlab.example.com/team/sub/project/-/merge_requests/7"]
+        );
+    }
+
+    #[test]
+    fn ignores_glab_mr_listing() {
+        let data = json!({
+            "command": "glab mr create --title x && glab mr list",
+            "output": "https://gitlab.com/g/p/-/merge_requests/42\n"
+        });
+        let urls = detect_created_pull_request_urls("command_execution", Some("completed"), &data);
+        assert!(urls.is_empty());
     }
 
     #[test]

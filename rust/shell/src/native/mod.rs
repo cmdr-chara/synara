@@ -1545,6 +1545,11 @@ pub struct Native {
     view_spaces: bool,
     bots_snapshot: Value,
     bots_loading: bool,
+    bot_create_open: bool,
+    bot_create_error: Option<String>,
+    bot_name_input: Entity<InputState>,
+    bot_role_input: Entity<InputState>,
+    bot_instructions_input: Entity<InputState>,
     inbox_items: Vec<Value>,
     inbox_errors: Vec<Value>,
     inbox_loading: bool,
@@ -3628,6 +3633,9 @@ impl Native {
             let acp_agent_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Display name"));
             let acp_agent_command_input = cx.new(|cx| InputState::new(window, cx).placeholder("Executable, e.g. agent-cli"));
             let acp_agent_args_input = cx.new(|cx| InputState::new(window, cx).placeholder("Arguments (space-separated), e.g. acp --verbose"));
+            let bot_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Bot name"));
+            let bot_role_input = cx.new(|cx| InputState::new(window, cx).placeholder("Role, e.g. Frontend specialist"));
+            let bot_instructions_input = cx.new(|cx| InputState::new(window, cx).placeholder("Instructions (optional)"));
             let file_search = cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder(crate::i18n::t("workspace:editor_searchFiles"))
@@ -3805,6 +3813,11 @@ impl Native {
                 view_spaces: false,
                 bots_snapshot: Value::Null,
                 bots_loading: false,
+                bot_create_open: false,
+                bot_create_error: None,
+                bot_name_input,
+                bot_role_input,
+                bot_instructions_input,
                 inbox_items: Vec::new(),
                 inbox_errors: Vec::new(),
                 inbox_loading: false,

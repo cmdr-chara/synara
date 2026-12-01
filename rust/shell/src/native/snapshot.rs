@@ -2077,6 +2077,62 @@ impl Native {
         .detach();
     }
 
+    pub(super) fn save_bot(&mut self, cx: &mut Context<Self>) {
+        let name = self.bot_name_input.read(cx).value().trim().to_string();
+        let role = self.bot_role_input.read(cx).value().trim().to_string();
+        let instructions = self.bot_instructions_input.read(cx).value().trim().to_string();
+        if name.is_empty() || role.is_empty() {
+            return;
+        }
+        let cell = self.client.clone();
+        let main_model = arr(&self.bots_snapshot, "bots")
+            .iter()
+            .find(|bot| str_at(bot, "kind") == "main")
+            .map(|bot| get(bot, "modelSelection").clone())
+            .unwrap_or(Value::Null);
+        let provider = str_at(&main_model, "provider").to_string();
+        let model = str_at(&main_model, "model").to_string();
+        let (provider, model) = if provider.is_empty() || model.is_empty() {
+            (self.composer_model.0.clone(), self.composer_model.1.clone())
+        } else {
+            (provider, model)
+        };
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let created = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(c) = ensure_client(&cell) else {
+                        return Value::Null;
+                    };
+                    c.call(
+                        "bots.create",
+                        json!({
+                            "requestId": format!("bot-create-{}", uuid()),
+                            "name": name,
+                            "role": role,
+                            "instructions": instructions,
+                            "scope": {"projects":"all","paths":[]},
+                            "modelSelection": {"provider":provider,"model":model,"options":{}},
+                            "autonomy": "auto",
+                        }),
+                    )
+                    .unwrap_or(Value::Null)
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                if !created.is_null() {
+                    this.bot_create_open = false;
+                    this.bot_create_error = None;
+                } else {
+                    this.bot_create_error = Some("Could not create the bot. Check that its provider is installed.".to_string());
+                }
+                cx.notify();
+                this.fetch_bots(cx);
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn fetch_mind(&self, cx: &mut Context<Self>) {
         let cell = self.client.clone();
         let query = self.mind_query.trim().to_string();

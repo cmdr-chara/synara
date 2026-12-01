@@ -7541,11 +7541,18 @@ impl Native {
             )
             .child(
                 crate::rtl::h_flex_dir()
+                    .id("new-bot")
                     .h(px(28.))
                     .px_2()
                     .gap_2()
                     .items_center()
                     .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(subtle))
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.bot_create_open = !this.bot_create_open;
+                        cx.notify();
+                    }))
                     .child(
                         svg_icon(icons::PENCIL)
                             .size(px(14.))
@@ -7557,6 +7564,70 @@ impl Native {
                             .child(crate::i18n::t("workspace:newHub")),
                     ),
             )
+            .when(self.bot_create_open, |d| {
+                d.child(
+                    v_flex()
+                        .mx_1()
+                        .mb_2()
+                        .px_2()
+                        .py_2()
+                        .gap_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(theme.border)
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(theme.muted_foreground)
+                                .child("Create a specialist bot"),
+                        )
+                        .child(Input::new(&self.bot_name_input).appearance(false))
+                        .child(Input::new(&self.bot_role_input).appearance(false))
+                        .child(Input::new(&self.bot_instructions_input).appearance(false))
+                        .when_some(self.bot_create_error.clone(), |d, error| {
+                            d.child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgba(0xc94a3aff))
+                                    .child(error),
+                            )
+                        })
+                        .child(
+                            crate::rtl::h_flex_dir()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .id("cancel-new-bot")
+                                        .px_2()
+                                        .py_1()
+                                        .rounded(px(6.))
+                                        .cursor_pointer()
+                                        .text_size(px(12.))
+                                        .child("Cancel")
+                                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                                            this.bot_create_open = false;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .id("save-new-bot")
+                                        .px_2()
+                                        .py_1()
+                                        .rounded(px(6.))
+                                        .bg(theme.accent)
+                                        .text_color(theme.accent_foreground)
+                                        .cursor_pointer()
+                                        .text_size(px(12.))
+                                        .child("Create")
+                                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                                            this.save_bot(cx);
+                                        })),
+                                ),
+                        ),
+                )
+            })
             .child(
                 div()
                     .mt(px(14.))

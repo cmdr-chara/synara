@@ -221,6 +221,40 @@ fn default_model_selection() -> Value {
     json!({"provider":"codex","model":"gpt-6.2-codex","options":{}})
 }
 
+fn validate_model_binary(model: &Value) -> Result<(), WsErr> {
+    let provider = model.get("provider").and_then(Value::as_str).unwrap_or_default();
+    let display = match provider {
+        "codex" => "Codex",
+        "claudeAgent" => "Claude",
+        "cursor" => "Cursor",
+        "devin" => "Devin",
+        "antigravity" => "Antigravity",
+        "grok" => "Grok",
+        "droid" => "Droid",
+        "opencode" => "OpenCode",
+        "pi" => "Pi",
+        "omp" => "Oh My Pi",
+        other => other,
+    };
+    let settings = crate::server_settings::current();
+    let pcfg = &settings["providers"][provider];
+    if pcfg.is_object() && pcfg["enabled"].as_bool() == Some(false) {
+        return Err(err(format!("{display} is disabled in Settings > Providers.")));
+    }
+    let binary = pcfg["binaryPath"].as_str().unwrap_or(provider).to_string();
+    let on_path = if binary.contains('/') {
+        std::path::Path::new(&binary).exists()
+    } else {
+        std::env::var_os("PATH")
+            .map(|paths| std::env::split_paths(&paths).any(|p| p.join(&binary).exists()))
+            .unwrap_or(false)
+    };
+    if !on_path {
+        return Err(err(format!("{display} is not installed or not on PATH.")));
+    }
+    Ok(())
+}
+
 fn create_bot_record(payload: &Value, kind: &str) -> Result<Value, WsErr> {
     let name = payload
         .get("name")
@@ -266,6 +300,7 @@ fn create_bot_record(payload: &Value, kind: &str) -> Result<Value, WsErr> {
         .and_then(Value::as_str)
         .filter(|v| matches!(*v, "auto" | "ask"))
         .unwrap_or("auto");
+    validate_model_binary(&model)?;
     let project_id = format!("bot-{}", uuid_v4());
     let slug = slugify(name);
     let suffix = &project_id.replace("bot-", "")[..8];

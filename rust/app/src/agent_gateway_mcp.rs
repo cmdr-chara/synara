@@ -162,7 +162,7 @@ async fn handle_mcp(
             "instructions": "Computer tools act on the user's desktop. Verify identity and effect; never replay uncertain input."
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": advertised_tool_definitions(caller_provider(caller_thread.as_deref()).as_str())})),
+        "tools/list" => Ok(json!({"tools": advertised_tool_definitions(caller_provider(caller_thread.as_deref()).as_str(), caller_thread.as_deref())})),
         "resources/list" => Ok(json!({"resources": []})),
         "prompts/list" => Ok(json!({"prompts": []})),
         "tools/call" => {
@@ -175,7 +175,7 @@ async fn handle_mcp(
                 .cloned()
                 .unwrap_or_else(|| json!({}));
             if name == FIND_TOOLS_TOOL_NAME {
-                match find_tools_result(&args) {
+                match find_tools_result(&args, caller_thread.as_deref()) {
                     Ok(value) => Ok(tool_json(value)),
                     Err(message) => Ok(tool_error_result(&message)),
                 }
@@ -356,16 +356,23 @@ fn match_tools_for_query(definitions: &[Value], query: &str) -> Vec<Value> {
         .collect()
 }
 
-fn advertised_tool_definitions(provider: &str) -> Vec<Value> {
+fn advertised_tool_definitions(provider: &str, caller_thread: Option<&str>) -> Vec<Value> {
     let mut tools = tool_definitions();
+    let bot_chat = caller_thread.is_some_and(crate::bots::caller_is_bot);
+    if !bot_chat {
+        tools.retain(|definition| {
+            definition.get("name").and_then(Value::as_str).is_none_or(|name| !name.starts_with("synara_bot"))
+        });
+    }
     if provider == "antigravity" {
         tools.extend(tool_fallback_definitions());
     }
     tools
 }
 
-fn find_tools_result(args: &Value) -> Result<Value, String> {
-    let definitions = tool_definitions();
+fn find_tools_result(args: &Value, caller_thread: Option<&str>) -> Result<Value, String> {
+    let provider = caller_provider(caller_thread);
+    let definitions = advertised_tool_definitions(&provider, caller_thread);
     let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim();
     if query.is_empty() {
         return Ok(json!({

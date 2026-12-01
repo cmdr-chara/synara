@@ -705,45 +705,87 @@ fn cancel_delegation(payload: &Value) -> Result<Value, WsErr> {
     Ok(json!({"cancelled":true,"delegationId":id}))
 }
 
+fn interrupt_thread_once(thread_id: &str, interrupted: &mut Vec<Value>) {
+    if interrupted.iter().any(|value| value.as_str() == Some(thread_id)) { return }
+    let command = json!({"type":"thread.turn.interrupt","commandId":uuid_v4(),"threadId":thread_id,"createdAt":now()});
+    if crate::orchestration_engine::handle("orchestration.dispatchCommand", &command).is_ok() {
+        interrupted.push(json!(thread_id));
+    }
+}
+
 fn stop_all(payload: &Value) -> Result<Value, WsErr> {
     let conn = conn()?;
     let bot_filter = payload.get("botId").and_then(Value::as_str);
-    let bots = list_bots()?;
+    let task_filter = payload.get("taskId").and_then(Value::as_str);
     let mut interrupted = Vec::new();
-    for bot in bots {
-        let id = bot.get("id").and_then(Value::as_str).unwrap_or("");
-        if bot_filter.is_some_and(|want| want != id) {
-            continue;
+    let mut cancelled_tasks: Vec<String> = Vec::new();
+    let mut cancelled_delegations: Vec<String> = Vec::new();
+
+    if let Some(task_id) = task_filter {
+        let row: Option<(String,String,Option<String>,String,i64)> = conn.query_row(
+            "SELECT project_id,state,worker_thread_id,record_json,revision FROM project_agent_work_items WHERE work_item_id=?1",
+            [task_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
+        ).ok();
+        let Some((project,state,worker,raw,revision)) = row else { return Err(err("That task was not found.")) };
+        if bot_filter.is_some_and(|want| want != project) { return Err(err("That task was not found.")) }
+        if matches!(state.as_str(),"queued"|"idle") {
+            let mut record = serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({}));
+            record.as_object_mut().map(|o| { o.insert("state".into(),json!("cancelled")); o.insert("slotHeld".into(),json!(false)); o.insert("revision".into(),json!(revision+1)); });
+            conn.execute(
+                "UPDATE project_agent_work_items SET state='cancelled',slot_held=0,revision=revision+1,record_json=?2 WHERE work_item_id=?1",
+                params![task_id,record.to_string()],
+            ).map_err(|e| err(e.to_string()))?;
+            cancelled_tasks.push(task_id.to_string());
+        } else if matches!(state.as_str(),"starting"|"running"|"working"|"waiting") {
+            let Some(worker) = worker.filter(|value| !value.is_empty()) else {
+                return Err(err("This task is still starting. Stop it again once its chat has opened."));
+            };
+            interrupt_thread_once(&worker,&mut interrupted);
         }
+        return Ok(json!({"interruptedThreadIds":interrupted,"cancelledTaskIds":cancelled_tasks,"cancelledDelegationIds":cancelled_delegations}));
+    }
+
+    let bots = list_bots()?;
+    for bot in &bots {
+        let id = bot.get("id").and_then(Value::as_str).unwrap_or("");
+        if bot_filter.is_some_and(|want| want != id) { continue }
         if let Some(thread) = bot.get("threadId").and_then(Value::as_str) {
             let running: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM projection_turns WHERE thread_id=?1 AND state='running'",
+                "SELECT COUNT(*) FROM projection_turns WHERE thread_id=?1 AND state IN ('pending','running')",
                 [thread], |r| r.get(0)).unwrap_or(0);
-            if running > 0 {
-                let command = json!({"type":"thread.turn.interrupt","commandId":uuid_v4(),"threadId":thread,"createdAt":now()});
-                if crate::orchestration_engine::handle("orchestration.dispatchCommand", &command).is_ok() {
-                    interrupted.push(json!(thread));
-                }
+            if running > 0 { interrupt_thread_once(thread,&mut interrupted); }
+        }
+        let rows: Vec<(String,String,Option<String>,String,i64)> = conn.prepare(
+            "SELECT work_item_id,state,worker_thread_id,record_json,revision FROM project_agent_work_items WHERE project_id=?1 AND state IN ('queued','idle','starting','running','working','waiting')",
+        ).map_err(|e| err(e.to_string()))?.query_map([id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))
+        .map_err(|e| err(e.to_string()))?.filter_map(|r|r.ok()).collect();
+        for (work_id,state,worker,raw,revision) in rows {
+            if matches!(state.as_str(),"queued"|"idle") {
+                let mut record = serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({}));
+                record.as_object_mut().map(|o| { o.insert("state".into(),json!("cancelled")); o.insert("slotHeld".into(),json!(false)); o.insert("revision".into(),json!(revision+1)); });
+                if conn.execute(
+                    "UPDATE project_agent_work_items SET state='cancelled',slot_held=0,revision=revision+1,record_json=?2 WHERE work_item_id=?1",
+                    params![work_id,record.to_string()],
+                ).is_ok() { cancelled_tasks.push(work_id); }
+            } else if let Some(worker) = worker.filter(|value| !value.is_empty()) {
+                interrupt_thread_once(&worker,&mut interrupted);
             }
         }
-        conn.execute(
-            "UPDATE project_agent_work_items SET state='cancelled',slot_held=0,revision=revision+1 WHERE project_id=?1 AND state IN ('queued','idle','starting')",
-            [id],
-        ).ok();
     }
-    let settled = now();
-    let cancelled: Vec<String> = {
-        let mut stmt = conn.prepare(
-            "SELECT delegation_id FROM bot_delegations WHERE state IN ('awaiting-start','sent','working','waiting')",
-        ).map_err(|e| err(e.to_string()))?;
-        stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| err(e.to_string()))?
-            .filter_map(|r| r.ok()).collect()
-    };
-    conn.execute(
-        "UPDATE bot_delegations SET state='cancelled',settled_at=?1,updated_at=?1 WHERE state IN ('awaiting-start','sent','working','waiting')",
-        [settled],
-    ).ok();
-    Ok(json!({"interruptedThreadIds":interrupted,"cancelledTaskIds":[],"cancelledDelegationIds":cancelled}))
+
+    let delegation_rows: Vec<(String,String)> = conn.prepare(
+        "SELECT delegation_id,to_project_id FROM bot_delegations WHERE state IN ('awaiting-start','sent','working','waiting')",
+    ).map_err(|e| err(e.to_string()))?.query_map([], |r| Ok((r.get(0)?,r.get(1)?)))
+    .map_err(|e| err(e.to_string()))?.filter_map(|r|r.ok()).collect();
+    let stamp = now();
+    for (delegation_id,to_bot) in delegation_rows {
+        if bot_filter.is_some_and(|only| only != to_bot) { continue }
+        if conn.execute(
+            "UPDATE bot_delegations SET state='cancelled',settled_at=?2,updated_at=?2 WHERE delegation_id=?1 AND state IN ('awaiting-start','sent','working','waiting')",
+            params![delegation_id,stamp],
+        ).unwrap_or(0) > 0 { cancelled_delegations.push(delegation_id); }
+    }
+    Ok(json!({"interruptedThreadIds":interrupted,"cancelledTaskIds":cancelled_tasks,"cancelledDelegationIds":cancelled_delegations}))
 }
 
 fn snapshot() -> Result<Value, WsErr> {

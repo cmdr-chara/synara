@@ -676,6 +676,13 @@ pub(crate) fn spawn_admission_loop() {
             for project_id in projects {
                 let _ = reconcile_worker_states(&project_id);
                 let _ = reconcile_queue_reasons(&project_id);
+                let Ok(conn) = state_conn() else { continue };
+                let enabled: bool = conn.query_row(
+                    "SELECT enabled FROM project_agent_configs WHERE project_id=?1",
+                    [&project_id], |r| r.get::<_,i64>(0),
+                ).map(|value| value != 0).unwrap_or(false);
+                drop(conn);
+                if !enabled { continue }
                 // Admit while items claim successfully; each admission spawns a
                 // worker thread so the loop naturally paces itself.
                 for _ in 0..parallel {

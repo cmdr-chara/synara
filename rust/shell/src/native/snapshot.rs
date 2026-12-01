@@ -2425,12 +2425,29 @@ impl Native {
         .detach();
     }
 
-fn economy_bot_model(provider: String, model: String) -> (String, String) {
-    match provider.as_str() {
-        "codex" => (provider, "gpt-6-luna".to_string()),
-        "claudeAgent" => (provider, "claude-sonnet-5".to_string()),
-        _ => (provider, model),
-    }
+fn economy_bot_model(
+    provider: String,
+    model: String,
+    available_slugs: &[String],
+) -> (String, String) {
+    let economy = match provider.as_str() {
+        "codex" => {
+            if available_slugs.iter().any(|slug| slug == "gpt-6-luna") {
+                Some("gpt-6-luna".to_string())
+            } else {
+                available_slugs
+                    .iter()
+                    .find(|slug| slug.ends_with("-mini"))
+                    .cloned()
+            }
+        }
+        "claudeAgent" => available_slugs
+            .iter()
+            .find(|slug| slug.contains("sonnet"))
+            .cloned(),
+        _ => None,
+    };
+    (provider, economy.unwrap_or(model))
 }
 
     fn parse_bot_skills_input(&mut self, cx: &mut Context<Self>) -> Option<Value> {
@@ -2498,7 +2515,13 @@ fn economy_bot_model(provider: String, model: String) -> (String, String) {
         } else {
             (provider, model)
         };
-        let (provider, model) = Self::economy_bot_model(provider, model);
+        let available_slugs = self
+            .model_catalog
+            .iter()
+            .filter(|(_, _, catalog_provider, _)| catalog_provider == &provider)
+            .map(|(slug, _, _, _)| slug.clone())
+            .collect::<Vec<_>>();
+        let (provider, model) = Self::economy_bot_model(provider, model, &available_slugs);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let created = cx
                 .background_executor()
@@ -2562,7 +2585,13 @@ fn economy_bot_model(provider: String, model: String) -> (String, String) {
         } else {
             (provider, model)
         };
-        let (provider, model) = Self::economy_bot_model(provider, model);
+        let available_slugs = self
+            .model_catalog
+            .iter()
+            .filter(|(_, _, catalog_provider, _)| catalog_provider == &provider)
+            .map(|(slug, _, _, _)| slug.clone())
+            .collect::<Vec<_>>();
+        let (provider, model) = Self::economy_bot_model(provider, model, &available_slugs);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let created_count = cx
                 .background_executor()
@@ -3124,8 +3153,13 @@ mod tests {
 
     #[test]
     fn economy_bot_model_picks_cheaper_siblings() {
-        assert_eq!(Native::economy_bot_model("codex".into(), "gpt-6.2-sol".into()), ("codex".into(), "gpt-6-luna".into()));
-        assert_eq!(Native::economy_bot_model("claudeAgent".into(), "claude-opus-5-5".into()), ("claudeAgent".into(), "claude-sonnet-5".into()));
-        assert_eq!(Native::economy_bot_model("commandcode".into(), "gpt-5.2-codex".into()), ("commandcode".into(), "gpt-5.2-codex".into()));
+        let codex = vec!["gpt-6-astra".to_string(), "gpt-6-luna".to_string()];
+        assert_eq!(Native::economy_bot_model("codex".into(), "gpt-6.2-sol".into(), &codex), ("codex".into(), "gpt-6-luna".into()));
+        let codex_mini = vec!["gpt-5.4".to_string(), "gpt-5.4-mini".to_string()];
+        assert_eq!(Native::economy_bot_model("codex".into(), "gpt-6.2-sol".into(), &codex_mini), ("codex".into(), "gpt-5.4-mini".into()));
+        let claude = vec!["claude-opus-5-5".to_string(), "claude-sonnet-5".to_string()];
+        assert_eq!(Native::economy_bot_model("claudeAgent".into(), "claude-opus-5-5".into(), &claude), ("claudeAgent".into(), "claude-sonnet-5".into()));
+        assert_eq!(Native::economy_bot_model("commandcode".into(), "gpt-5.2-codex".into(), &[]), ("commandcode".into(), "gpt-5.2-codex".into()));
+        assert_eq!(Native::economy_bot_model("codex".into(), "gpt-6.2-sol".into(), &[]), ("codex".into(), "gpt-6.2-sol".into()));
     }
 }

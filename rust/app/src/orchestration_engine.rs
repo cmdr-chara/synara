@@ -1471,6 +1471,7 @@ struct ThreadRow {
     archived_at: Option<String>,
     deleted_at: Option<String>,
     interaction_mode: String,
+    runtime_mode: String,
     claude_cache_review: Option<String>,
     parent_thread_id: Option<String>,
     snoozed_until: Option<String>,
@@ -1483,7 +1484,7 @@ struct ThreadRow {
 
 fn require_thread(conn: &Connection, thread_id: &str) -> Result<ThreadRow, WsErr> {
     conn.query_row(
-        "SELECT project_id, archived_at, deleted_at, interaction_mode, claude_cache_review_json, \
+        "SELECT project_id, archived_at, deleted_at, interaction_mode, runtime_mode, claude_cache_review_json, \
          parent_thread_id, snoozed_until, snooze_reminder_at, latest_turn_id, \
          latest_user_message_at, latest_human_message_at, updated_at \
          FROM projection_threads WHERE thread_id = ?1",
@@ -1494,14 +1495,15 @@ fn require_thread(conn: &Connection, thread_id: &str) -> Result<ThreadRow, WsErr
                 archived_at: r.get(1)?,
                 deleted_at: r.get(2)?,
                 interaction_mode: r.get(3)?,
-                claude_cache_review: r.get(4)?,
-                parent_thread_id: r.get(5)?,
-                snoozed_until: r.get(6)?,
-                snooze_reminder_at: r.get(7)?,
-                latest_turn_id: r.get(8)?,
-                latest_user_message_at: r.get(9)?,
-                latest_human_message_at: r.get(10)?,
-                updated_at: r.get(11)?,
+                runtime_mode: r.get(4)?,
+                claude_cache_review: r.get(5)?,
+                parent_thread_id: r.get(6)?,
+                snoozed_until: r.get(7)?,
+                snooze_reminder_at: r.get(8)?,
+                latest_turn_id: r.get(9)?,
+                latest_user_message_at: r.get(10)?,
+                latest_human_message_at: r.get(11)?,
+                updated_at: r.get(12)?,
             })
         },
     )
@@ -2861,24 +2863,17 @@ fn thread_turn_start(command: &Map<String, Value>) -> Result<Value, WsErr> {
 
     let dispatch_mode = s(command, "dispatchMode").unwrap_or_else(|| "queue".into());
     let dispatch_origin = s(command, "dispatchOrigin").unwrap_or_else(|| "user".into());
-    let runtime_mode = if has_precondition {
-        conn.query_row(
-            "SELECT runtime_mode FROM projection_threads WHERE thread_id = ?1",
-            params![thread_id],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .ok()
-        .flatten()
-        .map(|m| json!(m))
-        .unwrap_or(Value::Null)
-    } else {
-        opt(command, "runtimeMode")
+    // A client may omit per-turn overrides; durable events still carry the
+    // thread's current modes because replay validates them as authoritative.
+    let runtime_mode = match opt(command, "runtimeMode") {
+        Value::Null => json!(row.runtime_mode.clone()),
+        value => value,
     };
-    let interaction_mode = if has_precondition {
-        json!(row.interaction_mode.clone())
-    } else {
-        opt(command, "interactionMode")
+    let interaction_mode = match opt(command, "interactionMode") {
+        Value::Null => json!(row.interaction_mode.clone()),
+        value => value,
     };
+    let _ = has_precondition;
     if let Some(ms) = command.get("modelSelection").filter(|v| v.is_object()) {
         validate_selected_provider_instance(ms)?;
     }
@@ -3016,7 +3011,7 @@ fn thread_turn_start(command: &Map<String, Value>) -> Result<Value, WsErr> {
                     "threadId": thread_id,
                     "status": "starting",
                     "providerName": start_provider.as_deref(),
-                    "runtimeMode": command.get("runtimeMode").cloned().unwrap_or(Value::Null),
+                    "runtimeMode": runtime_mode.clone(),
                     "activeTurnId": null,
                     "lastError": null,
                     "updatedAt": created_at,

@@ -89,7 +89,8 @@ fn text_hash(text: &str) -> String {
 
 fn is_secret(text: &str) -> bool {
     static PATTERNS: std::sync::OnceLock<Vec<Regex>> = std::sync::OnceLock::new();
-    PATTERNS
+    static ASSIGNMENT: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    if PATTERNS
         .get_or_init(|| {
             [
                 r"(?i)\b(?:sk|pk|ghp|gho|ghs|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{8,}\b",
@@ -97,7 +98,6 @@ fn is_secret(text: &str) -> bool {
                 r"(?i)\b0x[0-9a-f]{64}\b",
                 r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
                 r"eyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{8,}",
-                r#"(?i)\b(?:api[_-]?key|apikey|auth[_-]?token|access[_-]?token|secret|password|token)\b\s*[:=]\s*["'`]?[^\s"'`]{8,}"#,
             ]
             .iter()
             .filter_map(|pattern| Regex::new(pattern).ok())
@@ -105,6 +105,25 @@ fn is_secret(text: &str) -> bool {
         })
         .iter()
         .any(|pattern| pattern.is_match(text))
+    {
+        return true;
+    }
+    let assignment = ASSIGNMENT.get_or_init(|| {
+        Regex::new(
+            r#"(?i)\b(?:api[_-]?key|apikey|auth[_-]?token|access[_-]?token|secret|password|token)\b\s*[:=]\s*["'`]?([^\s"'`]{8,})"#,
+        )
+        .expect("Mind assignment secret regex must compile")
+    });
+    assignment.captures(text).is_some_and(|captures| {
+        captures
+            .get(1)
+            .map(|value| value.as_str().to_ascii_uppercase())
+            .is_some_and(|value| {
+                !value.starts_with("YOUR_")
+                    && !value.starts_with("EXAMPLE")
+                    && !value.starts_with("REPLACE_")
+            })
+    })
 }
 
 fn validate_text(text: &str) -> Result<String, WsErr> {
@@ -1105,6 +1124,9 @@ mod tests {
     fn mind_secret_patterns_reject_common_credentials() {
         assert!(is_secret("token = abcdefgh123456"));
         assert!(is_secret("-----BEGIN PRIVATE KEY-----"));
+        assert!(!is_secret("token = YOUR_TOKEN_HERE"));
+        assert!(!is_secret("api_key: EXAMPLEKEY123"));
+        assert!(!is_secret("password=REPLACE_ME123"));
         assert!(!is_secret("The project uses rustfmt before commits."));
     }
 

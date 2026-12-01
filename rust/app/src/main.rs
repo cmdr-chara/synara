@@ -81,6 +81,7 @@ mod local_image;
 mod mcp_connectors;
 mod mcp_oauth;
 mod migrations;
+mod mind;
 mod native_ws;
 mod omp_import;
 mod opencode_runner;

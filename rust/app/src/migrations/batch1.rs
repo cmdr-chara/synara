@@ -2993,6 +2993,54 @@ fn m146(conn: &Connection) -> Result<(), WsErr> {
     Ok(())
 }
 
+
+// 147 MindProjectMemory
+fn m147(conn: &Connection) -> Result<(), WsErr> {
+    execute(
+        conn,
+        "CREATE TABLE IF NOT EXISTS mind_memories (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      text TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 500),
+      type TEXT NOT NULL CHECK (type IN ('semantic','episodic','procedural','decision')),
+      text_hash TEXT NOT NULL,
+      peak_weight REAL NOT NULL CHECK (peak_weight BETWEEN 0 AND 1),
+      access_count INTEGER NOT NULL DEFAULT 0 CHECK (access_count >= 0),
+      pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0,1)),
+      created_at TEXT NOT NULL,
+      last_accessed_at TEXT NOT NULL,
+      source_thread_id TEXT,
+      source_provider TEXT,
+      UNIQUE (project_id, text_hash)
+    )",
+    )?;
+    execute_lenient(conn, "CREATE INDEX idx_mind_memories_project ON mind_memories(project_id,pinned,last_accessed_at)")?;
+    execute(
+        conn,
+        "CREATE TABLE IF NOT EXISTS mind_journal (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL,
+      memory_id TEXT NOT NULL,
+      op TEXT NOT NULL CHECK (op IN ('remember','confirm','forget','pin','unpin','prune')),
+      actor TEXT NOT NULL,
+      thread_id TEXT,
+      turn_id TEXT,
+      created_at TEXT NOT NULL
+    )",
+    )?;
+    execute_lenient(conn, "CREATE INDEX idx_mind_journal_turn ON mind_journal(memory_id,op,turn_id)")?;
+    execute(
+        conn,
+        "CREATE TABLE IF NOT EXISTS mind_profiles (
+      project_id TEXT PRIMARY KEY,
+      text TEXT NOT NULL CHECK (length(text) <= 500),
+      opted_in INTEGER NOT NULL CHECK (opted_in IN (0,1)),
+      updated_at TEXT NOT NULL
+    )",
+    )?;
+    Ok(())
+}
+
 pub fn migrations() -> Vec<(u32, &'static str, MigrationFn)> {
     vec![
         (1, "OrchestrationEvents", m001),
@@ -3141,5 +3189,6 @@ pub fn migrations() -> Vec<(u32, &'static str, MigrationFn)> {
         (144, "ProjectionThreadsPullRequestLinks", m144),
         (145, "ProjectionThreadSessionSteering", m145),
         (146, "AgentGatewayOperationWaves", m146),
+        (147, "MindProjectMemory", m147),
     ]
 }

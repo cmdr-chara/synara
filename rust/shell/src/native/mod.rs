@@ -1549,6 +1549,11 @@ pub struct Native {
     inbox_tasks: Vec<Value>,
     mind_memories: Vec<Value>,
     mind_loading: bool,
+    mind_query: String,
+    mind_profile: Value,
+    mind_editing: Option<String>,
+    mind_history_for: Option<String>,
+    mind_history_entries: Vec<Value>,
     inbox_recap: Option<Value>,
     inbox_recap_prev: Option<Value>,
     inbox_usage: Vec<Value>,
@@ -1785,6 +1790,9 @@ pub struct Native {
     settings_data: Value,
     /// Inline external ACP agent registration form in Settings → Accounts.
     acp_agent_form_open: bool,
+    mind_search_input: Entity<InputState>,
+    mind_edit_input: Entity<InputState>,
+    mind_profile_input: Entity<InputState>,
     acp_agent_name_input: Entity<InputState>,
     acp_agent_command_input: Entity<InputState>,
     acp_agent_args_input: Entity<InputState>,
@@ -3609,6 +3617,12 @@ impl Native {
                 },
             )
             .detach();
+            let mind_search_input =
+                cx.new(|cx| InputState::new(window, cx).placeholder("Search memories"));
+            let mind_edit_input =
+                cx.new(|cx| InputState::new(window, cx).placeholder("Memory text"));
+            let mind_profile_input =
+                cx.new(|cx| InputState::new(window, cx).placeholder("Project profile for recall"));
             let acp_agent_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Display name"));
             let acp_agent_command_input = cx.new(|cx| InputState::new(window, cx).placeholder("Executable, e.g. agent-cli"));
             let acp_agent_args_input = cx.new(|cx| InputState::new(window, cx).placeholder("Arguments (space-separated), e.g. acp --verbose"));
@@ -3793,6 +3807,11 @@ impl Native {
                 inbox_tasks: Vec::new(),
                 mind_memories: Vec::new(),
                 mind_loading: false,
+                mind_query: String::new(),
+                mind_profile: Value::Null,
+                mind_editing: None,
+                mind_history_for: None,
+                mind_history_entries: Vec::new(),
                 inbox_recap: None,
                 inbox_recap_prev: None,
                 inbox_usage: Vec::new(),
@@ -3967,6 +3986,9 @@ impl Native {
                 dock_tabs_scroll: ScrollHandle::new(),
                 settings_data: Value::Null,
                 acp_agent_form_open: false,
+                mind_search_input,
+                mind_edit_input,
+                mind_profile_input,
                 acp_agent_name_input,
                 acp_agent_command_input,
                 acp_agent_args_input,

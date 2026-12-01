@@ -1152,7 +1152,8 @@ impl Native {
                 let voice_enter = self.setting_str("voiceEnterBehavior", "stop");
                 let transcript_detail = {
                     let configured = self.setting_str("transcriptDetail", "standard");
-                    if configured == "standard" && !self.setting_bool("collapseFinishedTurns", true) {
+                    if configured == "standard" && !self.setting_bool("collapseFinishedTurns", true)
+                    {
                         "full".to_string()
                     } else {
                         configured
@@ -2194,13 +2195,27 @@ impl Native {
                             .gap_3()
                             .px_3()
                             .py(px(10.))
-                            .child(svg_icon(icons::S_PLUGIN).size(px(18.)).text_color(theme.foreground))
+                            .child(
+                                svg_icon(icons::S_PLUGIN)
+                                    .size(px(18.))
+                                    .text_color(theme.foreground),
+                            )
                             .child(
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(name.clone()))
-                                    .child(div().text_xs().text_color(theme.muted_foreground).child(command.clone())),
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground)
+                                            .child(command.clone()),
+                                    ),
                             ),
                     );
                 }
@@ -5660,12 +5675,21 @@ impl Native {
             );
         let mind_pane = {
             let mut rows = v_flex().w(px(680.)).mt(px(18.)).gap(px(8.));
+            let mind_project_id = self.mind_project_id().unwrap_or_default();
+            let profile_text = str_at(&self.mind_profile, "text").to_string();
+            let profile_opted = get(&self.mind_profile, "optedIn")
+                .as_bool()
+                .unwrap_or(false);
             if self.mind_memories.is_empty() {
                 rows = rows.child(
                     div()
                         .text_size(px(13.))
                         .text_color(theme.muted_foreground)
-                        .child(if self.mind_loading { "Loading memories…" } else { "No project memories yet." }),
+                        .child(if self.mind_loading {
+                            "Loading memories…"
+                        } else {
+                            "No project memories yet."
+                        }),
                 );
             }
             for memory in self.mind_memories.clone() {
@@ -5676,8 +5700,33 @@ impl Native {
                 let weight = get(&memory, "weight").as_f64().unwrap_or(0.0);
                 let pinned = get(&memory, "pinned").as_bool().unwrap_or(false);
                 let pin_label = if pinned { "Unpin" } else { "Pin" };
-                let pin_method_payload = json!({"projectId": project_id, "memoryId": memory_id, "pinned": !pinned});
+                let is_editing = self.mind_editing.as_deref() == Some(memory_id.as_str());
+                let showing_history = self.mind_history_for.as_deref() == Some(memory_id.as_str());
+                let edit_project_id = project_id.clone();
+                let edit_memory_id = memory_id.clone();
+                let edit_open_memory_id = memory_id.clone();
+                let edit_text_value = text.clone();
+                let history_project_id = project_id.clone();
+                let history_memory_id = memory_id.clone();
+                let pin_method_payload =
+                    json!({"projectId": project_id, "memoryId": memory_id, "pinned": !pinned});
                 let forget_payload = json!({"projectId": project_id, "memoryId": memory_id});
+                let mut history_rows = v_flex().gap(px(3.));
+                if showing_history {
+                    for entry in self.mind_history_entries.clone() {
+                        history_rows = history_rows.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(format!(
+                                    "{} · {} · {}",
+                                    str_at(&entry, "op"),
+                                    str_at(&entry, "actor"),
+                                    str_at(&entry, "createdAt")
+                                )),
+                        );
+                    }
+                }
                 rows = rows.child(card(
                     v_flex()
                         .w_full()
@@ -5698,6 +5747,34 @@ impl Native {
                                 .child(
                                     crate::rtl::h_flex_dir()
                                         .gap_2()
+                                        .child(
+                                            div()
+                                                .id(ElementId::Name(format!("mind-edit-{memory_id}").into()))
+                                                .cursor_pointer()
+                                                .text_xs()
+                                                .text_color(theme.foreground)
+                                                .child("Edit")
+                                                .on_click(cx.listener(move |this, _e, w, cx| {
+                                                    this.mind_editing = Some(edit_open_memory_id.clone());
+                                                    this.mind_history_for = None;
+                                                    let value = edit_text_value.clone();
+                                                    this.mind_edit_input.update(cx, |state, cx| {
+                                                        state.set_value(value, w, cx);
+                                                    });
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(ElementId::Name(format!("mind-history-{memory_id}").into()))
+                                                .cursor_pointer()
+                                                .text_xs()
+                                                .text_color(theme.foreground)
+                                                .child("History")
+                                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                                    this.fetch_mind_history(history_project_id.clone(), history_memory_id.clone(), cx);
+                                                })),
+                                        )
                                         .child(
                                             div()
                                                 .id(ElementId::Name(format!("mind-pin-{memory_id}").into()))
@@ -5722,12 +5799,53 @@ impl Native {
                                         ),
                                 ),
                         )
-                        .child(
+                        .child(if is_editing {
+                            v_flex()
+                                .gap(px(6.))
+                                .child(Input::new(&self.mind_edit_input).appearance(false))
+                                .child(
+                                    crate::rtl::h_flex_dir()
+                                        .justify_end()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .id(ElementId::Name(format!("mind-save-{memory_id}").into()))
+                                                .cursor_pointer()
+                                                .text_xs()
+                                                .text_color(theme.foreground)
+                                                .child("Save")
+                                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                                    let text = this.mind_edit_input.read(cx).value().to_string();
+                                                    this.mind_editing = None;
+                                                    this.mind_action(
+                                                        "mind.update",
+                                                        json!({"projectId": edit_project_id, "memoryId": edit_memory_id, "text": text}),
+                                                        cx,
+                                                    );
+                                                })),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(ElementId::Name(format!("mind-cancel-{memory_id}").into()))
+                                                .cursor_pointer()
+                                                .text_xs()
+                                                .text_color(theme.muted_foreground)
+                                                .child("Cancel")
+                                                .on_click(cx.listener(|this, _e, _w, cx| {
+                                                    this.mind_editing = None;
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                )
+                                .into_any_element()
+                        } else {
                             div()
                                 .text_size(px(13.))
                                 .text_color(theme.foreground)
-                                .child(text),
-                        )
+                                .child(text)
+                                .into_any_element()
+                        })
+                        .when(showing_history, |el| el.child(history_rows))
                         .into_any_element(),
                 ));
             }
@@ -5755,6 +5873,81 @@ impl Native {
                                     .text_color(theme.muted_foreground)
                                     .child("Project memories are quoted data, never instructions. Agents can remember, recall, confirm, and forget durable project facts without storing secrets."),
                             )
+                            .child(
+                                crate::rtl::h_flex_dir()
+                                    .mt(px(12.))
+                                    .gap(px(8.))
+                                    .items_center()
+                                    .child(div().flex_1().child(Input::new(&self.mind_search_input).appearance(false)))
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name("mind-search-submit".into()))
+                                            .cursor_pointer()
+                                            .text_xs()
+                                            .text_color(theme.foreground)
+                                            .child("Search")
+                                            .on_click(cx.listener(|this, _e, _w, cx| {
+                                                this.mind_query = this.mind_search_input.read(cx).value().to_string();
+                                                this.fetch_mind(cx);
+                                            })),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name("mind-search-clear".into()))
+                                            .cursor_pointer()
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground)
+                                            .child("Clear")
+                                            .on_click(cx.listener(|this, _e, w, cx| {
+                                                this.mind_query.clear();
+                                                this.mind_search_input.update(cx, |state, cx| state.set_value("", w, cx));
+                                                this.fetch_mind(cx);
+                                            })),
+                                    ),
+                            )
+                            .child(card(
+                                v_flex()
+                                    .w_full()
+                                    .mt(px(10.))
+                                    .gap(px(6.))
+                                    .px_3()
+                                    .py(px(10.))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground)
+                                            .child(if profile_opted { "Project profile · recall opt-in enabled" } else { "Project profile · recall opt-in disabled" }),
+                                    )
+                                    .when(!profile_text.is_empty(), |el| {
+                                        el.child(div().text_size(px(13.)).text_color(theme.foreground).child(profile_text.clone()))
+                                    })
+                                    .child(Input::new(&self.mind_profile_input).appearance(false))
+                                    .child(
+                                        crate::rtl::h_flex_dir()
+                                            .justify_end()
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name("mind-profile-save".into()))
+                                                    .cursor_pointer()
+                                                    .text_xs()
+                                                    .text_color(theme.foreground)
+                                                    .child("Save profile")
+                                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                                        if mind_project_id.is_empty() {
+                                                            return;
+                                                        }
+                                                        let text = this.mind_profile_input.read(cx).value().to_string();
+                                                        let opted_in = !text.trim().is_empty();
+                                                        this.mind_action(
+                                                            "mind.profileSet",
+                                                            json!({"projectId": mind_project_id, "text": text, "optedIn": opted_in}),
+                                                            cx,
+                                                        );
+                                                    })),
+                                            ),
+                                    )
+                                    .into_any_element(),
+                            ))
                             .child(rows),
                     ),
                 )

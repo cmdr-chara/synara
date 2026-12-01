@@ -2029,9 +2029,27 @@ impl Native {
         .detach();
     }
 
+    pub(super) fn mind_project_id(&self) -> Option<String> {
+        let snapshot = self.snapshot.as_ref()?;
+        if let Some(selected) = self.selected_thread.as_deref() {
+            if let Some(project) = arr(snapshot, "threads").iter().find_map(|thread| {
+                (str_at(thread, "id") == selected)
+                    .then(|| str_at(thread, "projectId").to_string())
+                    .filter(|project| !project.is_empty())
+            }) {
+                return Some(project);
+            }
+        }
+        arr(snapshot, "projects").iter().find_map(|project| {
+            let id = str_at(project, "id").to_string();
+            (!id.is_empty()).then_some(id)
+        })
+    }
 
     pub(super) fn fetch_mind(&self, cx: &mut Context<Self>) {
         let cell = self.client.clone();
+        let query = self.mind_query.trim().to_string();
+        let project_id = self.mind_project_id();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let _ = this.update(cx, |this: &mut Self, cx| {
                 this.mind_loading = true;
@@ -2043,11 +2061,30 @@ impl Native {
                     let Some(c) = ensure_client(&cell) else {
                         return Value::Null;
                     };
-                    c.call("mind.list", json!({"limit": 200})).unwrap_or(Value::Null)
+                    let method = if query.is_empty() {
+                        "mind.list"
+                    } else {
+                        "mind.search"
+                    };
+                    let mut payload = json!({"limit": 200});
+                    if !query.is_empty() {
+                        payload["query"] = json!(query);
+                    }
+                    if let Some(project) = project_id.clone() {
+                        payload["projectId"] = json!(project);
+                    }
+                    let memories = c.call(method, payload).unwrap_or(Value::Null);
+                    let profile = project_id
+                        .and_then(|project| {
+                            c.call("mind.profileGet", json!({"projectId": project}))
+                        })
+                        .unwrap_or(Value::Null);
+                    json!({"memoriesResult": memories, "profile": profile})
                 })
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
-                this.mind_memories = arr(&bundle, "memories").to_vec();
+                this.mind_memories = arr(get(&bundle, "memoriesResult"), "memories").to_vec();
+                this.mind_profile = get(&bundle, "profile").clone();
                 this.mind_loading = false;
                 cx.notify();
             });
@@ -2055,7 +2092,42 @@ impl Native {
         .detach();
     }
 
-    pub(super) fn mind_action(&mut self, method: &'static str, payload: Value, cx: &mut Context<Self>) {
+    pub(super) fn fetch_mind_history(
+        &mut self,
+        project_id: String,
+        memory_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let cell = self.client.clone();
+        self.mind_history_for = Some(memory_id.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let bundle = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(c) = ensure_client(&cell) else {
+                        return Value::Null;
+                    };
+                    c.call(
+                        "mind.history",
+                        json!({"projectId": project_id, "memoryId": memory_id}),
+                    )
+                    .unwrap_or(Value::Null)
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.mind_history_entries = arr(&bundle, "entries").to_vec();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn mind_action(
+        &mut self,
+        method: &'static str,
+        payload: Value,
+        cx: &mut Context<Self>,
+    ) {
         let cell = self.client.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor()

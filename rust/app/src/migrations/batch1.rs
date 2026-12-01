@@ -3155,6 +3155,45 @@ fn m150(conn: &Connection) -> Result<(), WsErr> {
     Ok(())
 }
 
+
+// 151 MindProvenanceAndRevisions
+fn m151(conn: &Connection) -> Result<(), WsErr> {
+    if !column_exists(conn, "mind_memories", "provenance_kind") {
+        execute(
+            conn,
+            "ALTER TABLE mind_memories ADD COLUMN provenance_kind TEXT NOT NULL DEFAULT 'user' CHECK (provenance_kind IN ('user','agent'))",
+        )?;
+        execute(
+            conn,
+            "UPDATE mind_memories SET provenance_kind='agent' WHERE source_thread_id IS NOT NULL AND source_provider IS NOT NULL",
+        )?;
+    }
+    execute(
+        conn,
+        "CREATE TABLE IF NOT EXISTS mind_text_revisions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      memory_id TEXT NOT NULL,
+      old_hash TEXT NOT NULL,
+      new_hash TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )",
+    )?;
+    execute_lenient(conn, "CREATE INDEX idx_mind_text_revisions_memory ON mind_text_revisions(memory_id)")?;
+    execute(
+        conn,
+        "CREATE TABLE IF NOT EXISTS mind_profile_revisions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL,
+      text_hash TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )",
+    )?;
+    execute_lenient(conn, "CREATE INDEX idx_mind_profile_revisions_project ON mind_profile_revisions(project_id)")?;
+    Ok(())
+}
+
 pub fn migrations() -> Vec<(u32, &'static str, MigrationFn)> {
     vec![
         (1, "OrchestrationEvents", m001),
@@ -3307,5 +3346,6 @@ pub fn migrations() -> Vec<(u32, &'static str, MigrationFn)> {
         (148, "SynBot", m148),
         (149, "SynBotTaskModelSelection", m149),
         (150, "MindSearchAndReceipts", m150),
+        (151, "MindProvenanceAndRevisions", m151),
     ]
 }

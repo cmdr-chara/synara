@@ -138,9 +138,20 @@ fn journal(
     thread_id: Option<&str>,
     turn_id: Option<&str>,
 ) -> Result<(), WsErr> {
+    let encoded_actor = if thread_id.is_some() {
+        if actor.starts_with("agent:") {
+            actor.to_string()
+        } else {
+            format!("agent:{actor}")
+        }
+    } else if matches!(actor, "user" | "user:ui" | "system") {
+        "user:ui".to_string()
+    } else {
+        actor.to_string()
+    };
     conn.execute(
         "INSERT INTO mind_journal (project_id,memory_id,op,actor,thread_id,turn_id,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-        params![project_id, memory_id, op, actor, thread_id, turn_id, now_iso()],
+        params![project_id, memory_id, op, encoded_actor, thread_id, turn_id, now_iso()],
     )
     .map_err(|e| err(format!("write mind journal: {e}")))?;
     Ok(())
@@ -245,6 +256,18 @@ fn memory_json(row: &rusqlite::Row<'_>, now: &str) -> rusqlite::Result<Value> {
     let last_accessed: String = row.get(7)?;
     let pinned = pinned_i != 0;
     let weight = effective_weight(&kind, peak, access_count, pinned, &last_accessed, now);
+    let source_thread_id: Option<String> = row.get(9)?;
+    let source_provider: Option<String> = row.get(10)?;
+    let provenance_kind: String = row.get(11)?;
+    let provenance = if provenance_kind == "agent" {
+        json!({
+            "kind": "agent",
+            "provider": source_provider,
+            "threadId": source_thread_id,
+        })
+    } else {
+        json!({"kind": "user"})
+    };
     Ok(json!({
         "memoryId": row.get::<_, String>(0)?,
         "projectId": row.get::<_, String>(1)?,
@@ -256,11 +279,12 @@ fn memory_json(row: &rusqlite::Row<'_>, now: &str) -> rusqlite::Result<Value> {
         "pinned": pinned,
         "createdAt": row.get::<_, String>(6)?,
         "lastAccessedAt": last_accessed,
+        "provenance": provenance,
     }))
 }
 
 const MEMORY_COLUMNS: &str =
-    "id,project_id,type,peak_weight,access_count,pinned,created_at,last_accessed_at,text";
+    "id,project_id,type,peak_weight,access_count,pinned,created_at,last_accessed_at,text,source_thread_id,source_provider,provenance_kind";
 
 fn get_memory(conn: &Connection, project_id: &str, memory_id: &str) -> Result<Value, WsErr> {
     let now = now_iso();
@@ -330,9 +354,10 @@ pub(crate) fn remember(
     }
     let id = uuid_v4();
     let now = now_iso();
+    let provenance_kind = if thread_id.is_some() { "agent" } else { "user" };
     tx.execute(
-        "INSERT INTO mind_memories (id,project_id,text,type,text_hash,peak_weight,access_count,pinned,created_at,last_accessed_at,source_thread_id,source_provider) VALUES (?1,?2,?3,?4,?5,?6,0,0,?7,?7,?8,?9)",
-        params![id, project_id, text, kind, hash, INITIAL_WEIGHT, now, thread_id, provider],
+        "INSERT INTO mind_memories (id,project_id,text,type,text_hash,peak_weight,access_count,pinned,created_at,last_accessed_at,source_thread_id,source_provider,provenance_kind) VALUES (?1,?2,?3,?4,?5,?6,0,0,?7,?7,?8,?9,?10)",
+        params![id, project_id, text, kind, hash, INITIAL_WEIGHT, now, thread_id, provider, provenance_kind],
     )
     .map_err(|e| err(format!("remember memory: {e}")))?;
     journal(
@@ -453,14 +478,14 @@ fn fts_candidates(
     if let Some(project) = scoped {
         let rows = stmt
             .query_map(params![match_expr, project, limit_i], |row| {
-                Ok((memory_json(row, now)?, row.get::<_, f64>(9)?))
+                Ok((memory_json(row, now)?, row.get::<_, f64>(12)?))
             })
             .map_err(|e| err(format!("Mind FTS query failed: {e}")))?;
         out.extend(rows.filter_map(|row| row.ok()));
     } else {
         let rows = stmt
             .query_map(params![match_expr, limit_i], |row| {
-                Ok((memory_json(row, now)?, row.get::<_, f64>(9)?))
+                Ok((memory_json(row, now)?, row.get::<_, f64>(12)?))
             })
             .map_err(|e| err(format!("Mind FTS query failed: {e}")))?;
         out.extend(rows.filter_map(|row| row.ok()));
@@ -798,52 +823,94 @@ pub(crate) fn update(
             return Err(err("Memory type must be semantic, episodic, procedural, or decision."));
         }
     }
-    let conn = conn()?;
-    let _existing = get_memory(&conn, project_id, memory_id)?;
+    let mut conn = conn()?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| err(format!("update mind transaction: {e}")))?;
+    let existing = get_memory(&tx, project_id, memory_id)?;
+    let old_text = existing
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let old_type = existing
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("semantic")
+        .to_string();
+    let old_hash = text_hash(&old_text);
     let hash = text_hash(&text);
-    let duplicate: Option<String> = conn
+    let duplicate: Option<String> = tx
         .query_row(
             "SELECT id FROM mind_memories WHERE project_id=?1 AND text_hash=?2 AND id<>?3",
             params![project_id, hash, memory_id],
             |row| row.get(0),
         )
-        .ok();
+        .optional()
+        .map_err(|e| err(format!("check duplicate memory text: {e}")))?;
     if duplicate.is_some() {
         return Err(err("Another memory in this project already has that text."));
     }
     let now = now_iso();
-    conn.execute(
-        "UPDATE mind_memories SET text=?1,text_hash=?2,type=COALESCE(?3,type),last_accessed_at=?4 WHERE project_id=?5 AND id=?6",
-        params![text, hash, kind, now, project_id, memory_id],
+    let next_type = kind.unwrap_or(&old_type);
+    tx.execute(
+        "UPDATE mind_memories SET text=?1,text_hash=?2,type=?3,last_accessed_at=?4 WHERE project_id=?5 AND id=?6",
+        params![text, hash, next_type, now, project_id, memory_id],
     )
     .map_err(|e| err(format!("update memory: {e}")))?;
+    if old_text != text || old_type != next_type {
+        tx.execute(
+            "INSERT INTO mind_text_revisions (memory_id,old_hash,new_hash,actor,created_at) VALUES (?1,?2,?3,'user:ui',?4)",
+            params![memory_id, old_hash, hash, now],
+        )
+        .map_err(|e| err(format!("write mind text revision: {e}")))?;
+    }
+    let updated = get_memory(&tx, project_id, memory_id)?;
+    tx.commit().map_err(|e| err(format!("commit mind update: {e}")))?;
     maybe_sweep_safely(project_id);
-    get_memory(&conn, project_id, memory_id)
+    Ok(updated)
 }
 
 pub(crate) fn history(project_id: &str, memory_id: &str) -> Result<Value, WsErr> {
     let conn = conn()?;
+    let memory = get_memory(&conn, project_id, memory_id)?;
     let mut stmt = conn
         .prepare(
-            "SELECT memory_id,project_id,op,actor,thread_id,turn_id,created_at FROM mind_journal \
-             WHERE project_id=?1 AND memory_id=?2 ORDER BY id DESC LIMIT 100",
+            "SELECT op,actor,created_at,thread_id,turn_id FROM mind_journal WHERE project_id=?1 AND memory_id=?2 \
+             UNION ALL \
+             SELECT 'edit',actor,created_at,NULL,NULL FROM mind_text_revisions WHERE memory_id=?2 \
+             ORDER BY created_at ASC",
         )
         .map_err(|e| err(e.to_string()))?;
-    let entries = stmt
+    let mut entries = stmt
         .query_map(params![project_id, memory_id], |row| {
             Ok(json!({
-                "memoryId": row.get::<_, String>(0)?,
-                "projectId": row.get::<_, String>(1)?,
-                "op": row.get::<_, String>(2)?,
-                "actor": row.get::<_, String>(3)?,
-                "threadId": row.get::<_, Option<String>>(4)?,
-                "turnId": row.get::<_, Option<String>>(5)?,
-                "createdAt": row.get::<_, String>(6)?,
+                "memoryId": memory_id,
+                "projectId": project_id,
+                "op": row.get::<_, String>(0)?,
+                "actor": row.get::<_, String>(1)?,
+                "threadId": row.get::<_, Option<String>>(3)?,
+                "turnId": row.get::<_, Option<String>>(4)?,
+                "createdAt": row.get::<_, String>(2)?,
             }))
         })
         .map_err(|e| err(e.to_string()))?
         .filter_map(|row| row.ok())
         .collect::<Vec<_>>();
+    if entries.len() > 100 {
+        entries = entries.split_off(entries.len() - 100);
+    }
+    if entries.is_empty() {
+        entries.push(json!({
+            "memoryId": memory_id,
+            "projectId": project_id,
+            "op": "remember",
+            "actor": "user:ui",
+            "threadId": Value::Null,
+            "turnId": Value::Null,
+            "createdAt": memory.get("createdAt").cloned().unwrap_or(Value::Null),
+        }));
+    }
     Ok(json!({"entries": entries}))
 }
 
@@ -868,22 +935,49 @@ pub(crate) fn profile_get(project_id: &str) -> Result<Value, WsErr> {
 }
 
 pub(crate) fn profile_set(project_id: &str, text: &str, opted_in: bool) -> Result<Value, WsErr> {
-    let trimmed = text.trim();
-    if trimmed.chars().count() > TEXT_MAX_CHARS || (opted_in && trimmed.is_empty()) {
+    let normalized = text.trim();
+    let mut conn = conn()?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| err(format!("profile mind transaction: {e}")))?;
+    let existing_text: Option<String> = tx
+        .query_row(
+            "SELECT text FROM mind_profiles WHERE project_id=?1",
+            params![project_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| err(format!("read mind profile: {e}")))?;
+    let next_text = if !normalized.is_empty() {
+        normalized.to_string()
+    } else if !opted_in {
+        existing_text.clone().unwrap_or_default()
+    } else {
+        String::new()
+    };
+    if next_text.is_empty() || next_text.chars().count() > TEXT_MAX_CHARS {
         return Err(err(format!(
-            "Profile text must be 1–{TEXT_MAX_CHARS} characters when opted in."
+            "Profile text must be 1–{TEXT_MAX_CHARS} characters."
         )));
     }
-    if is_secret(trimmed) {
+    if is_secret(&next_text) {
         return Err(err("Profile text looks like a credential or secret."));
     }
-    let conn = conn()?;
-    conn.execute(
+    let now = now_iso();
+    tx.execute(
         "INSERT INTO mind_profiles (project_id,text,opted_in,updated_at) VALUES (?1,?2,?3,?4) \
          ON CONFLICT(project_id) DO UPDATE SET text=excluded.text,opted_in=excluded.opted_in,updated_at=excluded.updated_at",
-        params![project_id, trimmed, if opted_in {1} else {0}, now_iso()],
+        params![project_id, next_text, if opted_in {1} else {0}, now],
     )
     .map_err(|e| err(format!("save mind profile: {e}")))?;
+    if existing_text.as_deref() != Some(next_text.as_str()) {
+        tx.execute(
+            "INSERT INTO mind_profile_revisions (project_id,text_hash,actor,created_at) VALUES (?1,?2,'user:ui',?3)",
+            params![project_id, text_hash(&next_text), now],
+        )
+        .map_err(|e| err(format!("write mind profile revision: {e}")))?;
+    }
+    tx.commit().map_err(|e| err(format!("commit mind profile: {e}")))?;
     profile_get(project_id)
 }
 

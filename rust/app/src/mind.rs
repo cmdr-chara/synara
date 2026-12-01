@@ -411,10 +411,7 @@ pub(crate) fn list(
         clauses.push("project_id=?");
         values.push(project.to_string());
     }
-    if let Some(q) = query.map(str::trim).filter(|q| !q.is_empty()) {
-        clauses.push("LOWER(text) LIKE ?");
-        values.push(format!("%{}%", q.to_lowercase()));
-    }
+    let query = query.map(str::trim).filter(|q| !q.is_empty());
     if !clauses.is_empty() {
         sql.push_str(" WHERE ");
         sql.push_str(&clauses.join(" AND "));
@@ -423,13 +420,39 @@ pub(crate) fn list(
     let mut stmt = conn.prepare(&sql).map_err(|e| err(e.to_string()))?;
     let mut params: Vec<&dyn rusqlite::ToSql> =
         values.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
-    let limit_i = limit.clamp(1, 200) as i64;
+    let limit_i = if query.is_some() { 1000 } else { limit.clamp(1, 200) } as i64;
     params.push(&limit_i);
-    let rows = stmt
+    let mut rows = stmt
         .query_map(params.as_slice(), |row| memory_json(row, &now))
         .map_err(|e| err(e.to_string()))?
         .filter_map(|row| row.ok())
         .collect::<Vec<_>>();
+    if let Some(query) = query {
+        let mut relevance = std::collections::HashMap::<String, f64>::new();
+        for item in &rows {
+            let id = item.get("memoryId").and_then(Value::as_str).unwrap_or("").to_string();
+            let text = item.get("text").and_then(Value::as_str).unwrap_or("");
+            relevance.insert(id, mind_relevance(text, query));
+        }
+        rows.retain(|item| {
+            let id = item.get("memoryId").and_then(Value::as_str).unwrap_or("");
+            relevance.get(id).copied().unwrap_or(0.0) > 0.0
+        });
+        rows.sort_by(|a, b| {
+            let aid = a.get("memoryId").and_then(Value::as_str).unwrap_or("");
+            let bid = b.get("memoryId").and_then(Value::as_str).unwrap_or("");
+            let ar = relevance.get(aid).copied().unwrap_or(0.0);
+            let br = relevance.get(bid).copied().unwrap_or(0.0);
+            br.partial_cmp(&ar)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    let aw = a.get("weight").and_then(Value::as_f64).unwrap_or(0.0);
+                    let bw = b.get("weight").and_then(Value::as_f64).unwrap_or(0.0);
+                    bw.partial_cmp(&aw).unwrap_or(std::cmp::Ordering::Equal)
+                })
+        });
+    }
+    rows.truncate(limit.clamp(1, 200));
     Ok(json!({"memories": rows, "total": rows.len()}))
 }
 

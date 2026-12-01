@@ -1,0 +1,402 @@
+{
+ "absolutely": {
+  "dark": {
+   "accent": "#cc7d5e",
+   "ink": "#f9f9f7",
+   "surface": "#2d2d2b",
+   "diffAdded": "#00c853",
+   "diffRemoved": "#ff5f38",
+   "skill": "#cc7d5e"
+  },
+  "light": {
+   "accent": "#cc7d5e",
+   "ink": "#2d2d2b",
+   "surface": "#f9f9f7",
+   "diffAdded": "#00c853",
+   "diffRemoved": "#ff5f38",
+   "skill": "#cc7d5e"
+  }
+ },
+ "ayu": {
+  "dark": {
+   "accent": "#e6b450",
+   "ink": "#bfbdb6",
+   "surface": "#0b0e14",
+   "diffAdded": "#7fd962",
+   "diffRemoved": "#ea6c73",
+   "skill": "#cda1fa"
+  }
+ },
+ "catppuccin": {
+  "dark": {
+   "accent": "#cba6f7",
+   "ink": "#cdd6f4",
+   "surface": "#1e1e2e",
+   "diffAdded": "#a6e3a1",
+   "diffRemoved": "#f38ba8",
+   "skill": "#cba6f7"
+  },
+  "light": {
+   "accent": "#8839ef",
+   "ink": "#4c4f69",
+   "surface": "#eff1f5",
+   "diffAdded": "#40a02b",
+   "diffRemoved": "#d20f39",
+   "skill": "#8839ef"
+  }
+ },
+ "codex": {
+  "dark": {
+   "accent": "#0169cc",
+   "ink": "#fcfcfc",
+   "surface": "#111111",
+   "diffAdded": "#00a240",
+   "diffRemoved": "#e02e2a",
+   "skill": "#b06dff"
+  },
+  "light": {
+   "accent": "#0169cc",
+   "ink": "#0d0d0d",
+   "surface": "#ffffff",
+   "diffAdded": "#00a240",
+   "diffRemoved": "#e02e2a",
+   "skill": "#751ed9"
+  }
+ },
+ "synara": {
+  "dark": {
+   "accent": "#f2612d",
+   "ink": "#fcfcfc",
+   "surface": "#111111",
+   "diffAdded": "#00a240",
+   "diffRemoved": "#e02e2a",
+   "skill": "#b06dff"
+  },
+  "light": {
+   "accent": "#c74614",
+   "ink": "#0d0d0d",
+   "surface": "#ffffff",
+   "diffAdded": "#00a240",
+   "diffRemoved": "#e02e2a",
+   "skill": "#751ed9"
+  }
+ },
+ "dracula": {
+  "dark": {
+   "accent": "#ff79c6",
+   "ink": "#f8f8f2",
+   "surface": "#282a36",
+   "diffAdded": "#50fa7b",
+   "diffRemoved": "#ff5555",
+   "skill": "#ff79c6"
+  }
+ },
+ "everforest": {
+  "dark": {
+   "accent": "#a7c080",
+   "ink": "#d3c6aa",
+   "surface": "#2d353b",
+   "diffAdded": "#a7c080",
+   "diffRemoved": "#e67e80",
+   "skill": "#d699b6"
+  },
+  "light": {
+   "accent": "#93b259",
+   "ink": "#5c6a72",
+   "surface": "#fdf6e3",
+   "diffAdded": "#8da101",
+   "diffRemoved": "#f85552",
+   "skill": "#df69ba"
+  }
+ },
+ "github": {
+  "dark": {
+   "accent": "#1f6feb",
+   "ink": "#e6edf3",
+   "surface": "#0d1117",
+   "diffAdded": "#3fb950",
+   "diffRemoved": "#f85149",
+   "skill": "#bc8cff"
+  },
+  "light": {
+   "accent": "#0969da",
+   "ink": "#1f2328",
+   "surface": "#ffffff",
+   "diffAdded": "#1a7f37",
+   "diffRemoved": "#cf222e",
+   "skill": "#8250df"
+  }
+ },
+ "gruvbox": {
+  "dark": {
+   "accent": "#458588",
+   "ink": "#ebdbb2",
+   "surface": "#282828",
+   "diffAdded": "#ebdbb2",
+   "diffRemoved": "#cc241d",
+   "skill": "#b16286"
+  },
+  "light": {
+   "accent": "#458588",
+   "ink": "#3c3836",
+   "surface": "#fbf1c7",
+   "diffAdded": "#3c3836",
+   "diffRemoved": "#cc241d",
+   "skill": "#b16286"
+  }
+ },
+ "linear": {
+  "dark": {
+   "accent": "#606acc",
+   "ink": "#e3e4e6",
+   "surface": "#0f0f11",
+   "diffAdded": "#69c967",
+   "diffRemoved": "#ff7e78",
+   "skill": "#c2a1ff"
+  },
+  "light": {
+   "accent": "#5e6ad2",
+   "ink": "#1b1b1b",
+   "surface": "#fcfcfd",
+   "diffAdded": "#52a450",
+   "diffRemoved": "#c94446",
+   "skill": "#8160d8"
+  }
+ },
+ "lobster": {
+  "dark": {
+   "accent": "#ff5c5c",
+   "ink": "#e4e4e7",
+   "surface": "#111827",
+   "diffAdded": "#22c55e",
+   "diffRemoved": "#ff5c5c",
+   "skill": "#3b82f6"
+  }
+ },
+ "material": {
+  "dark": {
+   "accent": "#80cbc4",
+   "ink": "#eeffff",
+   "surface": "#212121",
+   "diffAdded": "#c3e88d",
+   "diffRemoved": "#f07178",
+   "skill": "#c792ea"
+  }
+ },
+ "matrix": {
+  "dark": {
+   "accent": "#1eff5a",
+   "ink": "#b8ffca",
+   "surface": "#040805",
+   "diffAdded": "#1eff5a",
+   "diffRemoved": "#fa423e",
+   "skill": "#1eff5a"
+  }
+ },
+ "monokai": {
+  "dark": {
+   "accent": "#99947c",
+   "ink": "#f8f8f2",
+   "surface": "#272822",
+   "diffAdded": "#86b42b",
+   "diffRemoved": "#c4265e",
+   "skill": "#8c6bc8"
+  }
+ },
+ "night-owl": {
+  "dark": {
+   "accent": "#44596b",
+   "ink": "#d6deeb",
+   "surface": "#011627",
+   "diffAdded": "#c5e478",
+   "diffRemoved": "#ef5350",
+   "skill": "#c792ea"
+  }
+ },
+ "nord": {
+  "dark": {
+   "accent": "#88c0d0",
+   "ink": "#d8dee9",
+   "surface": "#2e3440",
+   "diffAdded": "#a3be8c",
+   "diffRemoved": "#bf616a",
+   "skill": "#b48ead"
+  }
+ },
+ "notion": {
+  "dark": {
+   "accent": "#3183d8",
+   "ink": "#d9d9d8",
+   "surface": "#191919",
+   "diffAdded": "#4ec9b0",
+   "diffRemoved": "#fa423e",
+   "skill": "#3183d8"
+  },
+  "light": {
+   "accent": "#3183d8",
+   "ink": "#37352f",
+   "surface": "#ffffff",
+   "diffAdded": "#008000",
+   "diffRemoved": "#a31515",
+   "skill": "#0000ff"
+  }
+ },
+ "one": {
+  "dark": {
+   "accent": "#4d78cc",
+   "ink": "#abb2bf",
+   "surface": "#282c34",
+   "diffAdded": "#8cc265",
+   "diffRemoved": "#e05561",
+   "skill": "#c162de"
+  },
+  "light": {
+   "accent": "#526fff",
+   "ink": "#383a42",
+   "surface": "#fafafa",
+   "diffAdded": "#3bba54",
+   "diffRemoved": "#e45649",
+   "skill": "#526fff"
+  }
+ },
+ "oscurange": {
+  "dark": {
+   "accent": "#f9b98c",
+   "ink": "#e6e6e6",
+   "surface": "#0b0b0f",
+   "diffAdded": "#40c977",
+   "diffRemoved": "#fa423e",
+   "skill": "#479ffa"
+  }
+ },
+ "proof": {
+  "light": {
+   "accent": "#3d755d",
+   "ink": "#2f312d",
+   "surface": "#f5f3ed",
+   "diffAdded": "#3d755d",
+   "diffRemoved": "#ba2623",
+   "skill": "#5f6ac2"
+  }
+ },
+ "raycast": {
+  "dark": {
+   "accent": "#ff6363",
+   "ink": "#fefefe",
+   "surface": "#101010",
+   "diffAdded": "#59d499",
+   "diffRemoved": "#ff6363",
+   "skill": "#cf2f98"
+  },
+  "light": {
+   "accent": "#ff6363",
+   "ink": "#030303",
+   "surface": "#ffffff",
+   "diffAdded": "#006b4f",
+   "diffRemoved": "#b12424",
+   "skill": "#9a1b6e"
+  }
+ },
+ "rose-pine": {
+  "dark": {
+   "accent": "#ea9a97",
+   "ink": "#e0def4",
+   "surface": "#232136",
+   "diffAdded": "#9ccfd8",
+   "diffRemoved": "#908caa",
+   "skill": "#c4a7e7"
+  },
+  "light": {
+   "accent": "#d7827e",
+   "ink": "#575279",
+   "surface": "#faf4ed",
+   "diffAdded": "#56949f",
+   "diffRemoved": "#797593",
+   "skill": "#907aa9"
+  }
+ },
+ "sentry": {
+  "dark": {
+   "accent": "#7055f6",
+   "ink": "#e6dff9",
+   "surface": "#2d2935",
+   "diffAdded": "#8ee6d7",
+   "diffRemoved": "#fa423e",
+   "skill": "#7055f6"
+  }
+ },
+ "solarized": {
+  "dark": {
+   "accent": "#d30102",
+   "ink": "#839496",
+   "surface": "#002b36",
+   "diffAdded": "#859900",
+   "diffRemoved": "#dc322f",
+   "skill": "#d33682"
+  },
+  "light": {
+   "accent": "#b58900",
+   "ink": "#657b83",
+   "surface": "#fdf6e3",
+   "diffAdded": "#859900",
+   "diffRemoved": "#dc322f",
+   "skill": "#d33682"
+  }
+ },
+ "temple": {
+  "dark": {
+   "accent": "#e4f222",
+   "ink": "#c7e6da",
+   "surface": "#02120c",
+   "diffAdded": "#40c977",
+   "diffRemoved": "#fa423e",
+   "skill": "#e4f222"
+  }
+ },
+ "tokyo-night": {
+  "dark": {
+   "accent": "#3d59a1",
+   "ink": "#a9b1d6",
+   "surface": "#1a1b26",
+   "diffAdded": "#449dab",
+   "diffRemoved": "#914c54",
+   "skill": "#9d7cd8"
+  }
+ },
+ "vercel": {
+  "dark": {
+   "accent": "#006efe",
+   "ink": "#ededed",
+   "surface": "#000000",
+   "diffAdded": "#00ad3a",
+   "diffRemoved": "#f13342",
+   "skill": "#9540d5"
+  },
+  "light": {
+   "accent": "#006aff",
+   "ink": "#171717",
+   "surface": "#ffffff",
+   "diffAdded": "#28a948",
+   "diffRemoved": "#eb001d",
+   "skill": "#a100f8"
+  }
+ },
+ "vscode-plus": {
+  "dark": {
+   "accent": "#007acc",
+   "ink": "#d4d4d4",
+   "surface": "#1e1e1e",
+   "diffAdded": "#369432",
+   "diffRemoved": "#f44747",
+   "skill": "#000080"
+  },
+  "light": {
+   "accent": "#007acc",
+   "ink": "#000000",
+   "surface": "#ffffff",
+   "diffAdded": "#008000",
+   "diffRemoved": "#ee0000",
+   "skill": "#0000ff"
+  }
+ }
+}

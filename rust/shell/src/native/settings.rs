@@ -569,6 +569,42 @@ impl Native {
         self.apply_theme_pack(cx);
     }
 
+    /// Upstream setCodeThemeId: selecting a preset merges its seed onto the
+    /// variant pack — accent, ink (foreground), surface (background) and the
+    /// semantic diff/skill colors — and records the preset id. Seeds only
+    /// exist for the variants the preset ships upstream.
+    pub(super) fn tp_apply_preset(&mut self, dark: bool, preset_id: &str, cx: &mut Context<Self>) {
+        let variant = if dark { "dark" } else { "light" };
+        if !self.theme_packs.is_object() {
+            self.theme_packs = json!({});
+        }
+        {
+            let packs = self.theme_packs.as_object_mut().unwrap();
+            let pack = packs
+                .entry(variant.to_string())
+                .or_insert_with(|| json!({}));
+            if let Some(o) = pack.as_object_mut() {
+                o.insert("codeThemeId".to_string(), json!(preset_id));
+                if let Some(seed) = crate::theme_presets::seed(preset_id, variant) {
+                    for (seed_key, pack_key) in [
+                        ("accent", "accent"),
+                        ("ink", "foreground"),
+                        ("surface", "background"),
+                        ("diffAdded", "diffAdded"),
+                        ("diffRemoved", "diffRemoved"),
+                        ("skill", "skill"),
+                    ] {
+                        if let Some(v) = seed.get(seed_key).and_then(Value::as_str) {
+                            o.insert(pack_key.to_string(), json!(v));
+                        }
+                    }
+                }
+            }
+        }
+        self.persist_appearance(cx);
+        self.apply_theme_pack(cx);
+    }
+
     /// Slider write-back for opacity/blur/contrast (upstream
     /// setWindowTranslucency / updateThemePack contrast).
     pub(super) fn tp_slider_change(&mut self, key: &str, v: f32, cx: &mut Context<Self>) {

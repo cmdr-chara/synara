@@ -5000,11 +5000,8 @@ impl Native {
                                                                                 let _ = weak.update(
                                                                         cx,
                                                                         |this, cx| {
-                                                                            this.tp_set_pack(
-                                                                                dark,
-                                                                                "codeThemeId",
-                                                                                json!(id),
-                                                                                cx,
+                                                                            this.tp_apply_preset(
+                                                                                dark, id, cx,
                                                                             );
                                                                         },
                                                                     );

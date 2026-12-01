@@ -29,6 +29,7 @@ mod native;
 mod product_analytics;
 mod reliability;
 mod rtl;
+mod theme_presets;
 mod updater;
 mod voice;
 mod window_material;

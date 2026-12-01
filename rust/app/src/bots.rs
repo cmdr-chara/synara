@@ -35,14 +35,20 @@ fn default_settings() -> Value {
 }
 
 fn settings(conn: &Connection) -> Value {
-    conn.query_row(
+    let stored = conn.query_row(
         "SELECT settings_json FROM bot_settings WHERE id=1",
         [],
         |r| r.get::<_, String>(0),
     )
     .ok()
-    .and_then(|raw| serde_json::from_str(&raw).ok())
-    .unwrap_or_else(default_settings)
+    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+    let mut merged = default_settings();
+    if let Some(stored) = stored.and_then(|value| value.as_object().cloned()) {
+        if let Some(out) = merged.as_object_mut() {
+            for (key, value) in stored { out.insert(key, value); }
+        }
+    }
+    merged
 }
 
 fn save_settings(conn: &Connection, value: &Value) -> Result<(), WsErr> {

@@ -650,7 +650,7 @@ fn release_failed(work_item_id: &str) {
 /// reconciles its queue reasons and admits waiting work while slots allow.
 fn max_parallel_tasks(conn: &rusqlite::Connection) -> i64 {
     conn.query_row(
-        "SELECT json_extract(settings_json,'$.maxParallelTasks') FROM bot_settings WHERE id=1",
+        "SELECT COALESCE(json_extract(settings_json,'$.maxParallelTasks'),3) FROM bot_settings WHERE id=1",
         [], |r| r.get::<_,i64>(0),
     ).unwrap_or(3).clamp(1,8)
 }

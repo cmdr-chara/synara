@@ -45,6 +45,25 @@ impl Native {
         self.project_card_seq += 1;
     }
 
+    pub(super) fn open_new_bot_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bot_create_open = true;
+        self.bot_editing_id = None;
+        self.bot_delete_confirm = false;
+        self.bot_stop_all_confirm = false;
+        self.bot_create_error = None;
+        self.bot_autonomy_ask = false;
+        self.bot_mascot_shape = "circle".to_string();
+        self.bot_mascot_color = "#ff6b0d".to_string();
+        self.bot_name_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.bot_role_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.bot_instructions_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.bot_paths_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.bot_task_provider_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.bot_task_model_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.bot_skills_input.update(cx, |s, cx| s.set_value("", window, cx));
+        cx.notify();
+    }
+
     /// Rail route toggle: open that surface (closing the others); clicking
     /// the active one again returns to the transcript.
     pub(super) fn open_route(&mut self, which: u8, cx: &mut Context<Self>) {

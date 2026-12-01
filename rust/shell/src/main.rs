@@ -10,7 +10,7 @@ use gpui_webview::WebView;
 
 actions!(
     shell,
-    [QuitApp, HideApp, HideOthers, ToggleAlwaysOnTop, NewWindow]
+    [QuitApp, HideApp, HideOthers, ToggleAlwaysOnTop, NewWindow, OpenSynBot, NewSynBot, StopAllSynBots]
 );
 
 mod appsnap;
@@ -151,6 +151,20 @@ fn set_main_ns_window_always_on_top(_always_on_top: bool) -> bool {
     false
 }
 
+pub(crate) static SYNBOT_MENU_ACTION: std::sync::Mutex<Option<&'static str>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn take_synbot_menu_action() -> Option<&'static str> {
+    SYNBOT_MENU_ACTION.lock().ok().and_then(|mut action| action.take())
+}
+
+fn queue_synbot_menu_action(action: &'static str, cx: &mut App) {
+    if let Ok(mut pending) = SYNBOT_MENU_ACTION.lock() {
+        *pending = Some(action);
+    }
+    cx.refresh_windows();
+}
+
 fn install_menus(cx: &mut App) {
     cx.set_menus([
         Menu::new("Synara").items([
@@ -180,6 +194,12 @@ fn install_menus(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Always on Top", ToggleAlwaysOnTop)
                 .checked(ALWAYS_ON_TOP.load(std::sync::atomic::Ordering::Relaxed)),
+        ]),
+        Menu::new("SynBot").items([
+            MenuItem::action("Open SynBot", OpenSynBot),
+            MenuItem::action("New Bot…", NewSynBot),
+            MenuItem::separator(),
+            MenuItem::action("Stop All Bots…", StopAllSynBots),
         ]),
     ]);
 }
@@ -614,6 +634,9 @@ fn main() {
                 eprintln!("new window failed: {err}");
             }
         });
+        cx.on_action(|_: &OpenSynBot, cx| queue_synbot_menu_action("open", cx));
+        cx.on_action(|_: &NewSynBot, cx| queue_synbot_menu_action("new", cx));
+        cx.on_action(|_: &StopAllSynBots, cx| queue_synbot_menu_action("stop-all", cx));
         cx.on_action(|_: &ToggleAlwaysOnTop, cx| {
             let next = !ALWAYS_ON_TOP.load(std::sync::atomic::Ordering::Relaxed);
             if set_main_ns_window_always_on_top(next) {

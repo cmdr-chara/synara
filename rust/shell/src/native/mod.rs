@@ -1555,6 +1555,7 @@ pub struct Native {
     bot_create_error: Option<String>,
     bot_editing_id: Option<String>,
     bot_delete_confirm: bool,
+    bot_stop_all_confirm: bool,
     bot_autonomy_ask: bool,
     bot_mascot_shape: String,
     bot_mascot_color: String,
@@ -3843,6 +3844,7 @@ impl Native {
                 bot_create_error: None,
                 bot_editing_id: None,
                 bot_delete_confirm: false,
+                bot_stop_all_confirm: false,
                 bot_autonomy_ask: false,
                 bot_mascot_shape: "circle".to_string(),
                 bot_mascot_color: "#ff6b0d".to_string(),
@@ -4462,6 +4464,19 @@ impl Render for Native {
         }
         self.notification_window = Some(window.window_handle());
         self.notification_window_active = window.is_window_active();
+        if let Some(action) = crate::take_synbot_menu_action() {
+            if !self.view_studio {
+                self.open_route(5, cx);
+            }
+            match action {
+                "new" => self.open_new_bot_editor(window, cx),
+                "stop-all" => {
+                    self.bot_stop_all_confirm = true;
+                    cx.notify();
+                }
+                _ => {}
+            }
+        }
         let theme = cx.theme().clone();
         // Dark-aware chrome colors: upstream paints the top strip, rail well
         // and hairlines from the theme, not fixed light grays.

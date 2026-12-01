@@ -8273,6 +8273,56 @@ impl Native {
                         ),
                 )
             })
+            .when(self.bot_stop_all_confirm, |d| {
+                d.child(
+                    v_flex()
+                        .mt(px(18.))
+                        .w(px(540.))
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.background)
+                        .px_3()
+                        .py_3()
+                        .gap_2()
+                        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Stop all bots?"))
+                        .child(div().text_size(px(12.)).text_color(theme.muted_foreground).child("Queued and running tasks are cancelled, active turns are interrupted, and unfinished delegations are marked stopped."))
+                        .child(
+                            crate::rtl::h_flex_dir()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .id("cancel-stop-all-bots")
+                                        .px_2()
+                                        .py_1()
+                                        .rounded(px(6.))
+                                        .cursor_pointer()
+                                        .text_size(px(12.))
+                                        .child("Cancel")
+                                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                                            this.bot_stop_all_confirm = false;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .id("confirm-stop-all-bots")
+                                        .px_2()
+                                        .py_1()
+                                        .rounded(px(6.))
+                                        .bg(theme.danger)
+                                        .text_color(theme.accent_foreground)
+                                        .cursor_pointer()
+                                        .text_size(px(12.))
+                                        .child("Stop all")
+                                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                                            this.stop_all_bots(cx);
+                                        })),
+                                ),
+                        ),
+                )
+            })
             .when(!bot_tasks.is_empty(), |d| d.child(task_list));
 
         // ---- terminal surface (upstream workspace mode: the Terminal surface

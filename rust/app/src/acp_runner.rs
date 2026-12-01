@@ -971,9 +971,15 @@ fn discover_acp_config_models(
     let launch = acp_launch_profile_ex(provider, "full-access", None, None, &[])
         .ok_or_else(|| err(format!("{provider} does not support ACP discovery")))?;
     ensure_devin_cloud_cli_ready(provider, &launch)?;
-    let mut command = Command::new(&launch.binary);
+    let mut launch_wrapped = {
+        let mut b = launch.binary.clone();
+        let mut a = launch.args.clone();
+        let _ = crate::devcontainer::apply_to_launch(cwd, &mut b, &mut a);
+        (b, a)
+    };
+    let mut command = Command::new(&launch_wrapped.0);
     command
-        .args(&launch.args)
+        .args(&launch_wrapped.1)
         .current_dir(if cwd.is_empty() { "." } else { cwd })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1104,6 +1110,12 @@ fn spawn_devin_cloud_acp() -> Result<(Child, Rpc), WsErr> {
         .ok_or_else(|| err("Devin Cloud does not support ACP stdio"))?;
     ensure_devin_cloud_cli_ready("devinCloud", &launch)?;
     let mut command = Command::new(&launch.binary);
+
+
+
+
+
+
     command
         .args(&launch.args)
         .stdin(Stdio::piped())
@@ -1496,9 +1508,15 @@ pub fn prewarm_thread(provider: &str, thread_id: &str) -> Result<bool, WsErr> {
             .unwrap_or("")
     );
     ensure_devin_cloud_cli_ready(provider, &launch)?;
-    let mut command = Command::new(&launch.binary);
+    let mut launch_wrapped = {
+        let mut b = launch.binary.clone();
+        let mut a = launch.args.clone();
+        let _ = crate::devcontainer::apply_to_launch(&cwd, &mut b, &mut a);
+        (b, a)
+    };
+    let mut command = Command::new(&launch_wrapped.0);
     command
-        .args(&launch.args)
+        .args(&launch_wrapped.1)
         .current_dir(&cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -2058,9 +2076,15 @@ fn build_cursor_acp_model_descriptor(model: &Value) -> Option<Value> {
 pub(crate) fn discover_cursor_models(cwd: &str) -> Result<Value, WsErr> {
     let launch = acp_launch_profile_ex("cursor", "full-access", None, None, &[])
         .ok_or_else(|| err("Cursor does not support ACP discovery"))?;
-    let mut command = Command::new(&launch.binary);
+    let mut launch_wrapped = {
+        let mut b = launch.binary.clone();
+        let mut a = launch.args.clone();
+        let _ = crate::devcontainer::apply_to_launch(cwd, &mut b, &mut a);
+        (b, a)
+    };
+    let mut command = Command::new(&launch_wrapped.0);
     command
-        .args(&launch.args)
+        .args(&launch_wrapped.1)
         .current_dir(if cwd.is_empty() { "." } else { cwd })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -2191,9 +2215,15 @@ pub(crate) fn discover_copilot_models(cwd: &str) -> Result<Value, WsErr> {
 pub(crate) fn discover_acp_commands(provider: &str, cwd: &str) -> Result<Vec<Value>, WsErr> {
     let launch = acp_launch_profile_ex(provider, "full-access", None, None, &[])
         .ok_or_else(|| err(format!("{provider} does not support ACP command discovery")))?;
-    let mut command = Command::new(&launch.binary);
+    let mut launch_wrapped = {
+        let mut b = launch.binary.clone();
+        let mut a = launch.args.clone();
+        let _ = crate::devcontainer::apply_to_launch(cwd, &mut b, &mut a);
+        (b, a)
+    };
+    let mut command = Command::new(&launch_wrapped.0);
     command
-        .args(&launch.args)
+        .args(&launch_wrapped.1)
         .current_dir(if cwd.is_empty() { "." } else { cwd })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -3672,9 +3702,15 @@ fn run_turn(
         }
         None => {
             ensure_devin_cloud_cli_ready(provider, &launch)?;
-            let mut command = Command::new(&launch.binary);
+            let mut launch_wrapped = {
+        let mut b = launch.binary.clone();
+        let mut a = launch.args.clone();
+        let _ = crate::devcontainer::apply_to_launch(&cwd, &mut b, &mut a);
+        (b, a)
+    };
+    let mut command = Command::new(&launch_wrapped.0);
             command
-                .args(&launch.args)
+                .args(&launch_wrapped.1)
                 .current_dir(&cwd)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())

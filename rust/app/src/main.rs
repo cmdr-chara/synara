@@ -105,6 +105,7 @@ mod provider_instances;
 mod quota_failover;
 mod provider_resume;
 mod provider_usage;
+mod devcontainer;
 mod gitlab_mrs;
 mod pull_requests;
 mod remote_client;

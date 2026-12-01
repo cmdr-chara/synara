@@ -66,6 +66,7 @@ fn default_settings() -> Value {
         },
         "providerInstances": {},
         "providerFailover": {"enabled": false, "fallbackProvider": ""},
+        "devcontainer": {"enabled": false},
         "skills": {"disabled": []},
         "newThreadDefaults": {"modelSelectionByProvider": {}, "activeProvider": null, "runtimeMode": null},
     })

@@ -893,6 +893,93 @@ fn iso_ms(value: &str) -> i64 {
         .unwrap_or(0)
 }
 
+fn deliver_reports(conn: &Connection) {
+    let mode = settings(conn).get("recapMode").and_then(Value::as_str).unwrap_or("request").to_string();
+    let query = format!(
+        "SELECT {DELEGATION_COLUMNS} FROM bot_delegations WHERE settled_at IS NOT NULL AND reported_at IS NULL AND state IN ('completed','failed') ORDER BY created_at ASC"
+    );
+    let owed: Vec<Value> = conn.prepare(&query).ok().map(|mut stmt| {
+        stmt.query_map([], delegation_json).map(|rows| rows.filter_map(|r| r.ok()).collect()).unwrap_or_default()
+    }).unwrap_or_default();
+    if owed.is_empty() { return }
+    let mut groups: std::collections::BTreeMap<String, Vec<Value>> = std::collections::BTreeMap::new();
+    for record in owed {
+        let key = if mode == "task" {
+            record.get("id").and_then(Value::as_str).unwrap_or("").to_string()
+        } else {
+            record.get("requestId").and_then(Value::as_str).unwrap_or("").to_string()
+        };
+        groups.entry(key).or_default().push(record);
+    }
+    for (key, records) in groups {
+        let mut deliver = records;
+        if mode != "task" {
+            let siblings: Vec<Value> = conn.prepare(&format!(
+                "SELECT {DELEGATION_COLUMNS} FROM bot_delegations WHERE request_id=?1 ORDER BY created_at ASC"
+            )).ok().and_then(|mut stmt| {
+                stmt.query_map([key.as_str()], delegation_json).ok().map(|rows| rows.filter_map(|r| r.ok()).collect())
+            }).unwrap_or_default();
+            let all_settled = siblings.iter().all(|record| record.get("settledAt").and_then(Value::as_str).is_some_and(|v| !v.is_empty()));
+            if !all_settled {
+                deliver.retain(|record| record.get("state").and_then(Value::as_str) == Some("failed"));
+            }
+        }
+        if deliver.is_empty() { continue }
+        let first = deliver[0].clone();
+        let from_thread = first.get("fromThreadId").and_then(Value::as_str).unwrap_or("");
+        if from_thread.is_empty() { continue }
+        let mut report_lines = vec!["SynBot report for work you delegated:".to_string()];
+        for record in &deliver {
+            let target_id = record.get("toBotId").and_then(Value::as_str).unwrap_or("");
+            let target_name = conn.query_row(
+                "SELECT title FROM projection_projects WHERE project_id=?1",
+                [target_id], |r| r.get::<_,String>(0),
+            ).unwrap_or_else(|_| target_id.to_string());
+            let state = record.get("state").and_then(Value::as_str).unwrap_or("failed");
+            let state_words = if state == "completed" { "finished" } else { "failed" };
+            let id = record.get("id").and_then(Value::as_str).unwrap_or("");
+            report_lines.push(format!("- {target_name} {state_words} (delegation {id})."));
+            let summary = record.get("resultSummary").and_then(Value::as_str).unwrap_or("");
+            if !summary.is_empty() {
+                report_lines.push(format!("  Result: {}", clip_chars(summary, 1_200)));
+            }
+            if let Some(task_ids) = record.get("taskIds").and_then(Value::as_array) {
+                for task_id in task_ids.iter().filter_map(Value::as_str) {
+                    let row: Option<(String,String)> = conn.query_row(
+                        "SELECT state,record_json FROM project_agent_work_items WHERE work_item_id=?1",
+                        [task_id], |r| Ok((r.get(0)?,r.get(1)?)),
+                    ).ok();
+                    if let Some((task_state, raw)) = row {
+                        let task_record = serde_json::from_str::<Value>(&raw).unwrap_or(json!({}));
+                        let title = task_record.get("title").and_then(Value::as_str).unwrap_or("Hub task");
+                        let result = task_record.get("resultSummary").and_then(Value::as_str).unwrap_or("");
+                        let worker = task_record.get("workerThreadId").and_then(Value::as_str).unwrap_or("");
+                        let mut line = format!("  Task \"{title}\": {task_state}");
+                        if !result.is_empty() { line.push_str(&format!(" — {}", clip_chars(result, 400))); }
+                        if !worker.is_empty() { line.push_str(&format!(" [thread://{worker}]")); }
+                        report_lines.push(line);
+                    }
+                }
+            }
+        }
+        report_lines.push("Give the user one short recap of the outcome (at most 3 lines, with PR links), then anything that needs their decision. Do not repeat this report verbatim.".to_string());
+        let first_id = first.get("id").and_then(Value::as_str).unwrap_or("delegation");
+        let report_id = format!("synbot:report:{first_id}");
+        if send_turn(from_thread, &report_lines.join("\n"), "synbot", &report_id).is_err() {
+            continue;
+        }
+        let stamp = now();
+        for record in &deliver {
+            if let Some(id) = record.get("id").and_then(Value::as_str) {
+                let _ = conn.execute(
+                    "UPDATE bot_delegations SET reported_at=?2,report_message_id=?3,updated_at=?2 WHERE delegation_id=?1",
+                    params![id,stamp,report_id],
+                );
+            }
+        }
+    }
+}
+
 fn settle_loop_once() {
     let Ok(conn) = conn() else { return };
     let rows: Vec<(String,String,String,String,String,String,String)> = conn
@@ -1047,38 +1134,13 @@ fn settle_loop_once() {
         } else {
             clip_chars(&summary_parts.join("\n\n"), 4_000)
         };
-        let target_name = conn2.query_row(
-            "SELECT title FROM projection_projects WHERE project_id=?1", [&target_project], |r| r.get::<_,String>(0),
-        ).unwrap_or_else(|_| target_project.clone());
-        let state_words = if completed { "finished" } else { "failed" };
-        let mut report_lines = vec![
-            "SynBot report for work you delegated:".to_string(),
-            format!("- {target_name} {state_words} (delegation {id})."),
-        ];
-        if !summary.is_empty() {
-            report_lines.push(format!("  Result: {}",clip_chars(&summary,1_200)));
-        }
-        for (_,state,raw) in &items {
-            let record = serde_json::from_str::<Value>(raw).unwrap_or(json!({}));
-            let title = record.get("title").and_then(Value::as_str).unwrap_or("Hub task");
-            let result = record.get("resultSummary").and_then(Value::as_str).unwrap_or("");
-            let worker = record.get("workerThreadId").and_then(Value::as_str).unwrap_or("");
-            let mut line = format!("  Task \"{title}\": {state}");
-            if !result.is_empty() { line.push_str(&format!(" — {}",clip_chars(result,400))); }
-            if !worker.is_empty() { line.push_str(&format!(" [thread://{worker}]")); }
-            report_lines.push(line);
-        }
-        report_lines.push("Give the user one short recap of the outcome (at most 3 lines, with PR links), then anything that needs their decision. Do not repeat this report verbatim.".to_string());
         let stamp = now();
-        let report_id = format!("synbot:report:{id}");
-        let text = report_lines.join("\n");
-        if send_turn(&from_thread, &text, "synbot", &report_id).is_ok() {
-            let task_ids = json!(items.iter().map(|(item,_,_)| item.clone()).collect::<Vec<_>>());
-            let _ = conn2.execute(
-                "UPDATE bot_delegations SET state=?2,result_summary=?3,task_ids_json=?4,settled_at=?5,reported_at=?5,report_message_id=?6,updated_at=?5 WHERE delegation_id=?1",
-                params![id,final_state,summary,task_ids.to_string(),stamp,report_id],
-            );
-        }
+        let task_ids = json!(items.iter().map(|(item,_,_)| item.clone()).collect::<Vec<_>>());
+        let _ = conn2.execute(
+            "UPDATE bot_delegations SET state=?2,result_summary=?3,task_ids_json=?4,settled_at=?5,updated_at=?5 WHERE delegation_id=?1",
+            params![id,final_state,summary,task_ids.to_string(),stamp],
+        );
+        deliver_reports(&conn2);
     }
 }
 

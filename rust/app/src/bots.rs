@@ -916,19 +916,50 @@ fn settle_loop_once() {
                 params![target_thread,message], |r| r.get::<_,String>(0),
             ).ok()
         }).unwrap_or_default();
-        let clipped_assistant: String = assistant_text.trim().chars().take(4_000).collect();
-        let summary = if completed {
-            if clipped_assistant.is_empty() {
+        let clipped_assistant = clip_chars(assistant_text.trim(), 4_000);
+        let mut summary_parts: Vec<String> = items.iter().filter_map(|(_,state,raw)| {
+            let record = serde_json::from_str::<Value>(raw).ok()?;
+            let title = record.get("title").and_then(Value::as_str).unwrap_or("Hub task");
+            let result = record.get("resultSummary").and_then(Value::as_str).unwrap_or("");
+            if result.is_empty() { None } else { Some(format!("Task \"{title}\" {state}: {}",clip_chars(result,400))) }
+        }).collect();
+        if !clipped_assistant.is_empty() && clipped_assistant.to_uppercase() != "SILENT" {
+            summary_parts.push(clipped_assistant.clone());
+        }
+        let summary = if summary_parts.is_empty() {
+            if completed {
                 format!("Completed delegated work: {}", brief.chars().take(240).collect::<String>())
             } else {
-                clipped_assistant
+                format!("Delegated work ended as failed: {}", brief.chars().take(220).collect::<String>())
             }
         } else {
-            format!("Delegated work ended as failed: {}", brief.chars().take(220).collect::<String>())
+            clip_chars(&summary_parts.join("\n\n"), 4_000)
         };
+        let target_name = conn2.query_row(
+            "SELECT title FROM projection_projects WHERE project_id=?1", [&target_project], |r| r.get::<_,String>(0),
+        ).unwrap_or_else(|_| target_project.clone());
+        let state_words = if completed { "finished" } else { "failed" };
+        let mut report_lines = vec![
+            "SynBot report for work you delegated:".to_string(),
+            format!("- {target_name} {state_words} (delegation {id})."),
+        ];
+        if !summary.is_empty() {
+            report_lines.push(format!("  Result: {}",clip_chars(&summary,1_200)));
+        }
+        for (_,state,raw) in &items {
+            let record = serde_json::from_str::<Value>(raw).unwrap_or(json!({}));
+            let title = record.get("title").and_then(Value::as_str).unwrap_or("Hub task");
+            let result = record.get("resultSummary").and_then(Value::as_str).unwrap_or("");
+            let worker = record.get("workerThreadId").and_then(Value::as_str).unwrap_or("");
+            let mut line = format!("  Task \"{title}\": {state}");
+            if !result.is_empty() { line.push_str(&format!(" — {}",clip_chars(result,400))); }
+            if !worker.is_empty() { line.push_str(&format!(" [thread://{worker}]")); }
+            report_lines.push(line);
+        }
+        report_lines.push("Give the user one short recap of the outcome (at most 3 lines, with PR links), then anything that needs their decision. Do not repeat this report verbatim.".to_string());
         let stamp = now();
         let report_id = format!("synbot:report:{id}");
-        let text = format!("SynBot report\n\n{summary}");
+        let text = report_lines.join("\n");
         if send_turn(&from_thread, &text, "synbot", &report_id).is_ok() {
             let task_ids = json!(items.iter().map(|(item,_,_)| item.clone()).collect::<Vec<_>>());
             let _ = conn2.execute(
@@ -973,6 +1004,12 @@ fn clip160(text: &str) -> String {
     if trimmed.chars().count() > 160 {
         format!("{}…", trimmed.chars().take(159).collect::<String>())
     } else { trimmed.to_string() }
+}
+
+fn clip_chars(text: &str, max: usize) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= max { return trimmed.to_string() }
+    format!("{}…", trimmed.chars().take(max.saturating_sub(1)).collect::<String>().trim_end())
 }
 
 fn find_merge_red_flags(patch: &str, scope_paths: &[String]) -> Value {

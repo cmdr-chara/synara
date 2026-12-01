@@ -1563,6 +1563,8 @@ pub struct Native {
     bot_role_input: Entity<InputState>,
     bot_instructions_input: Entity<InputState>,
     bot_paths_input: Entity<InputState>,
+    bot_task_provider_input: Entity<InputState>,
+    bot_task_model_input: Entity<InputState>,
     inbox_items: Vec<Value>,
     inbox_errors: Vec<Value>,
     inbox_loading: bool,
@@ -3650,6 +3652,8 @@ impl Native {
             let bot_role_input = cx.new(|cx| InputState::new(window, cx).placeholder("Role, e.g. Frontend specialist"));
             let bot_instructions_input = cx.new(|cx| InputState::new(window, cx).placeholder("Instructions (optional)"));
             let bot_paths_input = cx.new(|cx| InputState::new(window, cx).placeholder("Scope paths, comma-separated (optional)"));
+            let bot_task_provider_input = cx.new(|cx| InputState::new(window, cx).placeholder("Task provider, optional (e.g. commandcode)"));
+            let bot_task_model_input = cx.new(|cx| InputState::new(window, cx).placeholder("Task model, optional (blank = chat engine)"));
             let file_search = cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder(crate::i18n::t("workspace:editor_searchFiles"))
@@ -3845,6 +3849,8 @@ impl Native {
                 bot_role_input,
                 bot_instructions_input,
                 bot_paths_input,
+                bot_task_provider_input,
+                bot_task_model_input,
                 inbox_items: Vec::new(),
                 inbox_errors: Vec::new(),
                 inbox_loading: false,

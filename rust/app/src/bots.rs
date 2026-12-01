@@ -877,6 +877,225 @@ pub(crate) fn spawn_settlement_loop() {
     });
 }
 
+
+fn scope_path_matches(path: &str, pattern: &str) -> bool {
+    let pattern = pattern.trim().trim_start_matches("./").trim_end_matches('/');
+    if pattern.is_empty() { return false; }
+    if !pattern.contains('*') {
+        return path == pattern || path.starts_with(&format!("{pattern}/"));
+    }
+    let mut re = String::from("^");
+    for ch in pattern.chars() {
+        match ch {
+            '*' => re.push_str(".*"),
+            '?' => re.push('.'),
+            '.' | '+' | '(' | ')' | '|' | '^' | '$' | '[' | ']' | '{' | '}' | '\\' => {
+                re.push('\\'); re.push(ch);
+            }
+            _ => re.push(ch),
+        }
+    }
+    re.push('$');
+    regex::Regex::new(&re).ok().is_some_and(|rx| rx.is_match(path))
+}
+
+fn clip160(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() > 160 {
+        format!("{}…", trimmed.chars().take(159).collect::<String>())
+    } else { trimmed.to_string() }
+}
+
+fn find_merge_red_flags(patch: &str, scope_paths: &[String]) -> Value {
+    let test_file = regex::Regex::new(r"(?i)(^|/)(__tests__|tests?|spec)/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py|rs)$|Tests?\.swift$|(^|/)test_[^/]+\.py$").unwrap();
+    let workflow_file = regex::Regex::new(r"(?i)^\.github/workflows/[^/]+\.ya?ml$").unwrap();
+    let skip_marker = regex::Regex::new("(?i)\\b(?:it|test|describe)\\.(?:skip|todo)\\s*\\(|\\bx(?:it|describe|test)\\s*\\(|@(?:Disabled|Ignore)\\b|#\\[ignore\\]|pytest\\.mark\\.skip|\\bt\\.Skip\\(|\\bXCTSkip\\b|\\.skip\\(\\s*[\\\"'`]").unwrap();
+    let assertion = regex::Regex::new(r"(?i)\b(?:expect|assert(?:[A-Z][A-Za-z]*)?|XCTAssert[A-Za-z]*|should)\s*[.(]").unwrap();
+    let failure_ignored = regex::Regex::new(r"(?i)\|\|\s*true\b|continue-on-error:\s*true").unwrap();
+    let test_step = regex::Regex::new(r"(?i)^\s*(?:-\s*)?run:\s*.*\b(test|vitest|jest|pytest|cargo test|go test|xcodebuild test|swift test|bun run test)\b").unwrap();
+    struct FileDiff { path:String, deleted:bool, added:Vec<String>, removed:Vec<String> }
+    let mut files: Vec<FileDiff> = Vec::new();
+    for line in patch.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            let parts: Vec<&str> = rest.split_whitespace().collect();
+            let path = parts.get(1).or_else(|| parts.first()).copied().unwrap_or("")
+                .trim_start_matches("b/").trim_start_matches("a/").to_string();
+            files.push(FileDiff{path,deleted:false,added:vec![],removed:vec![]});
+            continue;
+        }
+        let Some(file) = files.last_mut() else { continue };
+        if line.starts_with("deleted file mode") { file.deleted = true; }
+        else if line.starts_with("+++ ") || line.starts_with("--- ") {}
+        else if let Some(text) = line.strip_prefix('+') { file.added.push(text.to_string()); }
+        else if let Some(text) = line.strip_prefix('-') { file.removed.push(text.to_string()); }
+    }
+    let mut flags: Vec<Value> = Vec::new();
+    let mut push = |kind:&str,file:&str,detail:String,flags:&mut Vec<Value>| {
+        if flags.len() < 24 { flags.push(json!({"kind":kind,"file":file,"detail":detail})); }
+    };
+    for file in &files {
+        let is_test = test_file.is_match(&file.path);
+        if is_test && file.deleted {
+            push("test-removed",&file.path,"Test file deleted".into(),&mut flags);
+            continue;
+        }
+        for line in &file.added {
+            if skip_marker.is_match(line) { push("test-skipped",&file.path,clip160(line),&mut flags); }
+            if failure_ignored.is_match(line) { push("failure-ignored",&file.path,clip160(line),&mut flags); }
+        }
+        if is_test {
+            let removed = file.removed.iter().filter(|line| assertion.is_match(line)).count();
+            let added = file.added.iter().filter(|line| assertion.is_match(line)).count();
+            if removed > added {
+                push("assertion-removed",&file.path,format!("{} fewer assertion{}",removed-added,if removed-added==1 {""} else {"s"}),&mut flags);
+            }
+        }
+        if workflow_file.is_match(&file.path) {
+            let removed: Vec<&String> = file.removed.iter().filter(|line| test_step.is_match(line)).collect();
+            let added = file.added.iter().filter(|line| test_step.is_match(line)).count();
+            if removed.len() > added {
+                push("ci-step-removed",&file.path,clip160(removed.first().map(|v|v.as_str()).unwrap_or("")),&mut flags);
+            }
+        }
+    }
+    if !scope_paths.is_empty() {
+        let detail = clip160(&format!("Outside {}",scope_paths.join(", ")));
+        for file in &files {
+            if !file.path.is_empty() && !scope_paths.iter().any(|scope| scope_path_matches(&file.path,scope)) {
+                push("outside-scope",&file.path,detail.clone(),&mut flags);
+            }
+        }
+    }
+    json!(flags)
+}
+
+fn normalize_merge_check(item: &Value) -> Option<Value> {
+    let name = item.get("name").and_then(Value::as_str).or_else(|| item.get("context").and_then(Value::as_str))?;
+    let status = match item.get("state").and_then(Value::as_str) {
+        Some("SUCCESS") => "success",
+        Some("FAILURE") | Some("ERROR") => "failure",
+        Some(_) => "pending",
+        None => match item.get("status").and_then(Value::as_str) {
+            Some(state) if state != "COMPLETED" => "pending",
+            _ => match item.get("conclusion").and_then(Value::as_str) {
+                Some("SUCCESS") => "success",
+                Some("FAILURE") | Some("TIMED_OUT") | Some("ACTION_REQUIRED") | Some("STARTUP_FAILURE") => "failure",
+                Some("SKIPPED") => "skipped",
+                Some("CANCELLED") => "cancelled",
+                Some("NEUTRAL") | Some("STALE") => "neutral",
+                _ => "pending",
+            },
+        },
+    };
+    Some(json!({"name":name,"status":status,"url":item.get("detailsUrl").or_else(|| item.get("targetUrl")).cloned().unwrap_or(Value::Null)}))
+}
+
+fn merge_pr_reference(thread_id: &str) -> Result<(String,String,String,String), WsErr> {
+    let conn = conn()?;
+    let (project_id, worktree, associated, pr_raw): (String,Option<String>,Option<String>,Option<String>) = conn.query_row(
+        "SELECT project_id,worktree_path,associated_worktree_path,last_known_pr_json FROM projection_threads WHERE thread_id=?1 AND deleted_at IS NULL",
+        [thread_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
+    ).map_err(|_| err("Task was not found."))?;
+    let pr = pr_raw.and_then(|raw| serde_json::from_str::<Value>(&raw).ok()).unwrap_or(Value::Null);
+    let url = pr.pointer("/pullRequest/url").and_then(Value::as_str).or_else(|| pr.pointer("/url").and_then(Value::as_str)).unwrap_or("");
+    let number = pr.pointer("/pullRequest/number").and_then(Value::as_i64).or_else(|| pr.pointer("/number").and_then(Value::as_i64)).unwrap_or(0).to_string();
+    if url.is_empty() || number == "0" { return Err(err("This task has no pull request yet.")); }
+    let cwd = associated.filter(|v|!v.is_empty()).or(worktree.filter(|v|!v.is_empty())).unwrap_or_else(|| {
+        conn.query_row("SELECT workspace_root FROM projection_projects WHERE project_id=?1",[project_id.clone()],|r|r.get::<_,String>(0)).unwrap_or_else(|_| ".".into())
+    });
+    Ok((cwd,number,url.to_string(),project_id.clone()))
+}
+
+fn compute_merge_proof(thread_id: &str) -> Result<Value, WsErr> {
+    let conn = conn()?;
+    if !settings(&conn).get("mergeProofEnabled").and_then(Value::as_bool).unwrap_or(false) {
+        return Err(err("Turn on the merge proof in Settings → SynBot first."));
+    }
+    let (cwd,number,url,project_id) = merge_pr_reference(thread_id)?;
+    let fields = "number,title,url,baseRefName,headRefName,state,mergedAt,isDraft,mergeable,mergeStateStatus,additions,deletions,changedFiles,headRefOid,statusCheckRollup";
+    let detail = crate::github_inbox::gh_json(&[
+        "pr".into(),"view".into(),number.clone(),"--json".into(),fields.into()
+    ], &cwd).map_err(|e| err(format!("Could not read the pull request: {e}")))?;
+    let diff = crate::github_inbox::gh_run(&["pr".into(),"diff".into(),number.clone()], &cwd).ok();
+    let patch_complete = diff.as_ref().is_some_and(|out| out.code == 0);
+    let patch = diff.as_ref().filter(|out| out.code == 0).map(|out| out.stdout.clone()).unwrap_or_default();
+    let checks: Vec<Value> = detail.get("statusCheckRollup").and_then(Value::as_array).map(|arr| arr.iter().filter_map(normalize_merge_check).collect()).unwrap_or_default();
+    let failing: Vec<String> = checks.iter().filter(|c| matches!(c.get("status").and_then(Value::as_str),Some("failure"|"cancelled"))).filter_map(|c|c.get("name").and_then(Value::as_str).map(str::to_string)).collect();
+    let pending = checks.iter().any(|c| c.get("status").and_then(Value::as_str)==Some("pending"));
+    let checks_state = if checks.is_empty() {"none"} else if !failing.is_empty() {"failing"} else if pending {"pending"} else {"passing"};
+    let merge_state = detail.get("mergeStateStatus").and_then(Value::as_str).unwrap_or("").to_uppercase();
+    let mergeability = match detail.get("mergeable").and_then(Value::as_str) { Some("MERGEABLE")=>"mergeable",Some("CONFLICTING")=>"conflicting",_=>"unknown" };
+    let merged_at = detail.get("mergedAt").and_then(Value::as_str).unwrap_or("");
+    let state_raw = detail.get("state").and_then(Value::as_str).unwrap_or("");
+    let state = if !merged_at.is_empty() || state_raw=="MERGED" {"merged"} else if state_raw=="CLOSED" {"closed"} else {"open"};
+    let behind = merge_state == "BEHIND";
+    let conflicts = merge_state == "DIRTY" || mergeability == "conflicting";
+    let head_sha = detail.get("headRefOid").and_then(Value::as_str).unwrap_or("unknown").to_string();
+    let scope_paths: Vec<String> = conn.query_row("SELECT scope_json FROM bot_profiles WHERE project_id=(SELECT project_id FROM project_agent_work_items WHERE worker_thread_id=?1 LIMIT 1)",[thread_id],|r|r.get::<_,String>(0))
+        .ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|scope| scope.pointer("/paths").and_then(Value::as_array).map(|arr|arr.iter().filter_map(|v|v.as_str().map(str::to_string)).collect()))
+        .unwrap_or_default();
+    let ready = head_sha != "unknown" && patch_complete && state=="open" && !detail.get("isDraft").and_then(Value::as_bool).unwrap_or(false)
+        && checks_state=="passing" && !behind && !conflicts && merge_state!="BLOCKED" && merge_state!="DRAFT";
+    let proof = json!({
+        "threadId":thread_id,"prNumber":detail.get("number"),"prUrl":url,"headSha":head_sha,"baseBranch":detail.get("baseRefName"),
+        "state":state,"checks":checks_state,"failingChecks":failing,"behind":behind,"conflicts":conflicts,
+        "redFlags":find_merge_red_flags(&patch,&scope_paths),"additions":detail.get("additions"),"deletions":detail.get("deletions"),"changedFiles":detail.get("changedFiles"),
+        "ready":ready,"checkedAt":now(),"_cwd":cwd,"_number":number,"_mergeState":merge_state,"_projectId":project_id
+    });
+    Ok(proof)
+}
+
+fn public_merge_proof(proof: &Value) -> Value {
+    let mut out = proof.clone();
+    if let Some(obj) = out.as_object_mut() {
+        obj.remove("_cwd"); obj.remove("_number"); obj.remove("_mergeState"); obj.remove("_projectId");
+    }
+    out
+}
+
+fn merge_proof_rpc(payload: &Value) -> Result<Value, WsErr> {
+    let thread_id = payload.get("threadId").and_then(Value::as_str).unwrap_or("");
+    compute_merge_proof(thread_id).map(|proof| public_merge_proof(&proof))
+}
+
+fn merge_rpc(payload: &Value) -> Result<Value, WsErr> {
+    let thread_id = payload.get("threadId").and_then(Value::as_str).unwrap_or("");
+    let proof = compute_merge_proof(thread_id)?;
+    if !proof.get("ready").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok(json!({"outcome":"refused","message":"The proof is not green; Merge stays off.","proof":public_merge_proof(&proof)}));
+    }
+    let expected = payload.get("headSha").and_then(Value::as_str).unwrap_or("");
+    if !expected.is_empty() && expected != proof.get("headSha").and_then(Value::as_str).unwrap_or("") {
+        return Ok(json!({"outcome":"refused","message":"The pull request changed since you looked. Check the new proof.","proof":public_merge_proof(&proof)}));
+    }
+    let cwd = proof.get("_cwd").and_then(Value::as_str).unwrap_or("");
+    let number = proof.get("_number").and_then(Value::as_str).unwrap_or("");
+    let method = payload.get("method").and_then(Value::as_str).unwrap_or("squash");
+    let flag = match method { "merge"=>"--merge", "rebase"=>"--rebase", _=>"--squash" };
+    let result = crate::github_inbox::gh_run(&["pr".into(),"merge".into(),number.into(),flag.into()], cwd)
+        .map_err(|e| err(format!("GitHub refused the merge: {e}")))?;
+    if result.code != 0 {
+        return Err(err(format!("GitHub refused the merge: {}",crate::github_inbox::summarize_error(&result.stderr))));
+    }
+    let mut after = proof.clone();
+    after["state"] = json!("merged"); after["ready"] = json!(false);
+    Ok(json!({"outcome":"merged","proof":public_merge_proof(&after)}))
+}
+
+fn update_branch_rpc(payload: &Value) -> Result<Value, WsErr> {
+    let thread_id = payload.get("threadId").and_then(Value::as_str).unwrap_or("");
+    let before = compute_merge_proof(thread_id)?;
+    let cwd = before.get("_cwd").and_then(Value::as_str).unwrap_or("");
+    let number = before.get("_number").and_then(Value::as_str).unwrap_or("");
+    let result = crate::github_inbox::gh_run(&["pr".into(),"update-branch".into(),number.into()], cwd)
+        .map_err(|e| err(format!("GitHub could not update the branch: {e}")))?;
+    if result.code != 0 {
+        return Err(err(format!("GitHub could not update the branch: {}",crate::github_inbox::summarize_error(&result.stderr))));
+    }
+    compute_merge_proof(thread_id).map(|proof| public_merge_proof(&proof))
+}
+
 fn suggest(payload: &Value) -> Result<Value, WsErr> {
     let project_id = payload.get("projectId").and_then(Value::as_str).unwrap_or("");
     let conn = conn()?;
@@ -933,7 +1152,9 @@ pub(crate) fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
         "bots.stopAll" => stop_all(payload),
         "bots.suggest" => suggest(payload),
         "bots.cardAction" => Ok(json!({"cardId":payload.get("cardId").cloned().unwrap_or(Value::Null),"optionId":payload.get("optionId").cloned().unwrap_or(Value::Null),"createdBotIds":[]})),
-        "bots.mergeProof" | "bots.merge" | "bots.updateBranch" => Err(err("SynBot merge proof is not implemented in the native port yet.")),
+        "bots.mergeProof" => merge_proof_rpc(payload),
+        "bots.merge" => merge_rpc(payload),
+        "bots.updateBranch" => update_branch_rpc(payload),
         _ => Err(err("Unknown bots method")),
     }
 }
@@ -965,5 +1186,35 @@ pub(crate) fn tool_call(name: &str, args: &Value, caller_thread: Option<&str>, c
         "synara_bot_propose" => Ok(json!({"proposed":true,"note":"Bot proposal cards are not implemented natively yet; ask the user before creating the bot."})),
         "synara_bot_add_project" => add_project_to_caller_scope(args, thread).map_err(|e| e.0),
         _ => Err(format!("Unknown tool: {name}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_red_flags_detect_weakened_tests_and_scope() {
+        let patch = concat!(
+            "diff --git a/tests/foo.test.ts b/tests/foo.test.ts\n",
+            "--- a/tests/foo.test.ts\n",
+            "+++ b/tests/foo.test.ts\n",
+            "-expect(foo).toBe(true)\n",
+            "+it.skip('works', () => {})\n",
+            "diff --git a/src/outside.ts b/src/outside.ts\n",
+            "+export const x = 1\n",
+        );
+        let flags = find_merge_red_flags(patch, &["src/allowed".to_string()]);
+        let kinds: Vec<&str> = flags.as_array().unwrap().iter().filter_map(|f| f.get("kind").and_then(Value::as_str)).collect();
+        assert!(kinds.contains(&"test-skipped"));
+        assert!(kinds.contains(&"assertion-removed"));
+        assert!(kinds.contains(&"outside-scope"));
+    }
+
+    #[test]
+    fn scope_path_matching_supports_prefixes_and_globs() {
+        assert!(scope_path_matches("src/allowed/file.ts", "src/allowed"));
+        assert!(scope_path_matches("src/allowed/file.ts", "src/*/file.ts"));
+        assert!(!scope_path_matches("src/other/file.ts", "src/allowed"));
     }
 }

@@ -2174,75 +2174,66 @@ impl Native {
                             .collect::<Vec<_>>()
                     })
                     .unwrap_or_default();
-                settings_pane = settings_pane
-                    .child(
+                let mut agent_list = v_flex().w_full().gap_1();
+                if acp_rows.is_empty() {
+                    agent_list = agent_list.child(
+                        div()
+                            .px_3()
+                            .py(px(10.))
+                            .text_size(px(13.))
+                            .text_color(theme.muted_foreground)
+                            .child("No ACP agents configured."),
+                    );
+                }
+                for (_id, name, command) in &acp_rows {
+                    agent_list = agent_list.child(
                         crate::rtl::h_flex_dir()
                             .w_full()
                             .items_center()
-                            .justify_between()
-                            .child(section_label("External agents"))
+                            .gap_3()
+                            .px_3()
+                            .py(px(10.))
+                            .child(svg_icon(icons::S_PLUGIN).size(px(18.)).text_color(theme.foreground))
                             .child(
-                                Button::new("add-acp-agent")
-                                    .ghost()
-                                    .compact()
-                                    .h(px(28.))
-                                    .label("+ Add agent")
-                                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                                        this.acp_agent_form_open = !this.acp_agent_form_open;
-                                        cx.notify();
-                                    })),
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(name.clone()))
+                                    .child(div().text_xs().text_color(theme.muted_foreground).child(command.clone())),
                             ),
-                    )
-                    .child(card(
-                        v_flex()
-                            .w_full()
-                            .gap_1()
-                            .children(if acp_rows.is_empty() {
-                                vec![div()
-                                    .px_3()
-                                    .py(px(10.))
-                                    .text_size(px(13.))
-                                    .text_color(theme.muted_foreground)
-                                    .child("No ACP agents configured.")
-                                    .into_any_element()]
-                            } else {
-                                acp_rows
-                                    .iter()
-                                    .map(|(_id, name, command)| {
-                                        crate::rtl::h_flex_dir()
-                                            .w_full()
-                                            .items_center()
-                                            .gap_3()
-                                            .px_3()
-                                            .py(px(10.))
-                                            .child(
-                                                svg_icon(icons::S_PLUGIN)
-                                                    .size(px(18.))
-                                                    .text_color(theme.foreground),
-                                            )
-                                            .child(
-                                                v_flex()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(13.))
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .child(name.clone()),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(theme.muted_foreground)
-                                                            .child(command.clone()),
-                                                    ),
-                                            )
-                                            .into_any_element()
-                                    })
-                                    .collect::<Vec<_>>()
-                            })
-                            .into_any_element(),
-                    ));
+                    );
+                }
+                let add_agent = div()
+                    .id(ElementId::Name("add-acp-agent".into()))
+                    .h(px(28.))
+                    .px(px(9.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(theme.foreground.opacity(0.07))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .child("+ Add agent")
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.acp_agent_form_open = !this.acp_agent_form_open;
+                        cx.notify();
+                    }));
+                settings_pane = settings_pane.child(
+                    v_flex()
+                        .w_full()
+                        .gap(px(6.))
+                        .child(
+                            crate::rtl::h_flex_dir()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .child(section_label("External agents"))
+                                .child(add_agent),
+                        )
+                        .child(card(agent_list.into_any_element())),
+                );
                 if self.acp_agent_form_open {
                     settings_pane = settings_pane.child(card(
                         v_flex()
@@ -2261,20 +2252,30 @@ impl Native {
                                     .justify_end()
                                     .gap_2()
                                     .child(
-                                        Button::new("cancel-acp-agent")
-                                            .ghost()
-                                            .compact()
-                                            .label("Cancel")
+                                        div()
+                                            .id(ElementId::Name("cancel-acp-agent".into()))
+                                            .px_3()
+                                            .py_1p5()
+                                            .rounded(px(8.))
+                                            .cursor_pointer()
+                                            .text_size(px(13.))
+                                            .child("Cancel")
                                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                                 this.acp_agent_form_open = false;
                                                 cx.notify();
                                             })),
                                     )
                                     .child(
-                                        Button::new("save-acp-agent")
-                                            .primary()
-                                            .compact()
-                                            .label("Save")
+                                        div()
+                                            .id(ElementId::Name("save-acp-agent".into()))
+                                            .px_3()
+                                            .py_1p5()
+                                            .rounded(px(8.))
+                                            .bg(theme.accent)
+                                            .text_color(theme.accent_foreground)
+                                            .cursor_pointer()
+                                            .text_size(px(13.))
+                                            .child("Save")
                                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                                 this.save_acp_agent(cx);
                                             })),

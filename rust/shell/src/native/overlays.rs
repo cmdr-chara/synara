@@ -1988,6 +1988,9 @@ impl Native {
                                         break;
                                     }
                                 }
+                                if inst != prov {
+                                    n = format!("{n} · {inst}");
+                                }
                                 n
                             }),
                     )

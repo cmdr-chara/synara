@@ -2286,6 +2286,7 @@ impl Native {
         let instructions = self.bot_instructions_input.read(cx).value().trim().to_string();
         let mascot_shape = self.bot_mascot_shape.clone();
         let mascot_color = self.bot_mascot_color.clone();
+        let scope_paths: Vec<String> = self.bot_paths_input.read(cx).value().split(',').map(str::trim).filter(|path| !path.is_empty()).map(str::to_string).collect();
         if name.is_empty() || role.is_empty() {
             return;
         }
@@ -2318,7 +2319,7 @@ impl Native {
                             "role": role,
                             "instructions": instructions,
                             "mascot": {"shape":mascot_shape,"color":mascot_color},
-                            "scope": {"projects":"all","paths":[]},
+                            "scope": {"projects":"all","paths":scope_paths},
                             "modelSelection": {"provider":provider,"model":model,"options":{}},
                             "autonomy": autonomy,
                         }),
@@ -2410,6 +2411,7 @@ impl Native {
         let instructions = self.bot_instructions_input.read(cx).value().trim().to_string();
         let mascot_shape = self.bot_mascot_shape.clone();
         let mascot_color = self.bot_mascot_color.clone();
+        let scope_paths: Vec<String> = self.bot_paths_input.read(cx).value().split(',').map(str::trim).filter(|path| !path.is_empty()).map(str::to_string).collect();
         if role.is_empty() {
             return;
         }
@@ -2428,7 +2430,7 @@ impl Native {
                     let Some(c) = ensure_client(&cell) else { return Value::Null };
                     c.call(
                         "bots.update",
-                        json!({"id":id,"expectedRevision":revision,"role":role,"instructions":instructions,"autonomy":autonomy,"mascot":{"shape":mascot_shape,"color":mascot_color}}),
+                        json!({"id":id,"expectedRevision":revision,"role":role,"instructions":instructions,"autonomy":autonomy,"mascot":{"shape":mascot_shape,"color":mascot_color},"scope":{"projects":"all","paths":scope_paths}}),
                     )
                     .unwrap_or(Value::Null)
                 })

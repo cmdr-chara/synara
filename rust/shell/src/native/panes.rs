@@ -7466,6 +7466,7 @@ impl Native {
                 let autonomy = str_at(bot, "autonomy").to_string();
                 let mascot_shape = str_at(get(bot, "mascot"), "shape").to_string();
                 let mascot_color = str_at(get(bot, "mascot"), "color").to_string();
+                let scope_paths = arr(get(bot, "scope"), "paths").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
                 let status = str_at(bot, "status").to_string();
                 let kind = str_at(bot, "kind").to_string();
                 let selected = self
@@ -7543,6 +7544,7 @@ impl Native {
                                     this.bot_name_input.update(cx, |s, cx| s.set_value(name.clone(), w, cx));
                                     this.bot_role_input.update(cx, |s, cx| s.set_value(role.clone(), w, cx));
                                     this.bot_instructions_input.update(cx, |s, cx| s.set_value(instructions.clone(), w, cx));
+                                    this.bot_paths_input.update(cx, |s, cx| s.set_value(scope_paths.clone(), w, cx));
                                     cx.notify();
                                 }))
                                 .child(
@@ -7773,6 +7775,7 @@ impl Native {
                         this.bot_name_input.update(cx, |s, cx| s.set_value("", w, cx));
                         this.bot_role_input.update(cx, |s, cx| s.set_value("", w, cx));
                         this.bot_instructions_input.update(cx, |s, cx| s.set_value("", w, cx));
+                        this.bot_paths_input.update(cx, |s, cx| s.set_value("", w, cx));
                         cx.notify();
                     }))
                     .child(
@@ -7834,6 +7837,7 @@ impl Native {
                         .child(Input::new(&self.bot_name_input).appearance(false))
                         .child(Input::new(&self.bot_role_input).appearance(false))
                         .child(Input::new(&self.bot_instructions_input).appearance(false))
+                        .child(Input::new(&self.bot_paths_input).appearance(false))
                         .child(
                             crate::rtl::h_flex_dir()
                                 .items_center()

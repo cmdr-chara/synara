@@ -22,6 +22,8 @@ const STABILITY_PER_ACCESS_DAYS: f64 = 14.0;
 const PRUNE_WEIGHT_THRESHOLD: f64 = 0.1;
 const PRUNE_MIN_ACCESS_COUNT: i64 = 2;
 const PRUNE_GRACE_DAYS: f64 = 45.0;
+const RECEIPT_RETENTION_DAYS: i64 = 30;
+const RECEIPT_PRUNE_MAX_ITEMS: usize = 100;
 
 fn now_iso() -> String {
     crate::todo::iso_now_ms()
@@ -621,7 +623,7 @@ pub(crate) fn set_pinned(project_id: &str, memory_id: &str, pinned: bool) -> Res
 }
 
 pub(crate) fn prune_due(project_id: &str) -> Result<usize, WsErr> {
-    let conn = conn()?;
+    let mut conn = conn()?;
     let now = now_iso();
     let mut stmt = conn.prepare("SELECT id,type,peak_weight,access_count,pinned,last_accessed_at FROM mind_memories WHERE project_id=?1")
         .map_err(|e| err(e.to_string()))?;
@@ -648,19 +650,59 @@ pub(crate) fn prune_due(project_id: &str) -> Result<usize, WsErr> {
         .map(|(id, _)| id)
         .take(100)
         .collect::<Vec<_>>();
+    drop(stmt);
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| err(format!("mind prune transaction: {e}")))?;
     let mut removed = 0;
     for id in ids {
-        removed += conn
+        removed += tx
             .execute(
                 "DELETE FROM mind_memories WHERE id=?1 AND pinned=0",
                 params![id],
             )
             .unwrap_or(0);
-        let _ = journal(&conn, project_id, &id, "prune", "system", None, None);
+        let _ = journal(&tx, project_id, &id, "prune", "system", None, None);
     }
+
+    let cutoff = (chrono::Utc::now() - chrono::Duration::days(RECEIPT_RETENTION_DAYS))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let mut receipt_stmt = tx
+        .prepare(
+            "SELECT operation_id,result_json FROM mind_operation_receipts WHERE project_id=?1 AND created_at<?2 ORDER BY created_at ASC LIMIT ?3",
+        )
+        .map_err(|e| err(format!("read old mind receipts: {e}")))?;
+    let receipts = receipt_stmt
+        .query_map(params![project_id, cutoff, RECEIPT_PRUNE_MAX_ITEMS as i64], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|e| err(format!("read old mind receipts: {e}")))?
+        .filter_map(|row| row.ok())
+        .collect::<Vec<_>>();
+    drop(receipt_stmt);
+    for (operation_id, result_json) in receipts {
+        let Ok(result) = serde_json::from_str::<Value>(&result_json) else { continue };
+        let Some(memory_id) = result.get("memoryId").and_then(Value::as_str) else { continue };
+        let op = operation_id.split(':').next().unwrap_or("");
+        let proven: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM mind_journal WHERE project_id=?1 AND memory_id=?2 AND op=?3 LIMIT 1",
+                params![project_id, memory_id, op],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| err(format!("check receipt journal: {e}")))?;
+        if proven.is_some() {
+            tx.execute(
+                "DELETE FROM mind_operation_receipts WHERE project_id=?1 AND operation_id=?2",
+                params![project_id, operation_id],
+            )
+            .map_err(|e| err(format!("prune mind receipt: {e}")))?;
+        }
+    }
+    tx.commit().map_err(|e| err(format!("commit mind prune: {e}")))?;
     Ok(removed)
 }
-
 
 pub(crate) fn update(
     project_id: &str,

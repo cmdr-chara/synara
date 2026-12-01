@@ -704,22 +704,8 @@ fn create_bot_from_tool(args: &Value, caller_thread: &str) -> Result<Value, WsEr
     create_bot_record(&payload, "bot")
 }
 
-fn add_project_to_caller_scope(args: &Value, caller_thread: &str) -> Result<Value, WsErr> {
-    let project_id = args.get("projectId").and_then(Value::as_str).unwrap_or("").trim();
-    if project_id.is_empty() {
-        return Err(err("Missing required argument: projectId"));
-    }
-    let caller = caller_bot(caller_thread)?;
-    let bot_id = caller.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-    let conn = conn()?;
-    let exists: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM projection_projects WHERE project_id=?1 AND deleted_at IS NULL",
-        [project_id],
-        |r| r.get(0),
-    ).unwrap_or(0);
-    if exists == 0 {
-        return Err(err("Project was not found."));
-    }
+fn add_project_id_to_scope(conn: &Connection, bot_id: &str, project_id: &str) -> Result<Value, WsErr> {
+    let caller = load_bot(conn, bot_id)?;
     let mut scope = caller.get("scope").cloned().unwrap_or_else(|| json!({"projects":"all","paths":[]}));
     if scope.get("projects").and_then(Value::as_str) == Some("all") {
         return Ok(json!({"added":false,"alreadyInScope":true,"scope":scope}));
@@ -739,6 +725,108 @@ fn add_project_to_caller_scope(args: &Value, caller_thread: &str) -> Result<Valu
         params![bot_id, scope.to_string(), now()],
     ).map_err(|e| err(format!("update bot scope: {e}")))?;
     Ok(json!({"added":true,"scope":scope}))
+}
+
+fn project_for_workspace(conn: &Connection, workspace: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT project_id FROM projection_projects WHERE workspace_root=?1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1",
+        [workspace], |r| r.get(0),
+    ).ok()
+}
+
+fn register_project_path(workspace: &str) -> Result<(String, String), WsErr> {
+    let conn = conn()?;
+    if let Some(project_id) = project_for_workspace(&conn, workspace) {
+        return Ok(("exists".into(), project_id));
+    }
+    let project_id = uuid_v4();
+    let title = std::path::Path::new(workspace)
+        .file_name().and_then(|v| v.to_str()).filter(|v| !v.is_empty())
+        .unwrap_or(workspace).to_string();
+    crate::orchestration_engine::handle(
+        "orchestration.dispatchCommand",
+        &json!({
+            "type":"project.create",
+            "commandId": format!("synbot-add-project:{project_id}"),
+            "projectId": project_id,
+            "title": title,
+            "workspaceRoot": workspace,
+            "kind": "project",
+            "createdAt": now(),
+            "isPinned": false,
+        }),
+    )?;
+    Ok(("added".into(), project_id))
+}
+
+fn path_is_git_repo(path: &std::path::Path) -> bool {
+    std::process::Command::new("git")
+        .arg("-C").arg(path)
+        .args(["rev-parse","--is-inside-work-tree"])
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(false)
+}
+
+fn expand_project_path(raw: &str) -> Result<std::path::PathBuf, WsErr> {
+    let expanded = if let Some(rest) = raw.strip_prefix('~') {
+        let home = std::env::var("HOME").unwrap_or_default();
+        if home.is_empty() { return Err(err("Could not expand ~.")); }
+        format!("{home}{rest}")
+    } else { raw.to_string() };
+    let path = std::path::PathBuf::from(expanded);
+    if !path.is_absolute() {
+        return Err(err("Pass an absolute folder path (or one starting with ~)."));
+    }
+    if !path.is_dir() {
+        return Err(err(format!("Folder \"{}\" does not exist or is not a folder.", path.display())));
+    }
+    path.canonicalize().map_err(|e| err(format!("Could not resolve folder: {e}")))
+}
+
+fn add_project_to_caller_scope(args: &Value, caller_thread: &str) -> Result<Value, WsErr> {
+    let caller = caller_bot(caller_thread)?;
+    let bot_id = caller.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let conn = conn()?;
+    if let Some(path_raw) = args.get("path").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
+        let path = expand_project_path(path_raw)?;
+        let workspace = path.to_string_lossy().to_string();
+        if let Some(project_id) = project_for_workspace(&conn, &workspace) {
+            let scope = add_project_id_to_scope(&conn, &bot_id, &project_id)?;
+            return Ok(json!({"status":"exists","projectId":project_id,"scopeResult":scope}));
+        }
+        if !path_is_git_repo(&path) {
+            let digest = proposal_stable_id(&bot_id, &json!({"gitInit":workspace}));
+            let card_id = format!("synbot:card:git-init:{digest}");
+            let mut cards = proposal_cards(&conn);
+            cards.retain(|existing| existing.get("id").and_then(Value::as_str) != Some(card_id.as_str()));
+            cards.push(json!({
+                "id":card_id,"kind":"git-init","botId":bot_id,
+                "title":format!("{} is not a Git repository. Make it one and add it?", path.file_name().and_then(|v| v.to_str()).unwrap_or("This folder")),
+                "body":"Tasks run in worktrees, which need Git. The first commit is empty: no file is added.",
+                "options":[{"id":"init","label":"Make it a repository","tone":"primary"},{"id":"dismiss","label":"Not now","tone":"dismiss"}],
+                "projectPath":workspace,"createdAt":now(),
+            }));
+            save_proposal_cards(&conn, cards)?;
+            return Ok(json!({"status":"needs-git","cardId":card_id}));
+        }
+        let (status, project_id) = register_project_path(&workspace)?;
+        let scope = add_project_id_to_scope(&conn, &bot_id, &project_id)?;
+        return Ok(json!({"status":status,"projectId":project_id,"scopeResult":scope}));
+    }
+    let project_id = args.get("projectId").and_then(Value::as_str).unwrap_or("").trim();
+    if project_id.is_empty() {
+        return Err(err("Missing required argument: path"));
+    }
+    let exists: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM projection_projects WHERE project_id=?1 AND deleted_at IS NULL",
+        [project_id],
+        |r| r.get(0),
+    ).unwrap_or(0);
+    if exists == 0 {
+        return Err(err("Project was not found."));
+    }
+    add_project_id_to_scope(&conn, &bot_id, project_id)
 }
 
 fn cancel_delegation(payload: &Value) -> Result<Value, WsErr> {
@@ -1378,6 +1466,11 @@ fn update_branch_rpc(payload: &Value) -> Result<Value, WsErr> {
 
 fn card_action(payload: &Value) -> Result<Value, WsErr> {
     let option_id = payload.get("optionId").and_then(Value::as_str).unwrap_or("");
+    if let Some(card_id) = payload.get("cardId").and_then(Value::as_str).filter(|id| id.starts_with("synbot:card:git-init:")) {
+        if let Some(result) = answer_git_init_card(payload, card_id)? {
+            return Ok(result);
+        }
+    }
     if let Some(card_id) = payload.get("cardId").and_then(Value::as_str).filter(|id| id.starts_with("synbot:card:propose:") || id.starts_with("synbot:card:suggest:")) {
         if let Some(result) = answer_draft_card(payload, card_id)? {
             return Ok(result);
@@ -1470,6 +1563,45 @@ fn propose_tool(args: &Value, caller_thread: &str) -> Result<Value, WsErr> {
     cards = cards.into_iter().rev().take(20).collect::<Vec<_>>().into_iter().rev().collect();
     save_proposal_cards(&conn, cards)?;
     Ok(json!({"cardId":card_id,"proposed":true}))
+}
+
+fn answer_git_init_card(payload: &Value, card_id: &str) -> Result<Option<Value>, WsErr> {
+    let option_id = payload.get("optionId").and_then(Value::as_str).unwrap_or("");
+    let conn = conn()?;
+    let cards = proposal_cards(&conn);
+    let Some(position) = cards.iter().position(|card| card.get("id").and_then(Value::as_str)==Some(card_id)) else {
+        return Err(err("This card was already answered."));
+    };
+    let card = cards[position].clone();
+    let remove_card = |conn: &Connection| {
+        let mut remaining = proposal_cards(conn);
+        remaining.retain(|entry| entry.get("id").and_then(Value::as_str) != Some(card_id));
+        save_proposal_cards(conn, remaining)
+    };
+    if option_id == "dismiss" || option_id == "not-now" {
+        remove_card(&conn)?;
+        return Ok(Some(json!({"cardId":card_id,"optionId":option_id})));
+    }
+    if option_id != "init" {
+        return Err(err("Unknown SynBot card option."));
+    }
+    let workspace = card.get("projectPath").and_then(Value::as_str).unwrap_or("");
+    if workspace.is_empty() { return Err(err("This repository card is incomplete.")); }
+    crate::git_domain::handle("git.init", &json!({"cwd":workspace}))?;
+    let commit = std::process::Command::new("git")
+        .arg("-C").arg(workspace)
+        .args(["-c","commit.gpgsign=false","commit","--allow-empty","-m","Initial commit"])
+        .output()
+        .map_err(|e| err(format!("Could not make the first commit: {e}")))?;
+    if !commit.status.success() {
+        return Err(err(format!("Could not make the first commit: {}", String::from_utf8_lossy(&commit.stderr).trim())));
+    }
+    let (_status, project_id) = register_project_path(workspace)?;
+    if let Some(bot_id) = card.get("botId").and_then(Value::as_str) {
+        let _ = add_project_id_to_scope(&conn, bot_id, &project_id)?;
+    }
+    remove_card(&conn)?;
+    Ok(Some(json!({"cardId":card_id,"optionId":option_id,"status":"added","projectId":project_id})))
 }
 
 fn answer_draft_card(payload: &Value, card_id: &str) -> Result<Option<Value>, WsErr> {

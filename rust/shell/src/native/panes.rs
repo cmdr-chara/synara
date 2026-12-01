@@ -7469,6 +7469,8 @@ impl Native {
                 let scope_paths = arr(get(bot, "scope"), "paths").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
                 let task_provider = str_at(get(bot, "taskModelSelection"), "provider").to_string();
                 let task_model = str_at(get(bot, "taskModelSelection"), "model").to_string();
+                let pinned = bot.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+                let revision = bot.get("revision").and_then(Value::as_i64).unwrap_or(0);
                 let status = str_at(bot, "status").to_string();
                 let kind = str_at(bot, "kind").to_string();
                 let selected = self
@@ -7528,6 +7530,23 @@ impl Native {
                                         .text_size(px(11.))
                                         .text_color(theme.muted_foreground)
                                         .child(if role.is_empty() { status.clone() } else { role.clone() }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("pin-{bot_id}")))
+                                .cursor_pointer()
+                                .on_click(cx.listener({
+                                    let pin_bot_id = bot_id.clone();
+                                    move |this, _ev, _w, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_bot_pin(pin_bot_id.clone(), revision, !pinned, cx);
+                                    }
+                                }))
+                                .child(
+                                    svg_icon(if pinned { icons::PIN_FILL } else { icons::PIN })
+                                        .size(px(13.))
+                                        .text_color(if pinned { theme.accent } else { theme.muted_foreground }),
                                 ),
                         )
                         .child(

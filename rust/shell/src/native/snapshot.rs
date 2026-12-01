@@ -2475,6 +2475,27 @@ impl Native {
         .detach();
     }
 
+    pub(super) fn toggle_bot_pin(&mut self, id: String, revision: i64, pinned: bool, cx: &mut Context<Self>) {
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let updated = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(c) = ensure_client(&cell) else { return Value::Null };
+                    c.call("bots.update", json!({"id":id,"expectedRevision":revision,"pinned":pinned})).unwrap_or(Value::Null)
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                if updated.is_null() {
+                    this.bot_create_error = Some("Could not pin the bot.".to_string());
+                }
+                cx.notify();
+                this.fetch_bots(cx);
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn remove_bot(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.bot_editing_id.clone() else { return };
         let cell = self.client.clone();

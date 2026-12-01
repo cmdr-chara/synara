@@ -2160,6 +2160,74 @@ impl Native {
         .detach();
     }
 
+    pub(super) fn update_bot(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.bot_editing_id.clone() else { return };
+        let role = self.bot_role_input.read(cx).value().trim().to_string();
+        let instructions = self.bot_instructions_input.read(cx).value().trim().to_string();
+        if role.is_empty() {
+            return;
+        }
+        let existing = arr(&self.bots_snapshot, "bots")
+            .iter()
+            .find(|bot| str_at(bot, "id") == id)
+            .cloned()
+            .unwrap_or(Value::Null);
+        let revision = existing.get("revision").and_then(Value::as_i64).unwrap_or(0);
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let updated = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(c) = ensure_client(&cell) else { return Value::Null };
+                    c.call(
+                        "bots.update",
+                        json!({"id":id,"expectedRevision":revision,"role":role,"instructions":instructions}),
+                    )
+                    .unwrap_or(Value::Null)
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                if updated.is_null() {
+                    this.bot_create_error = Some("Could not update the bot.".to_string());
+                } else {
+                    this.bot_create_error = None;
+                    this.bot_create_open = false;
+                    this.bot_editing_id = None;
+                }
+                cx.notify();
+                this.fetch_bots(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn remove_bot(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.bot_editing_id.clone() else { return };
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let removed = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(c) = ensure_client(&cell) else { return Value::Null };
+                    c.call("bots.remove", json!({"id":id})).unwrap_or(Value::Null)
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                if removed.is_null() {
+                    this.bot_create_error = Some("Could not remove the bot.".to_string());
+                } else {
+                    this.bot_create_error = None;
+                    this.bot_create_open = false;
+                    this.bot_editing_id = None;
+                    this.bot_delete_confirm = false;
+                }
+                cx.notify();
+                this.fetch_bots(cx);
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn fetch_mind(&self, cx: &mut Context<Self>) {
         let cell = self.client.clone();
         let query = self.mind_query.trim().to_string();

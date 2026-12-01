@@ -7444,6 +7444,7 @@ impl Native {
                 let thread_id = str_at(bot, "threadId").to_string();
                 let name = str_at(bot, "name").to_string();
                 let role = str_at(bot, "role").to_string();
+                let instructions = str_at(bot, "instructions").to_string();
                 let status = str_at(bot, "status").to_string();
                 let kind = str_at(bot, "kind").to_string();
                 let selected = self
@@ -7489,7 +7490,7 @@ impl Native {
                                             div()
                                                 .text_size(px(13.))
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .child(name),
+                                                .child(name.clone()),
                                         )
                                         .child(
                                             div()
@@ -7502,7 +7503,28 @@ impl Native {
                                     div()
                                         .text_size(px(11.))
                                         .text_color(theme.muted_foreground)
-                                        .child(if role.is_empty() { status.clone() } else { role }),
+                                        .child(if role.is_empty() { status.clone() } else { role.clone() }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("edit-{bot_id}")))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _ev, w, cx| {
+                                    cx.stop_propagation();
+                                    this.bot_create_open = true;
+                                    this.bot_editing_id = Some(bot_id.clone());
+                                    this.bot_delete_confirm = false;
+                                    this.bot_create_error = None;
+                                    this.bot_name_input.update(cx, |s, cx| s.set_value(name.clone(), w, cx));
+                                    this.bot_role_input.update(cx, |s, cx| s.set_value(role.clone(), w, cx));
+                                    this.bot_instructions_input.update(cx, |s, cx| s.set_value(instructions.clone(), w, cx));
+                                    cx.notify();
+                                }))
+                                .child(
+                                    svg_icon(icons::PENCIL)
+                                        .size(px(13.))
+                                        .text_color(theme.muted_foreground),
                                 ),
                         ),
                 );
@@ -7549,8 +7571,14 @@ impl Native {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover(|d| d.bg(subtle))
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                    .on_click(cx.listener(|this, _ev, w, cx| {
                         this.bot_create_open = !this.bot_create_open;
+                        this.bot_editing_id = None;
+                        this.bot_delete_confirm = false;
+                        this.bot_create_error = None;
+                        this.bot_name_input.update(cx, |s, cx| s.set_value("", w, cx));
+                        this.bot_role_input.update(cx, |s, cx| s.set_value("", w, cx));
+                        this.bot_instructions_input.update(cx, |s, cx| s.set_value("", w, cx));
                         cx.notify();
                     }))
                     .child(
@@ -7579,7 +7607,7 @@ impl Native {
                             div()
                                 .text_size(px(11.))
                                 .text_color(theme.muted_foreground)
-                                .child("Create a specialist bot"),
+                                .child(if self.bot_editing_id.is_some() { "Edit bot" } else { "Create a specialist bot" }),
                         )
                         .child(Input::new(&self.bot_name_input).appearance(false))
                         .child(Input::new(&self.bot_role_input).appearance(false))
@@ -7596,6 +7624,27 @@ impl Native {
                             crate::rtl::h_flex_dir()
                                 .justify_end()
                                 .gap_2()
+                                .when(self.bot_editing_id.is_some(), |d| {
+                                    d.child(
+                                        div()
+                                            .id("delete-bot")
+                                            .px_2()
+                                            .py_1()
+                                            .rounded(px(6.))
+                                            .cursor_pointer()
+                                            .text_size(px(12.))
+                                            .text_color(rgba(0xc94a3aff))
+                                            .child(if self.bot_delete_confirm { "Confirm delete" } else { "Delete" })
+                                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                                if this.bot_delete_confirm {
+                                                    this.remove_bot(cx);
+                                                } else {
+                                                    this.bot_delete_confirm = true;
+                                                    cx.notify();
+                                                }
+                                            })),
+                                    )
+                                })
                                 .child(
                                     div()
                                         .id("cancel-new-bot")
@@ -7607,6 +7656,8 @@ impl Native {
                                         .child("Cancel")
                                         .on_click(cx.listener(|this, _ev, _w, cx| {
                                             this.bot_create_open = false;
+                                            this.bot_editing_id = None;
+                                            this.bot_delete_confirm = false;
                                             cx.notify();
                                         })),
                                 )
@@ -7620,9 +7671,13 @@ impl Native {
                                         .text_color(theme.accent_foreground)
                                         .cursor_pointer()
                                         .text_size(px(12.))
-                                        .child("Create")
+                                        .child(if self.bot_editing_id.is_some() { "Save" } else { "Create" })
                                         .on_click(cx.listener(|this, _ev, _w, cx| {
-                                            this.save_bot(cx);
+                                            if this.bot_editing_id.is_some() {
+                                                this.update_bot(cx);
+                                            } else {
+                                                this.save_bot(cx);
+                                            }
                                         })),
                                 ),
                         ),

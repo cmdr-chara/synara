@@ -2095,6 +2095,29 @@ impl Native {
         .detach();
     }
 
+    pub(super) fn stop_bot_task(&mut self, task_id: String, cx: &mut Context<Self>) {
+        let cell = self.client.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(c) = ensure_client(&cell) else { return Value::Null };
+                    c.call("bots.stopAll", json!({"taskId":task_id})).unwrap_or(Value::Null)
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                if result.is_null() {
+                    this.bot_create_error = Some("Could not stop the task.".to_string());
+                } else {
+                    this.bot_create_error = None;
+                }
+                cx.notify();
+                this.fetch_bots(cx);
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn update_bot_settings(&mut self, patch: Value, cx: &mut Context<Self>) {
         let cell = self.client.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

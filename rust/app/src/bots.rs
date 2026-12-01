@@ -796,17 +796,29 @@ fn snapshot() -> Result<Value, WsErr> {
     for bot in &bots {
         let bot_id = bot.get("id").and_then(Value::as_str).unwrap_or("");
         let mut stmt = conn.prepare(
-            "SELECT work_item_id,state,record_json,revision FROM project_agent_work_items WHERE project_id=?1 ORDER BY sequence DESC LIMIT 40",
+            "SELECT work_item_id,state,worker_thread_id,record_json,revision FROM project_agent_work_items WHERE project_id=?1 ORDER BY sequence DESC LIMIT 40",
         ).map_err(|e| err(e.to_string()))?;
         let rows = stmt.query_map([bot_id], |r| {
-            let record = r.get::<_, String>(2).ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok()).unwrap_or(json!({}));
-            Ok(json!({"botId":bot_id,"task":{
-                "id":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,
-                "title":record.get("title").and_then(Value::as_str).unwrap_or("Hub task"),
-                "record":record,"revision":r.get::<_,i64>(3)?,
-            }}))
+            let worker = r.get::<_, Option<String>>(2).ok().flatten().unwrap_or_default();
+            let record = r.get::<_, String>(3).ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok()).unwrap_or(json!({}));
+            Ok((worker, record, r.get::<_,String>(0)?, r.get::<_,String>(1)?, r.get::<_,i64>(4)?))
         }).map_err(|e| err(e.to_string()))?;
-        tasks.extend(rows.filter_map(|r| r.ok()));
+        for row in rows.filter_map(|r| r.ok()) {
+            let (worker, record, work_id, state, revision) = row;
+            let pr_url = if worker.is_empty() { None } else {
+                conn.query_row(
+                    "SELECT last_known_pr_json FROM projection_threads WHERE thread_id=?1",
+                    [worker.as_str()], |r| r.get::<_,Option<String>>(0),
+                ).ok().flatten().and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                    .and_then(|pr| pr.pointer("/pullRequest/url").and_then(Value::as_str).or_else(|| pr.pointer("/url").and_then(Value::as_str)).map(str::to_string))
+            };
+            tasks.push(json!({"botId":bot_id,"task":{
+                "id":work_id,"state":state,"workerThreadId":worker,"pullRequestUrl":pr_url,
+                "title":record.get("title").and_then(Value::as_str).unwrap_or("Hub task"),
+                "record":record,"revision":revision,
+            }}));
+        }
+        continue;
     }
     let mut cards: Vec<Value> = delegations.iter().filter(|d| d.get("state").and_then(Value::as_str)==Some("awaiting-start")).map(|d| {
         let bot_name = |id: &str| bots.iter().find(|bot| bot.get("id").and_then(Value::as_str)==Some(id)).and_then(|bot| bot.get("name").and_then(Value::as_str)).unwrap_or(id).to_string();

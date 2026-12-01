@@ -7873,6 +7873,81 @@ impl Native {
             .iter()
             .filter(|d| !matches!(str_at(d, "state"), "completed" | "failed" | "cancelled"))
             .count();
+        let bot_tasks = arr(&bots_snap, "tasks").to_vec();
+        let mut task_list = v_flex()
+            .mt(px(18.))
+            .w(px(540.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background);
+        for (index, entry) in bot_tasks.iter().take(8).enumerate() {
+            let task = get(entry, "task");
+            let title = str_at(task, "title").to_string();
+            let state = str_at(task, "state").to_string();
+            let task_id = str_at(task, "id").to_string();
+            let worker = str_at(task, "workerThreadId").to_string();
+            let bot_name = arr(&bots_snap, "bots")
+                .iter()
+                .find(|bot| str_at(bot, "id") == str_at(entry, "botId"))
+                .map(|bot| str_at(bot, "name").to_string())
+                .unwrap_or_else(|| "Bot".to_string());
+            let active = matches!(state.as_str(), "queued" | "idle" | "starting" | "running" | "working" | "waiting");
+            let mut actions = crate::rtl::h_flex_dir().items_center().gap_2();
+            if !worker.is_empty() {
+                let worker_open = worker.clone();
+                actions = actions.child(
+                    div()
+                        .id(SharedString::from(format!("open-bot-task-{index}")))
+                        .px_2()
+                        .py_1()
+                        .rounded(px(5.))
+                        .cursor_pointer()
+                        .text_size(px(11.))
+                        .text_color(theme.foreground)
+                        .hover(|d| d.bg(subtle))
+                        .child("Open")
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.open_thread(worker_open.clone(), cx);
+                        })),
+                );
+            }
+            if active && !task_id.is_empty() {
+                let stop_id = task_id.clone();
+                actions = actions.child(
+                    div()
+                        .id(SharedString::from(format!("stop-bot-task-{index}")))
+                        .px_2()
+                        .py_1()
+                        .rounded(px(5.))
+                        .cursor_pointer()
+                        .text_size(px(11.))
+                        .text_color(theme.muted_foreground)
+                        .hover(|d| d.bg(subtle))
+                        .child("Stop")
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.stop_bot_task(stop_id.clone(), cx);
+                        })),
+                );
+            }
+            task_list = task_list.child(
+                crate::rtl::h_flex_dir()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .items_center()
+                    .gap_3()
+                    .when(index > 0, |d| d.border_t_1().border_color(theme.border))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).truncate().child(title))
+                            .child(div().text_size(px(11.)).text_color(theme.muted_foreground).truncate().child(format!("{bot_name} · {state}"))),
+                    )
+                    .child(actions),
+            );
+        }
         let studio_pane = v_flex()
             .flex_1()
             .h_full()
@@ -7932,7 +8007,8 @@ impl Native {
                                 .child("Open SynBot"),
                         ),
                 )
-            });
+            })
+            .when(!bot_tasks.is_empty(), |d| d.child(task_list));
 
         // ---- terminal surface (upstream workspace mode: the Terminal surface
         // replaces transcript + composer; TerminalWorkspaceTabs switches surfaces) ----

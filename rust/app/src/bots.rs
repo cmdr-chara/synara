@@ -14,6 +14,20 @@ const MAX_BRIEF: usize = 8_000;
 const MAX_PER_TURN: i64 = 4;
 const MAX_DEPTH: i64 = 3;
 
+fn require_enabled() -> Result<(), WsErr> {
+    let flavor = crate::server_env::desktop_flavor();
+    if matches!(flavor, "beta" | "canary" | "development")
+        || std::env::var("SYNARA_SYNBOT").ok().as_deref() == Some("1")
+    {
+        Ok(())
+    } else {
+        Err(WsErr(
+            "SynBot requires an active Synara Alto (Pro) subscription.".into(),
+            Some("subscription_required"),
+        ))
+    }
+}
+
 fn conn() -> Result<Connection, WsErr> {
     let conn = open_state_rw()?;
     conn.execute_batch("PRAGMA busy_timeout = 5000;")
@@ -1656,6 +1670,7 @@ pub(crate) fn handles(tag: &str) -> bool {
 }
 
 pub(crate) fn handle(tag: &str, payload: &Value) -> Result<Value, WsErr> {
+    require_enabled()?;
     match tag {
         "bots.ensureMain" => ensure_main(payload),
         "bots.list" | "bots.subscribe" => Ok(json!({"bots": list_bots()?})),
@@ -1811,6 +1826,7 @@ pub(crate) fn caller_is_bot(thread_id: &str) -> bool {
 }
 
 pub(crate) fn tool_call(name: &str, args: &Value, caller_thread: Option<&str>, caller_turn: Option<&str>) -> Result<Value, String> {
+    require_enabled().map_err(|e| e.0)?;
     let thread = caller_thread.ok_or_else(|| "Only SynBot bot chats can use this tool.".to_string())?;
     caller_bot(thread).map_err(|e| e.0)?;
     match name {

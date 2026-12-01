@@ -82,7 +82,7 @@ fn hostname() -> Option<String> {
     if name.is_empty() { None } else { Some(name) }
 }
 
-fn desktop_flavor() -> &'static str {
+pub(crate) fn desktop_flavor() -> &'static str {
     match std::env::var("SYNARA_DESKTOP_BUNDLE_ID")
         .ok()
         .as_deref()

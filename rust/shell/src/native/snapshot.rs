@@ -2649,6 +2649,9 @@ fn economy_bot_model(provider: String, model: String) -> (String, String) {
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
                 if let Some(error) = updated.get("error").and_then(Value::as_str) {
+                    if error.contains("changed") {
+                        this.bot_edit_base_revision = None;
+                    }
                     this.bot_create_error = Some(error.to_string());
                 } else if updated.get("value").is_some_and(|value| !value.is_null()) {
                     this.bot_create_error = None;

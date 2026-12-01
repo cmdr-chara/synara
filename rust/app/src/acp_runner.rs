@@ -70,12 +70,123 @@ struct RunningTurn {
     stdin: Arc<Mutex<ChildStdin>>,
     session_id: String,
     cancelled: Arc<AtomicBool>,
+    interaction_mode: String,
 }
 
 static RUNNING: LazyLock<Mutex<HashMap<String, RunningTurn>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static TURN_USAGE: LazyLock<Mutex<HashMap<String, Value>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+static MID_TURN_PROMPTS: LazyLock<Mutex<HashMap<String, bool>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static DEVIN_PLAN_PATHS: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn devin_supports_mid_turn_prompts(initialize_result: &Value) -> bool {
+    initialize_result
+        .get("agentCapabilities")
+        .and_then(|capabilities| capabilities.get("_meta"))
+        .and_then(|meta| meta.get("cognition.ai/midTurnPrompts"))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+fn devin_plan_file_path_from_session_meta(session_setup: &Value) -> Option<String> {
+    let path = session_setup
+        .get("_meta")
+        .and_then(|meta| meta.get("cognition.ai/planFilePath"))
+        .and_then(Value::as_str)?
+        .trim();
+    let candidate = std::path::Path::new(path);
+    let name = candidate.file_name()?.to_str()?;
+    if candidate.is_absolute() && name.starts_with("plan-") && name.ends_with(".md") {
+        Some(path.to_string())
+    } else {
+        None
+    }
+}
+
+fn read_devin_plan_file(path: &str) -> Option<String> {
+    let file = std::fs::canonicalize(path).ok()?;
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from)?;
+    let plans = std::fs::canonicalize(home.join(".devin").join("plans")).ok()?;
+    if !file.starts_with(plans) {
+        return None;
+    }
+    let metadata = std::fs::metadata(&file).ok()?;
+    if !metadata.is_file() || metadata.len() > 512 * 1024 {
+        return None;
+    }
+    let text = std::fs::read_to_string(file).ok()?;
+    (!text.trim().is_empty()).then_some(text)
+}
+
+fn extract_proposed_plan_markdown(text: &str) -> Option<String> {
+    let start = text.find("<proposed_plan>")? + "<proposed_plan>".len();
+    let end = text[start..].find("</proposed_plan>")? + start;
+    let plan = text[start..end].trim();
+    (!plan.is_empty()).then_some(plan.to_string())
+}
+
+fn write_acp_line(stdin: &Arc<Mutex<ChildStdin>>, value: &Value) -> Result<(), WsErr> {
+    let mut stream = stdin.lock().map_err(|_| err("acp stdin lock"))?;
+    stream
+        .write_all(value.to_string().as_bytes())
+        .and_then(|_| stream.write_all(b"\n"))
+        .and_then(|_| stream.flush())
+        .map_err(|e| err(format!("acp write: {e}")))
+}
+
+/// Devin advertises `cognition.ai/midTurnPrompts` when a second session/prompt
+/// may continue the active turn. Write that prompt without waiting for its
+/// response: the original turn's streaming reader owns stdout and ignores the
+/// steering acknowledgement.
+pub fn steer_turn(thread_id: &str, text: &str) -> bool {
+    if text.trim().is_empty()
+        || MID_TURN_PROMPTS
+            .lock()
+            .ok()
+            .and_then(|map| map.get(thread_id).copied())
+            != Some(true)
+    {
+        return false;
+    }
+    let (stdin, session_id, interaction_mode) = match RUNNING.lock() {
+        Ok(map) => match map.get(thread_id) {
+            Some(rt) => (
+                rt.stdin.clone(),
+                rt.session_id.clone(),
+                rt.interaction_mode.clone(),
+            ),
+            None => return false,
+        },
+        Err(_) => return false,
+    };
+    let mode = if interaction_mode == "plan" {
+        "plan"
+    } else {
+        "agent"
+    };
+    let id = -(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(1)
+        .max(1));
+    write_acp_line(
+        &stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/prompt",
+            "params": {
+                "sessionId": session_id,
+                "prompt": [{"type":"text","text":text}],
+                "_meta": {"mode": mode},
+            }
+        }),
+    )
+    .is_ok()
+}
 
 /// Whether a Devin turn is currently live for the thread.
 pub fn drop_thread_resources(thread_id: &str) {
@@ -347,15 +458,18 @@ pub(crate) fn upsert_activity(
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .ok();
-    let next_seq = existing.as_ref().map(|(sequence, _)| *sequence).unwrap_or_else(|| {
-        conn.query_row(
-            "SELECT COALESCE(MAX(sequence), 0) + 1 FROM projection_thread_activities \
+    let next_seq = existing
+        .as_ref()
+        .map(|(sequence, _)| *sequence)
+        .unwrap_or_else(|| {
+            conn.query_row(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM projection_thread_activities \
              WHERE thread_id = ?1",
-            params![thread_id],
-            |r| r.get(0),
-        )
-        .unwrap_or(1)
-    });
+                params![thread_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(1)
+        });
     let created_at = existing
         .map(|(_, created)| created)
         .unwrap_or_else(|| now.clone());
@@ -439,7 +553,11 @@ pub(crate) fn upsert_reasoning_activity(
     detail: &str,
     status: &str,
 ) -> Result<(), WsErr> {
-    let cap = if status == "inProgress" { 4_000 } else { 24_000 };
+    let cap = if status == "inProgress" {
+        4_000
+    } else {
+        24_000
+    };
     upsert_activity(
         conn,
         &format!("reasoning-{thread_id}-{turn_id}-{item_id}"),
@@ -1180,11 +1298,6 @@ fn spawn_devin_cloud_acp() -> Result<(Child, Rpc), WsErr> {
         .ok_or_else(|| err("Devin Cloud does not support ACP stdio"))?;
     ensure_devin_cloud_cli_ready("devinCloud", &launch)?;
     let mut command = Command::new(&launch.binary);
-
-
-
-
-
 
     command
         .args(&launch.args)
@@ -3773,12 +3886,12 @@ fn run_turn(
         None => {
             ensure_devin_cloud_cli_ready(provider, &launch)?;
             let mut launch_wrapped = {
-        let mut b = launch.binary.clone();
-        let mut a = launch.args.clone();
-        let _ = crate::devcontainer::apply_to_launch(&cwd, &mut b, &mut a);
-        (b, a)
-    };
-    let mut command = Command::new(&launch_wrapped.0);
+                let mut b = launch.binary.clone();
+                let mut a = launch.args.clone();
+                let _ = crate::devcontainer::apply_to_launch(&cwd, &mut b, &mut a);
+                (b, a)
+            };
+            let mut command = Command::new(&launch_wrapped.0);
             command
                 .args(&launch_wrapped.1)
                 .current_dir(&cwd)
@@ -3829,6 +3942,15 @@ fn run_turn(
 
     let mut session_id_out = String::new();
     let mut prompt_response_usage = Value::Null;
+    let mut devin_plan_file_path: Option<String> = if reused_session_id.is_some() {
+        DEVIN_PLAN_PATHS
+            .lock()
+            .ok()
+            .and_then(|map| map.get(thread_id).cloned())
+    } else {
+        None
+    };
+    let mut plan_response_text = String::new();
     let result = (|| -> Result<String, WsErr> {
         let session_id = if let Some(sid) = reused_session_id.clone() {
             // The parked process already completed initialize/authenticate
@@ -3846,6 +3968,14 @@ fn run_turn(
                     "clientInfo": {"name": "synara", "version": "1.0.0"},
                 }),
             )?;
+            if devin_acp_provider(provider) {
+                if let Ok(mut map) = MID_TURN_PROMPTS.lock() {
+                    map.insert(
+                        thread_id.to_string(),
+                        devin_supports_mid_turn_prompts(&initialize_result),
+                    );
+                }
+            }
             let auth_methods = initialize_result
                 .get("authMethods")
                 .and_then(Value::as_array)
@@ -3878,7 +4008,7 @@ fn run_turn(
             // triggers one ACP `authenticate` round with the provider's
             // preferred method and a single retry, mirroring the upstream
             // runtime's authentication phase.
-            let try_setup = |rpc: &mut Rpc| -> Result<(String, Value), WsErr> {
+            let try_setup = |rpc: &mut Rpc| -> Result<(String, Value, Option<String>), WsErr> {
                 if let Some(sid) = stored_session.as_deref() {
                     match rpc.call(
                         "session/load",
@@ -3886,7 +4016,11 @@ fn run_turn(
                     ) {
                         Ok(res) => {
                             let mode_state = res.get("modes").cloned().unwrap_or(Value::Null);
-                            return Ok((sid.to_string(), mode_state));
+                            return Ok((
+                                sid.to_string(),
+                                mode_state,
+                                devin_plan_file_path_from_session_meta(&res),
+                            ));
                         }
                         Err(e) => {
                             if is_auth_required_error(&e) {
@@ -3902,7 +4036,11 @@ fn run_turn(
                                 .and_then(Value::as_str)
                                 .ok_or_else(|| err("session/new returned no sessionId"))?
                                 .to_string();
-                            return Ok((id, mode_state));
+                            return Ok((
+                                id,
+                                mode_state,
+                                devin_plan_file_path_from_session_meta(&res),
+                            ));
                         }
                     }
                 }
@@ -3916,9 +4054,9 @@ fn run_turn(
                     .and_then(Value::as_str)
                     .ok_or_else(|| err("session/new returned no sessionId"))?
                     .to_string();
-                Ok((id, mode_state))
+                Ok((id, mode_state, devin_plan_file_path_from_session_meta(&res)))
             };
-            let (session_id, mode_state) = match try_setup(&mut rpc) {
+            let (session_id, mode_state, setup_plan_path) = match try_setup(&mut rpc) {
                 Ok(ok) => ok,
                 Err(e) if is_auth_required_error(&e) && !auth_methods.is_empty() => {
                     let Some(method) = select_auth_method(provider, &auth_methods) else {
@@ -3929,6 +4067,15 @@ fn run_turn(
                 }
                 Err(e) => return Err(e),
             };
+
+            if devin_acp_provider(provider) {
+                devin_plan_file_path = setup_plan_path;
+                if let Some(path) = devin_plan_file_path.clone() {
+                    if let Ok(mut map) = DEVIN_PLAN_PATHS.lock() {
+                        map.insert(thread_id.to_string(), path);
+                    }
+                }
+            }
 
             // Upstream applyDevinSessionConfiguration: translate the thread's
             // runtime/interaction mode into an ACP session mode before the
@@ -4022,6 +4169,7 @@ fn run_turn(
                     stdin: stdin.clone(),
                     session_id: session_id.clone(),
                     cancelled: cancelled.clone(),
+                    interaction_mode: interaction_mode.clone(),
                 },
             );
         }
@@ -4092,6 +4240,9 @@ fn run_turn(
                         }
                         if let Some(t) = update.pointer("/content/text").and_then(Value::as_str) {
                             text_buf.push_str(t);
+                            if interaction_mode == "plan" && plan_response_text.len() < 512 * 1024 {
+                                plan_response_text.push_str(t);
+                            }
                         }
                     }
                     "agent_thought_chunk" => {
@@ -4300,6 +4451,49 @@ fn run_turn(
                 }
             },
         )?;
+        if devin_acp_provider(provider) && interaction_mode == "plan" {
+            let file_markdown = devin_plan_file_path
+                .as_deref()
+                .and_then(read_devin_plan_file);
+            let (markdown, plan_source) = match file_markdown {
+                Some(markdown) => (Some(markdown), "devin.planFile"),
+                None => (
+                    extract_proposed_plan_markdown(&plan_response_text),
+                    "devin.proposedPlanTag",
+                ),
+            };
+            if let Some(plan_markdown) = markdown {
+                let now = iso_now_ms();
+                let plan_id = uuid_v4();
+                let plan = json!({
+                    "id": plan_id,
+                    "turnId": turn_id,
+                    "planMarkdown": plan_markdown,
+                    "implementedAt": Value::Null,
+                    "implementationThreadId": Value::Null,
+                    "createdAt": now,
+                    "updatedAt": now,
+                });
+                if let Ok(c) = open_state_rw() {
+                    let _ = crate::orchestration_engine::upsert_proposed_plan_projection(
+                        thread_id, &plan,
+                    );
+                    let _ = append_activity(
+                        &c,
+                        thread_id,
+                        &turn_id,
+                        "info",
+                        "turn.proposed.completed",
+                        "Plan proposed",
+                        &json!({
+                            "planId": plan_id,
+                            "plan": plan,
+                            "source": plan_source,
+                        }),
+                    );
+                }
+            }
+        }
         if reasoning_open && !reasoning_buf.is_empty() {
             if let Ok(c) = open_state_rw() {
                 let item_id = format!("acp-reasoning-{reasoning_segment}");
@@ -4938,6 +5132,51 @@ mod tests {
     }
 
     #[test]
+    fn devin_mid_turn_capability_requires_exact_boolean_meta() {
+        assert!(devin_supports_mid_turn_prompts(&json!({
+            "agentCapabilities": {"_meta": {"cognition.ai/midTurnPrompts": true}}
+        })));
+        assert!(!devin_supports_mid_turn_prompts(&json!({
+            "agentCapabilities": {"_meta": {"cognition.ai/midTurnPrompts": "true"}}
+        })));
+        assert!(!devin_supports_mid_turn_prompts(
+            &json!({"agentCapabilities": {}})
+        ));
+    }
+
+    #[test]
+    fn devin_plan_meta_accepts_only_absolute_plan_markdown_paths() {
+        let valid =
+            json!({"_meta":{"cognition.ai/planFilePath":"/home/u/.devin/plans/plan-test.md"}});
+        assert_eq!(
+            devin_plan_file_path_from_session_meta(&valid).as_deref(),
+            Some("/home/u/.devin/plans/plan-test.md")
+        );
+        for path in [
+            "plan-test.md",
+            "/tmp/other.md",
+            "/home/u/.devin/plans/plan-test.txt",
+        ] {
+            let meta = json!({"_meta":{"cognition.ai/planFilePath":path}});
+            assert_eq!(
+                devin_plan_file_path_from_session_meta(&meta),
+                None,
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn proposed_plan_tag_extraction_trims_the_single_block() {
+        assert_eq!(
+            extract_proposed_plan_markdown(
+                "intro\n<proposed_plan>\n# Plan\nsteps\n</proposed_plan>\noutro"
+            ),
+            Some("# Plan\nsteps".to_string())
+        );
+        assert_eq!(extract_proposed_plan_markdown("# Plan without tags"), None);
+    }
+
     fn devin_model_selection_resolves_discovered_runtime_variants() {
         let script =
             std::env::temp_dir().join(format!("synara-devin-models-test-{}", std::process::id()));

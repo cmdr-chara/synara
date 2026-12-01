@@ -3160,6 +3160,7 @@ fn thread_turn_start(command: &Map<String, Value>) -> Result<Value, WsErr> {
             Some("pi") => crate::pi_runner::steer_turn(&thread_id, &text),
             Some("claudeAgent") => crate::claude_runner::steer_turn(&thread_id, &text),
             Some("opencode") => crate::opencode_runner::steer_turn(&thread_id, &text),
+            Some("devin") | Some("devinCloud") => crate::acp_runner::steer_turn(&thread_id, &text),
             _ => false,
         };
         if !delivered {

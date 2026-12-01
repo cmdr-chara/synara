@@ -1008,7 +1008,7 @@ fn stop_all(payload: &Value) -> Result<Value, WsErr> {
     Ok(json!({"interruptedThreadIds":interrupted,"cancelledTaskIds":cancelled_tasks,"cancelledDelegationIds":cancelled_delegations}))
 }
 
-fn snapshot() -> Result<Value, WsErr> {
+pub(crate) fn snapshot() -> Result<Value, WsErr> {
     let conn = conn()?;
     let bots = list_bots()?;
     let delegations = list_delegations(None)?;
@@ -1967,8 +1967,67 @@ fn remove_bot(payload: &Value) -> Result<Value, WsErr> {
     Ok(json!({"removed":true,"id":id}))
 }
 
-pub(crate) fn snapshot_event() -> Result<Value, WsErr> {
-    Ok(json!({"type":"snapshot","snapshot":snapshot()?}))
+fn stream_id(value: &Value) -> String {
+    value.get("id").and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn stream_task_key(value: &Value) -> String {
+    format!(
+        "{}:{}",
+        value.get("botId").and_then(Value::as_str).unwrap_or(""),
+        value.get("task").and_then(|task| task.get("id")).and_then(Value::as_str).unwrap_or("")
+    )
+}
+
+/// Diff two public snapshots into the upstream granular stream events. The
+/// relay currently polls SQLite, but clients only see the upstream event shape
+/// and can merge rows incrementally instead of replacing whole snapshots.
+pub(crate) fn diff_events(previous: &Value, next: &Value) -> Vec<Value> {
+    let mut events = Vec::new();
+    let old_bots = previous.get("bots").and_then(Value::as_array).cloned().unwrap_or_default();
+    let new_bots = next.get("bots").and_then(Value::as_array).cloned().unwrap_or_default();
+    for bot in &new_bots {
+        let id = stream_id(bot);
+        let changed = old_bots.iter().find(|old| stream_id(old) == id) != Some(bot);
+        if changed {
+            events.push(json!({"type":"bot-upserted","bot":bot}));
+        }
+    }
+    for bot in &old_bots {
+        let id = stream_id(bot);
+        if !id.is_empty() && !new_bots.iter().any(|new| stream_id(new) == id) {
+            events.push(json!({"type":"bot-removed","botId":id}));
+        }
+    }
+    if previous.get("settings") != next.get("settings") {
+        if let Some(settings) = next.get("settings") {
+            events.push(json!({"type":"settings-updated","settings":settings}));
+        }
+    }
+    let old_delegations = previous.get("delegations").and_then(Value::as_array).cloned().unwrap_or_default();
+    let new_delegations = next.get("delegations").and_then(Value::as_array).cloned().unwrap_or_default();
+    for delegation in &new_delegations {
+        let id = stream_id(delegation);
+        if old_delegations.iter().find(|old| stream_id(old) == id) != Some(delegation) {
+            events.push(json!({"type":"delegation-upserted","delegation":delegation}));
+        }
+    }
+    if previous.get("cards") != next.get("cards") {
+        events.push(json!({"type":"cards-updated","cards":next.get("cards").cloned().unwrap_or(json!([]))}));
+    }
+    let old_tasks = previous.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
+    let new_tasks = next.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
+    for entry in &new_tasks {
+        let key = stream_task_key(entry);
+        if old_tasks.iter().find(|old| stream_task_key(old) == key) != Some(entry) {
+            events.push(json!({
+                "type":"task-upserted",
+                "botId":entry.get("botId").cloned().unwrap_or(Value::Null),
+                "task":entry.get("task").cloned().unwrap_or(json!({})),
+            }));
+        }
+    }
+    events
 }
 
 pub(crate) fn handles(tag: &str) -> bool {
@@ -2227,4 +2286,24 @@ mod tests {
         assert!(scope_path_matches("src/allowed/file.ts", "src/*/file.ts"));
         assert!(!scope_path_matches("src/other/file.ts", "src/allowed"));
     }
+
+    #[test]
+    fn snapshot_diff_emits_granular_upstream_events() {
+        let before = json!({
+            "bots":[{"id":"bot-1","revision":1}],
+            "settings":{"recapMode":"request"},
+            "delegations":[{"id":"delegation-1","state":"working"}],
+            "tasks":[{"botId":"bot-1","task":{"id":"task-1","state":"queued"}}]
+        });
+        let after = json!({
+            "bots":[{"id":"bot-1","revision":2}],
+            "settings":{"recapMode":"task"},
+            "delegations":[{"id":"delegation-1","state":"completed"}],
+            "tasks":[{"botId":"bot-1","task":{"id":"task-1","state":"working"}}]
+        });
+        let events = diff_events(&before, &after);
+        let kinds: Vec<&str> = events.iter().filter_map(|event| event.get("type").and_then(Value::as_str)).collect();
+        assert_eq!(kinds, vec!["bot-upserted","settings-updated","delegation-upserted","task-upserted"]);
+    }
+
 }

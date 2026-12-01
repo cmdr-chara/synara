@@ -1604,21 +1604,24 @@ async fn intercept_todo(
         let tx = native_tx.clone();
         let rid = request_id.clone();
         let task = tokio::spawn(async move {
-            let mut last: Option<String> = None;
+            let mut last: Option<serde_json::Value> = None;
             loop {
-                match crate::bots::snapshot_event() {
-                    Ok(event) => {
-                        let enc = event.to_string();
-                        if last.as_deref() != Some(enc.as_str()) {
-                            last = Some(enc);
+                match crate::bots::snapshot() {
+                    Ok(snapshot) => {
+                        let events = match last.as_ref() {
+                            None => vec![serde_json::json!({"type":"snapshot","snapshot":snapshot.clone()})],
+                            Some(previous) => crate::bots::diff_events(previous, &snapshot),
+                        };
+                        if !events.is_empty() {
                             let chunk = serde_json::json!({
                                 "_tag": "Chunk", "requestId": rid,
-                                "values": [event],
+                                "values": events,
                             });
                             if tx.send(ClientMessage::Text(chunk.to_string().into())).is_err() {
                                 return;
                             }
                         }
+                        last = Some(snapshot);
                     }
                     Err(_) => {}
                 }

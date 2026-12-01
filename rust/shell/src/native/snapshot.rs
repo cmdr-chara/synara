@@ -92,6 +92,118 @@ fn persist_shell_snapshot_cache(snapshot: &Value) {
     });
 }
 
+fn upsert_stream_row(rows: &mut Vec<Value>, row: Value) {
+    let id = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    if let Some(existing) = rows.iter_mut().find(|existing| existing.get("id").and_then(Value::as_str) == Some(id.as_str())) {
+        *existing = row;
+    } else {
+        rows.insert(0, row);
+    }
+}
+
+fn sort_stream_bots(rows: &mut [Value]) {
+    rows.sort_by_key(|bot| {
+        (
+            !bot.get("pinned").and_then(Value::as_bool).unwrap_or(false),
+            bot.get("kind").and_then(Value::as_str) != Some("main"),
+            bot.get("createdAt").and_then(Value::as_str).unwrap_or("").to_string(),
+        )
+    });
+}
+
+fn rebuild_stream_cards(snapshot: &mut Value) {
+    let bots = snapshot.get("bots").and_then(Value::as_array).cloned().unwrap_or_default();
+    let delegations = snapshot.get("delegations").and_then(Value::as_array).cloned().unwrap_or_default();
+    let preserved = snapshot
+        .get("cards")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|card| card.get("kind").and_then(Value::as_str) != Some("delegation-start"))
+        .collect::<Vec<_>>();
+    let bot_name = |id: &str| {
+        bots.iter()
+            .find(|bot| bot.get("id").and_then(Value::as_str) == Some(id))
+            .and_then(|bot| bot.get("name").and_then(Value::as_str))
+            .unwrap_or(id)
+            .to_string()
+    };
+    let mut cards = Vec::new();
+    for delegation in delegations.iter().filter(|row| row.get("state").and_then(Value::as_str) == Some("awaiting-start")) {
+        let from_id = delegation.get("fromBotId").and_then(Value::as_str).unwrap_or("A bot");
+        let to_id = delegation.get("toBotId").and_then(Value::as_str).unwrap_or("bot");
+        let id = delegation.get("id").and_then(Value::as_str).unwrap_or("");
+        let brief = delegation.get("brief").and_then(Value::as_str).unwrap_or("").chars().take(300).collect::<String>();
+        cards.push(json!({
+            "id":format!("synbot:card:start:{id}"),
+            "kind":"delegation-start",
+            "botId":delegation.get("toBotId").cloned().unwrap_or(Value::Null),
+            "delegationId":delegation.get("id").cloned().unwrap_or(Value::Null),
+            "title":format!("{} asks {}: {}",bot_name(from_id),bot_name(to_id),brief),
+            "options":[{"id":"start","label":"Start","tone":"primary"},{"id":"not-now","label":"Not now","tone":"dismiss"}],
+            "createdAt":delegation.get("createdAt").cloned().unwrap_or(Value::Null),
+        }));
+    }
+    cards.extend(preserved);
+    if let Some(object) = snapshot.as_object_mut() {
+        object.insert("cards".to_string(), Value::Array(cards));
+    }
+}
+
+fn merge_bot_stream_event(snapshot: &mut Value, event: &Value) {
+    let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
+    match event_type {
+        "bot-upserted" => {
+            let Some(bot) = event.get("bot").cloned().filter(|value| value.is_object()) else { return };
+            if let Some(rows) = snapshot.get_mut("bots").and_then(Value::as_array_mut) {
+                upsert_stream_row(rows, bot);
+                sort_stream_bots(rows);
+            }
+        }
+        "bot-removed" => {
+            let id = event.get("botId").and_then(Value::as_str).unwrap_or("");
+            if let Some(rows) = snapshot.get_mut("bots").and_then(Value::as_array_mut) {
+                rows.retain(|bot| bot.get("id").and_then(Value::as_str) != Some(id));
+            }
+        }
+        "settings-updated" => {
+            if let (Some(object), Some(settings)) = (snapshot.as_object_mut(), event.get("settings")) {
+                object.insert("settings".to_string(), settings.clone());
+            }
+        }
+        "delegation-upserted" => {
+            let Some(delegation) = event.get("delegation").cloned().filter(|value| value.is_object()) else { return };
+            if let Some(rows) = snapshot.get_mut("delegations").and_then(Value::as_array_mut) {
+                upsert_stream_row(rows, delegation);
+            }
+        }
+        "cards-updated" => {
+            if let Some(object) = snapshot.as_object_mut() {
+                object.insert("cards".to_string(), event.get("cards").cloned().unwrap_or(json!([])));
+            }
+        }
+        "task-upserted" => {
+            let Some(task) = event.get("task").cloned().filter(|value| value.is_object()) else { return };
+            let entry = json!({"botId":event.get("botId").cloned().unwrap_or(Value::Null),"task":task});
+            let task_id = entry.get("task").and_then(|row| row.get("id")).and_then(Value::as_str).unwrap_or("").to_string();
+            let bot_id = entry.get("botId").and_then(Value::as_str).unwrap_or("").to_string();
+            if let Some(rows) = snapshot.get_mut("tasks").and_then(Value::as_array_mut) {
+                if let Some(existing) = rows.iter_mut().find(|row| {
+                    row.get("botId").and_then(Value::as_str) == Some(bot_id.as_str())
+                        && row.get("task").and_then(|task| task.get("id")).and_then(Value::as_str) == Some(task_id.as_str())
+                }) {
+                    *existing = entry;
+                } else {
+                    rows.insert(0, entry);
+                }
+            }
+        }
+        _ => {}
+    }
+    rebuild_stream_cards(snapshot);
+}
+
 impl Native {
     fn provider_cli_ready(&self, provider: &str) -> bool {
         self.provider_statuses.iter().any(|status| {
@@ -2076,11 +2188,18 @@ impl Native {
                     .detach();
                 while let Ok(values) = rx.recv().await {
                     for event in values {
-                        if str_at(&event, "type") != "snapshot" {
-                            continue;
-                        }
-                        let snapshot = get(&event, "snapshot").clone();
                         let _ = this.update(cx, |this: &mut Self, cx| {
+                            let event_type = str_at(&event, "type").to_string();
+                            let snapshot = if event_type == "snapshot" {
+                                get(&event, "snapshot").clone()
+                            } else {
+                                if this.bots_snapshot.is_null() {
+                                    return;
+                                }
+                                let mut current = this.bots_snapshot.clone();
+                                merge_bot_stream_event(&mut current, &event);
+                                current
+                            };
                             let first_snapshot = this.bots_snapshot.is_null();
                             let previous = this.bot_statuses.clone();
                             let mut next_statuses = std::collections::HashMap::new();

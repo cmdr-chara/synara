@@ -1109,6 +1109,15 @@ impl Native {
                     ufooter = ufooter.child(
                         div()
                             .id(ElementId::Name(format!("{iid}-{msg_id}").into()))
+                            .role(gpui::Role::Button)
+                            .aria_label(match iid {
+                                "umsg-copy" => "Copy message",
+                                "umsg-edit" => "Edit message",
+                                "umsg-revert" => "Revert to this message",
+                                "umsg-fork" => "Fork conversation",
+                                "umsg-pin" => "Pin message",
+                                _ => iid,
+                            })
                             .size(px(24.))
                             .flex()
                             .items_center()
@@ -1379,7 +1388,10 @@ impl Native {
                                                     div()
                                                         .text_size(px(13.))
                                                         .line_height(relative(1.625))
-                                                        .child(text),
+                                                        .child(gpui::text!(
+                                                            id = ElementId::Name(format!("user-text-{msg_id}").into()),
+                                                            text.clone()
+                                                        )),
                                                 )
                                             }))
                                             .child(ufooter.opacity(reveal)),
@@ -1420,6 +1432,15 @@ impl Native {
                     footer = footer.child(
                         div()
                             .id(ElementId::Name(format!("{iid}-{msg_id}").into()))
+                            .role(gpui::Role::Button)
+                            .aria_label(match iid {
+                                "msg-copy" => "Copy message",
+                                "msg-edit" => "Edit message",
+                                "msg-revert" => "Revert to this message",
+                                "msg-fork" => "Fork conversation",
+                                "msg-pin" => "Pin message",
+                                _ => iid,
+                            })
                             .size(px(22.))
                             .flex()
                             .items_center()

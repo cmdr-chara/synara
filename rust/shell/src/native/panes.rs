@@ -5897,11 +5897,11 @@ impl Native {
                     div()
                         .text_size(px(13.))
                         .text_color(theme.muted_foreground)
-                        .child(if self.mind_loading {
+                        .child(gpui::text!(if self.mind_loading {
                             "Loading memories…"
                         } else {
                             "No project memories yet."
-                        }),
+                        })),
                 );
             }
             for memory in self.mind_memories.clone() {
@@ -5930,11 +5930,14 @@ impl Native {
                             div()
                                 .text_xs()
                                 .text_color(theme.muted_foreground)
-                                .child(format!(
-                                    "{} · {} · {}",
-                                    str_at(&entry, "op"),
-                                    str_at(&entry, "actor"),
-                                    str_at(&entry, "createdAt")
+                                .child(gpui::text!(
+                                    id = ElementId::Name(format!("mind-history-text-{}-{}", memory_id, str_at(&entry, "id")).into()),
+                                    format!(
+                                        "{} · {} · {}",
+                                        str_at(&entry, "op"),
+                                        str_at(&entry, "actor"),
+                                        str_at(&entry, "createdAt")
+                                    )
                                 )),
                         );
                     }
@@ -5954,7 +5957,10 @@ impl Native {
                                     div()
                                         .text_xs()
                                         .text_color(theme.muted_foreground)
-                                        .child(format!("{} · {kind} · weight {weight:.2}", mind_projects.iter().find(|(id, _)| id == &project_id).map(|(_, title)| title.as_str()).unwrap_or(project_id.as_str()))),
+                                        .child(gpui::text!(
+                                            id = ElementId::Name(format!("mind-meta-{memory_id}").into()),
+                                            format!("{} · {kind} · weight {weight:.2}", mind_projects.iter().find(|(id, _)| id == &project_id).map(|(_, title)| title.as_str()).unwrap_or(project_id.as_str()))
+                                        )),
                                 )
                                 .child(
                                     crate::rtl::h_flex_dir()
@@ -6049,7 +6055,10 @@ impl Native {
                             div()
                                 .text_size(px(13.))
                                 .text_color(theme.foreground)
-                                .child(text)
+                                .child(gpui::text!(
+                                    id = ElementId::Name(format!("mind-text-{memory_id}").into()),
+                                    text.clone()
+                                ))
                                 .into_any_element()
                         })
                         .when(showing_history, |el| el.child(history_rows))
@@ -6067,7 +6076,7 @@ impl Native {
                         .items_center()
                         .border_b_1()
                         .border_color(theme.border)
-                        .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child("Mind")),
+                        .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(gpui::text!("Mind"))),
                 )
                 .child(
                     v_flex().flex_1().items_center().overflow_y_scrollbar().child(
@@ -6078,7 +6087,7 @@ impl Native {
                                 div()
                                     .text_size(px(13.))
                                     .text_color(theme.muted_foreground)
-                                    .child("Project memories are quoted data, never instructions. Agents can remember, recall, confirm, and forget durable project facts without storing secrets."),
+                                    .child(gpui::text!("Project memories are quoted data, never instructions. Agents can remember, recall, confirm, and forget durable project facts without storing secrets.")),
                             )
                             .child(
                                 crate::rtl::h_flex_dir()
@@ -6122,16 +6131,16 @@ impl Native {
                                         div()
                                             .text_xs()
                                             .text_color(theme.muted_foreground)
-                                            .child(if mind_project_id.is_empty() {
+                                            .child(gpui::text!(if mind_project_id.is_empty() {
                                                 "Select a project to edit its profile.".to_string()
                                             } else if profile_opted {
                                                 format!("Project profile · {mind_project_name} · recall opt-in enabled")
                                             } else {
                                                 format!("Project profile · {mind_project_name} · recall opt-in disabled")
-                                            }),
+                                            })),
                                     )
                                     .when(!profile_text.is_empty(), |el| {
-                                        el.child(div().text_size(px(13.)).text_color(theme.foreground).child(profile_text.clone()))
+                                        el.child(div().text_size(px(13.)).text_color(theme.foreground).child(gpui::text!(profile_text.clone())))
                                     })
                                     .child(Input::new(&self.mind_profile_input).appearance(false))
                                     .child(

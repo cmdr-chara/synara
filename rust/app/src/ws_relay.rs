@@ -861,6 +861,7 @@ async fn intercept_todo(
         && tag != "orchestration.subscribeShell"
         && tag != "orchestration.subscribeThread"
         && tag != "orchestration.subscribeDomainEvents"
+        && tag != "secretRequest.answer"
         && !crate::design_canvas_rpc::handles(tag)
         && !tag.starts_with("mind.")
         && !crate::orchestration_reads::handles(tag)

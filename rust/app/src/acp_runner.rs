@@ -3088,12 +3088,29 @@ fn tracing_error(thread_id: &str, e: &WsErr) {
     eprintln!("[acp] turn on {thread_id} failed: {}", e.0);
     if let Ok(conn) = open_state_rw() {
         let _ = set_session(&conn, thread_id, "error", Some(""), Some(&e.0), None);
+        let (provider_name, runtime_mode) = conn
+            .query_row(
+                "SELECT provider_name, runtime_mode FROM projection_thread_sessions WHERE thread_id = ?1",
+                params![thread_id],
+                |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?)),
+            )
+            .ok()
+            .map(|(provider, runtime)| {
+                (
+                    provider.unwrap_or_else(|| "acp".to_string()),
+                    runtime.unwrap_or_else(|| "full-access".to_string()),
+                )
+            })
+            .unwrap_or_else(|| ("acp".to_string(), "full-access".to_string()));
         let _ = session_set_event(
             &conn,
             thread_id,
             &json!({
                 "threadId": thread_id,
                 "status": "error",
+                "providerName": provider_name,
+                "activeTurnId": null,
+                "runtimeMode": runtime_mode,
                 "lastError": e.0,
                 "updatedAt": iso_now_ms(),
             }),

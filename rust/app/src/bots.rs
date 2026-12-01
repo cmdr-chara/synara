@@ -345,13 +345,13 @@ fn validate_scope_project_ids(conn: &Connection, scope: &Value) -> Result<(), Ws
         let id = item.as_str().unwrap_or("").trim();
         let exists: Option<i64> = conn
             .query_row(
-                "SELECT 1 FROM projection_projects WHERE project_id=?1 AND deleted_at IS NULL",
+                "SELECT 1 FROM projection_projects WHERE project_id=?1 AND deleted_at IS NULL AND COALESCE(kind,'project')='project'",
                 [id],
                 |row| row.get(0),
             )
             .ok();
         if exists.is_none() {
-            return Err(err("Bot scope includes a project that does not exist."));
+            return Err(err("Bot scope includes a project that does not exist or is not an ordinary project."));
         }
     }
     Ok(())

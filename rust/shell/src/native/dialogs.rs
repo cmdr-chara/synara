@@ -53,6 +53,9 @@ impl Native {
         self.bot_stop_all_confirm = false;
         self.bot_create_error = None;
         self.bot_autonomy_ask = false;
+        self.bot_scope_picker_open = false;
+        self.bot_task_picker_open = false;
+        self.bot_skills_picker_open = false;
         self.bot_mascot_shape = "circle".to_string();
         self.bot_mascot_color = "#ff6b0d".to_string();
         self.bot_name_input.update(cx, |s, cx| s.set_value("", window, cx));
@@ -62,6 +65,7 @@ impl Native {
         self.bot_projects_input.update(cx, |s, cx| s.set_value("", window, cx));
         self.bot_task_provider_input.update(cx, |s, cx| s.set_value("", window, cx));
         self.bot_task_model_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.bot_task_instance_id.clear();
         self.bot_skills_input.update(cx, |s, cx| s.set_value("", window, cx));
         cx.notify();
     }

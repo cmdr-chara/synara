@@ -7612,6 +7612,7 @@ impl Native {
                 let scope_projects = arr(get(bot, "scope"), "projects").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
                 let task_provider = str_at(get(bot, "taskModelSelection"), "provider").to_string();
                 let task_model = str_at(get(bot, "taskModelSelection"), "model").to_string();
+                let task_instance = str_at(get(bot, "taskModelSelection"), "instanceId").to_string();
                 let pinned_skills = arr(bot, "pinnedSkills").iter().filter_map(|skill| {
                     let name = str_at(skill, "name");
                     let path = str_at(skill, "path");
@@ -7713,6 +7714,9 @@ impl Native {
                                     this.bot_delete_confirm = false;
                                     this.bot_create_error = None;
                                     this.bot_autonomy_ask = autonomy == "ask";
+                                    this.bot_scope_picker_open = false;
+                                    this.bot_task_picker_open = false;
+                                    this.bot_skills_picker_open = false;
                                     this.bot_mascot_shape = mascot_shape.clone();
                                     this.bot_mascot_color = mascot_color.clone();
                                     this.bot_name_input.update(cx, |s, cx| s.set_value(name.clone(), w, cx));
@@ -7722,6 +7726,7 @@ impl Native {
                                     this.bot_projects_input.update(cx, |s, cx| s.set_value(scope_projects.clone(), w, cx));
                                     this.bot_task_provider_input.update(cx, |s, cx| s.set_value(task_provider.clone(), w, cx));
                                     this.bot_task_model_input.update(cx, |s, cx| s.set_value(task_model.clone(), w, cx));
+                                    this.bot_task_instance_id = task_instance.clone();
                                     this.bot_skills_input.update(cx, |s, cx| s.set_value(pinned_skills.clone(), w, cx));
                                     cx.notify();
                                 }))
@@ -7944,6 +7949,288 @@ impl Native {
             );
         }
 
+        let shell_snapshot = self.snapshot.clone().unwrap_or(Value::Null);
+        let selected_scope_projects: Vec<String> = self
+            .bot_projects_input
+            .read(cx)
+            .value()
+            .split(',')
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .collect();
+        let project_summary = if selected_scope_projects.is_empty() { "All projects".to_string() } else { format!("{} selected", selected_scope_projects.len()) };
+        let mut project_picker = v_flex()
+            .gap(px(4.))
+            .child(
+                crate::rtl::h_flex_dir()
+                    .id("toggle-bot-scope-projects")
+                    .px_2()
+                    .py_1()
+                    .items_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(subtle))
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.bot_scope_picker_open = !this.bot_scope_picker_open;
+                        cx.notify();
+                    }))
+                    .child(div().text_size(px(11.)).text_color(theme.muted_foreground).child("Scope projects"))
+                    .child(div().flex_1())
+                    .child(div().text_size(px(11.)).text_color(theme.foreground).child(project_summary))
+                    .child(div().pl_1().text_size(px(11.)).text_color(theme.muted_foreground).child(if self.bot_scope_picker_open { "⌃" } else { "⌄" })),
+            );
+        let all_projects_selected = selected_scope_projects.is_empty();
+        if self.bot_scope_picker_open {
+            project_picker = project_picker.child(
+            div()
+                .id("bot-scope-all-projects")
+                .px_2()
+                .py_1()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_size(px(11.))
+                .text_color(if all_projects_selected { theme.foreground } else { theme.muted_foreground })
+                .when(all_projects_selected, |d| d.bg(subtle))
+                .hover(|d| d.bg(subtle))
+                .child("All projects")
+                .on_click(cx.listener(|this, _ev, w, cx| {
+                    this.bot_projects_input.update(cx, |s, cx| s.set_value("", w, cx));
+                    cx.notify();
+                })),
+            );
+        }
+        let mut project_rows = crate::rtl::h_flex_dir().gap_1().flex_wrap();
+        let mut project_count = 0usize;
+        for project in arr(&shell_snapshot, "projects") {
+            if str_at(project, "kind") != "project" { continue }
+            let project_id = str_at(project, "id").to_string();
+            if project_id.is_empty() { continue }
+            let title = str_at(project, "title").to_string();
+            let selected = selected_scope_projects.iter().any(|id| id == &project_id);
+            let ids_for_click = selected_scope_projects.clone();
+            project_count += 1;
+            project_rows = project_rows.child(
+                div()
+                    .id(SharedString::from(format!("bot-scope-project-{project_count}")))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_size(px(11.))
+                    .text_color(if selected { theme.foreground } else { theme.muted_foreground })
+                    .when(selected, |d| d.bg(subtle))
+                    .hover(|d| d.bg(subtle))
+                    .child(if title.is_empty() { project_id.clone() } else { title })
+                    .on_click(cx.listener(move |this, _ev, w, cx| {
+                        let mut next = ids_for_click.clone();
+                        if let Some(index) = next.iter().position(|id| id == &project_id) {
+                            next.remove(index);
+                        } else {
+                            next.push(project_id.clone());
+                        }
+                        this.bot_projects_input.update(cx, |s, cx| s.set_value(next.join(", "), w, cx));
+                        cx.notify();
+                    })),
+            );
+        }
+        if self.bot_scope_picker_open && project_count > 0 {
+            project_picker = project_picker.child(project_rows);
+        }
+
+        let current_task_provider = self.bot_task_provider_input.read(cx).value().trim().to_string();
+        let current_task_model = self.bot_task_model_input.read(cx).value().trim().to_string();
+        let mut task_rows: Vec<(String, String, String, String)> = self
+            .model_catalog
+            .iter()
+            .map(|(slug, name, provider, instance)| (slug.clone(), name.clone(), provider.clone(), instance.clone()))
+            .collect();
+        if task_rows.is_empty() {
+            task_rows = vec![
+                ("gpt-6.2-sol".into(), "Sol 6.2".into(), "codex".into(), "codex".into()),
+                ("gpt-6-luna".into(), "6 Luna".into(), "codex".into(), "codex".into()),
+                ("claude-opus-5-5".into(), "Opus 5.5".into(), "claudeAgent".into(), "claudeAgent".into()),
+                ("claude-sonnet-5".into(), "Sonnet 5".into(), "claudeAgent".into(), "claudeAgent".into()),
+                ("swe-2-1".into(), "SWE 2.1".into(), "devin".into(), "devin".into()),
+                ("deepseek/deepseek-v4.1-flash".into(), "DeepSeek V4.1 Flash".into(), "commandcode".into(), "commandcode".into()),
+            ];
+        }
+        let mut task_providers: Vec<String> = Vec::new();
+        for (_, _, provider, _) in &task_rows {
+            if !task_providers.iter().any(|known| known == provider) {
+                task_providers.push(provider.clone());
+            }
+        }
+        let task_summary = if current_task_provider.is_empty() { "Same as bot chat".to_string() } else { format!("{current_task_provider}/{current_task_model}") };
+        let mut task_engine_picker = v_flex()
+            .gap(px(4.))
+            .child(
+                crate::rtl::h_flex_dir()
+                    .id("toggle-bot-task-engine")
+                    .px_2()
+                    .py_1()
+                    .items_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(subtle))
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.bot_task_picker_open = !this.bot_task_picker_open;
+                        cx.notify();
+                    }))
+                    .child(div().text_size(px(11.)).text_color(theme.muted_foreground).child("Task engine"))
+                    .child(div().flex_1())
+                    .child(div().text_size(px(11.)).text_color(theme.foreground).child(task_summary))
+                    .child(div().pl_1().text_size(px(11.)).text_color(theme.muted_foreground).child(if self.bot_task_picker_open { "⌃" } else { "⌄" })),
+            );
+        let chat_engine_selected = current_task_provider.is_empty() && current_task_model.is_empty();
+        if self.bot_task_picker_open {
+            task_engine_picker = task_engine_picker.child(
+            div()
+                .id("bot-task-engine-chat")
+                .px_2()
+                .py_1()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_size(px(11.))
+                .text_color(if chat_engine_selected { theme.foreground } else { theme.muted_foreground })
+                .when(chat_engine_selected, |d| d.bg(subtle))
+                .hover(|d| d.bg(subtle))
+                .child("Same as bot chat")
+                .on_click(cx.listener(|this, _ev, w, cx| {
+                    this.bot_task_provider_input.update(cx, |s, cx| s.set_value("", w, cx));
+                    this.bot_task_model_input.update(cx, |s, cx| s.set_value("", w, cx));
+                    cx.notify();
+                })),
+            );
+        let mut provider_row = crate::rtl::h_flex_dir().gap_1().flex_wrap();
+        for (provider_index, provider) in task_providers.iter().enumerate() {
+            let selected = current_task_provider == *provider;
+            let rows_for_provider = task_rows.clone();
+            let provider_click = provider.clone();
+            provider_row = provider_row.child(
+                div()
+                    .id(SharedString::from(format!("bot-task-provider-{provider_index}")))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_size(px(11.))
+                    .text_color(if selected { theme.foreground } else { theme.muted_foreground })
+                    .when(selected, |d| d.bg(subtle))
+                    .hover(|d| d.bg(subtle))
+                    .child(provider.clone())
+                    .on_click(cx.listener(move |this, _ev, w, cx| {
+                        let (first_model, first_instance) = rows_for_provider.iter().find(|(_, _, provider, _)| provider == &provider_click).map(|(slug, _, _, instance)| (slug.clone(), instance.clone())).unwrap_or_default();
+                        this.bot_task_provider_input.update(cx, |s, cx| s.set_value(provider_click.clone(), w, cx));
+                        this.bot_task_model_input.update(cx, |s, cx| s.set_value(first_model, w, cx));
+                        this.bot_task_instance_id = first_instance;
+                        cx.notify();
+                    })),
+            );
+        }
+        task_engine_picker = task_engine_picker.child(provider_row);
+        }
+        if self.bot_task_picker_open && !current_task_provider.is_empty() {
+            let mut model_row = crate::rtl::h_flex_dir().gap_1().flex_wrap();
+            let mut model_count = 0usize;
+            for (slug, name, provider, instance) in task_rows.iter().filter(|(_, _, provider, _)| provider == &current_task_provider) {
+                model_count += 1;
+                let selected = current_task_model == *slug;
+                let slug_click = slug.clone();
+                let provider_click = provider.clone();
+                let instance_click = instance.clone();
+                model_row = model_row.child(
+                    div()
+                        .id(SharedString::from(format!("bot-task-model-{model_count}")))
+                        .px_2()
+                        .py_1()
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .text_size(px(11.))
+                        .text_color(if selected { theme.foreground } else { theme.muted_foreground })
+                        .when(selected, |d| d.bg(subtle))
+                        .hover(|d| d.bg(subtle))
+                        .child(name.clone())
+                        .on_click(cx.listener(move |this, _ev, w, cx| {
+                            this.bot_task_provider_input.update(cx, |s, cx| s.set_value(provider_click.clone(), w, cx));
+                            this.bot_task_model_input.update(cx, |s, cx| s.set_value(slug_click.clone(), w, cx));
+                            this.bot_task_instance_id = instance_click.clone();
+                            cx.notify();
+                        })),
+                );
+            }
+            if model_count > 0 {
+                task_engine_picker = task_engine_picker.child(model_row);
+            }
+        }
+
+        let current_skill_text = self.bot_skills_input.read(cx).value();
+        let current_skill_entries: Vec<String> = current_skill_text
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_string)
+            .collect();
+        let skills_payload = get(&self.settings_data, "skills").clone();
+        let skills_summary = if current_skill_entries.is_empty() { "None".to_string() } else { format!("{} pinned", current_skill_entries.len()) };
+        let mut skills_picker = v_flex()
+            .gap(px(4.))
+            .child(
+                crate::rtl::h_flex_dir()
+                    .id("toggle-bot-pinned-skills")
+                    .px_2()
+                    .py_1()
+                    .items_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(subtle))
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.bot_skills_picker_open = !this.bot_skills_picker_open;
+                        cx.notify();
+                    }))
+                    .child(div().text_size(px(11.)).text_color(theme.muted_foreground).child("Pinned skills"))
+                    .child(div().flex_1())
+                    .child(div().text_size(px(11.)).text_color(theme.foreground).child(skills_summary))
+                    .child(div().pl_1().text_size(px(11.)).text_color(theme.muted_foreground).child(if self.bot_skills_picker_open { "⌃" } else { "⌄" })),
+            );
+        let mut skill_rows = crate::rtl::h_flex_dir().gap_1().flex_wrap();
+        let mut skill_count = 0usize;
+        for skill in arr(&skills_payload, "skills") {
+            let name = str_at(skill, "name").to_string();
+            let path = str_at(skill, "path").to_string();
+            if name.is_empty() || path.is_empty() { continue }
+            let entry = format!("{name}={path}");
+            let selected = current_skill_entries.iter().any(|item| item == &entry);
+            let entries_for_click = current_skill_entries.clone();
+            skill_count += 1;
+            skill_rows = skill_rows.child(
+                div()
+                    .id(SharedString::from(format!("bot-skill-{skill_count}")))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_size(px(11.))
+                    .text_color(if selected { theme.foreground } else { theme.muted_foreground })
+                    .when(selected, |d| d.bg(subtle))
+                    .hover(|d| d.bg(subtle))
+                    .child(name.clone())
+                    .on_click(cx.listener(move |this, _ev, w, cx| {
+                        let mut next = entries_for_click.clone();
+                        if let Some(index) = next.iter().position(|item| item == &entry) {
+                            next.remove(index);
+                        } else {
+                            next.push(entry.clone());
+                        }
+                        this.bot_skills_input.update(cx, |s, cx| s.set_value(next.join(", "), w, cx));
+                        cx.notify();
+                    })),
+            );
+        }
+        if self.bot_skills_picker_open && skill_count > 0 {
+            skills_picker = skills_picker.child(skill_rows);
+        }
+
         let studio_panel = v_flex()
             .flex_1()
             .h_full()
@@ -7991,6 +8278,9 @@ impl Native {
                         this.bot_delete_confirm = false;
                         this.bot_create_error = None;
                         this.bot_autonomy_ask = false;
+                        this.bot_scope_picker_open = false;
+                        this.bot_task_picker_open = false;
+                        this.bot_skills_picker_open = false;
                         this.bot_mascot_shape = "circle".to_string();
                         this.bot_mascot_color = "#ff6b0d".to_string();
                         this.bot_name_input.update(cx, |s, cx| s.set_value("", w, cx));
@@ -8000,6 +8290,7 @@ impl Native {
                         this.bot_projects_input.update(cx, |s, cx| s.set_value("", w, cx));
                         this.bot_task_provider_input.update(cx, |s, cx| s.set_value("", w, cx));
                         this.bot_task_model_input.update(cx, |s, cx| s.set_value("", w, cx));
+                        this.bot_task_instance_id.clear();
                         this.bot_skills_input.update(cx, |s, cx| s.set_value("", w, cx));
                         cx.notify();
                     }))
@@ -8065,10 +8356,9 @@ impl Native {
                         .child(Input::new(&self.bot_role_input).appearance(false))
                         .child(Input::new(&self.bot_instructions_input).appearance(false))
                         .child(Input::new(&self.bot_paths_input).appearance(false))
-                        .child(Input::new(&self.bot_projects_input).appearance(false))
-                        .child(Input::new(&self.bot_task_provider_input).appearance(false))
-                        .child(Input::new(&self.bot_task_model_input).appearance(false))
-                        .child(Input::new(&self.bot_skills_input).appearance(false))
+                        .child(project_picker)
+                        .child(task_engine_picker)
+                        .child(skills_picker)
                         .child(
                             crate::rtl::h_flex_dir()
                                 .items_center()

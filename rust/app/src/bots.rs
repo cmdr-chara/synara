@@ -715,10 +715,13 @@ fn snapshot() -> Result<Value, WsErr> {
         tasks.extend(rows.filter_map(|r| r.ok()));
     }
     let cards: Vec<Value> = delegations.iter().filter(|d| d.get("state").and_then(Value::as_str)==Some("awaiting-start")).map(|d| {
+        let bot_name = |id: &str| bots.iter().find(|bot| bot.get("id").and_then(Value::as_str)==Some(id)).and_then(|bot| bot.get("name").and_then(Value::as_str)).unwrap_or(id).to_string();
+        let from_id = d.get("fromBotId").and_then(Value::as_str).unwrap_or("A bot");
+        let to_id = d.get("toBotId").and_then(Value::as_str).unwrap_or("bot");
         json!({
             "id":format!("synbot:card:start:{}",d.get("id").and_then(Value::as_str).unwrap_or("")),
             "kind":"delegation-start","botId":d.get("toBotId"),"delegationId":d.get("id"),
-            "title":format!("{} asks {}: {}",d.get("fromBotId").and_then(Value::as_str).unwrap_or("A bot"),d.get("toBotId").and_then(Value::as_str).unwrap_or("bot"),d.get("brief").and_then(Value::as_str).unwrap_or("").chars().take(300).collect::<String>()),
+            "title":format!("{} asks {}: {}",bot_name(from_id),bot_name(to_id),d.get("brief").and_then(Value::as_str).unwrap_or("").chars().take(300).collect::<String>()),
             "options":[{"id":"start","label":"Start","tone":"primary"},{"id":"not-now","label":"Not now","tone":"dismiss"}],
             "createdAt":d.get("createdAt")
         })

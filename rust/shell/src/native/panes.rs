@@ -7530,6 +7530,64 @@ impl Native {
                 );
             }
         }
+        let mut card_list = v_flex().gap(px(6.));
+        for card in arr(&bots_snap, "cards") {
+            let card_id = str_at(card, "id").to_string();
+            let delegation_id = str_at(card, "delegationId").to_string();
+            let title = str_at(card, "title").to_string();
+            let start_card = card_id.clone();
+            let cancel_card = card_id.clone();
+            card_list = card_list.child(
+                v_flex()
+                    .mx_1()
+                    .px_2()
+                    .py_2()
+                    .gap_2()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(title),
+                    )
+                    .child(
+                        crate::rtl::h_flex_dir()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("synbot-card-not-{delegation_id}")))
+                                    .px_2()
+                                    .py_1()
+                                    .rounded(px(6.))
+                                    .cursor_pointer()
+                                    .text_size(px(12.))
+                                    .text_color(theme.muted_foreground)
+                                    .child("Not now")
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.bot_card_action(cancel_card.clone(), "not-now".to_string(), cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("synbot-card-start-{delegation_id}")))
+                                    .px_2()
+                                    .py_1()
+                                    .rounded(px(6.))
+                                    .bg(theme.accent)
+                                    .text_color(theme.accent_foreground)
+                                    .cursor_pointer()
+                                    .text_size(px(12.))
+                                    .child("Start")
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.bot_card_action(start_card.clone(), "start".to_string(), cx);
+                                    })),
+                            ),
+                    ),
+            );
+        }
         let studio_panel = v_flex()
             .flex_1()
             .h_full()
@@ -7683,6 +7741,7 @@ impl Native {
                         ),
                 )
             })
+            .when(!arr(&bots_snap, "cards").is_empty(), |d| d.child(card_list))
             .child(
                 div()
                     .mt(px(14.))

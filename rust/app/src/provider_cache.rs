@@ -2348,11 +2348,251 @@ fn refresh_external_mcp_pairing(payload: &Value) -> Result<Value, WsErr> {
     make_setup(&conn, &rec, &pairing_code, &pairing_expires_at)
 }
 
+
+fn command_output_with_timeout(
+    binary: &str,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Option<std::process::Output> {
+    let unique = format!(
+        "synara-devin-probe-{}-{}",
+        std::process::id(),
+        now_ms_i64()
+    );
+    let stdout_path = std::env::temp_dir().join(format!("{unique}.out"));
+    let stderr_path = std::env::temp_dir().join(format!("{unique}.err"));
+    let stdout = std::fs::File::create(&stdout_path).ok()?;
+    let stderr = std::fs::File::create(&stderr_path).ok()?;
+    let mut child = std::process::Command::new(binary)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr)
+        .spawn()
+        .ok()?;
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if started.elapsed() < timeout => {
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Err(_) => break None,
+        }
+    }?;
+    let stdout_bytes = std::fs::read(&stdout_path).unwrap_or_default();
+    let stderr_bytes = std::fs::read(&stderr_path).unwrap_or_default();
+    let _ = std::fs::remove_file(stdout_path);
+    let _ = std::fs::remove_file(stderr_path);
+    Some(std::process::Output {
+        status,
+        stdout: stdout_bytes,
+        stderr: stderr_bytes,
+    })
+}
+
+fn doctor_check_text(check: &Value) -> Option<String> {
+    let label = check.get("check").and_then(Value::as_str)?.trim();
+    let detail = check
+        .get("detail")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let code = check
+        .get("code")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if label.is_empty() {
+        return None;
+    }
+    let label = code.map_or_else(|| label.to_string(), |code| format!("{label} ({code})"));
+    Some(match detail {
+        Some(detail) => format!("{label}: {}", detail.chars().take(160).collect::<String>()),
+        None => label,
+    })
+}
+
+fn doctor_check_list(checks: &[&Value]) -> String {
+    let rendered: Vec<String> = checks.iter().take(3).filter_map(|v| doctor_check_text(v)).collect();
+    let remainder = checks.len().saturating_sub(3);
+    if remainder > 0 {
+        format!("{}; and {remainder} more", rendered.join("; "))
+    } else {
+        rendered.join("; ")
+    }
+}
+
+/// Best-effort interpretation of `devin doctor --json`: failures degrade the
+/// provider, warnings become a ready-state notice, malformed/unavailable
+/// output carries no health signal.
+fn devin_doctor_impact(stdout: &[u8]) -> Option<(&'static str, String)> {
+    if stdout.len() > 1024 * 1024 {
+        return None;
+    }
+    let report: Value = serde_json::from_slice(stdout).ok()?;
+    let ok = report.get("ok").and_then(Value::as_bool)?;
+    let checks = report.get("checks").and_then(Value::as_array)?;
+    let mut failing = Vec::new();
+    let mut warning = Vec::new();
+    for check in checks {
+        let status = check
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if status == "fail" {
+            failing.push(check);
+        } else if status != "pass" && status != "skip" {
+            warning.push(check);
+        }
+    }
+    if !failing.is_empty() {
+        let subject = if failing.len() == 1 {
+            "a failing environment check".to_string()
+        } else {
+            format!("{} failing environment checks", failing.len())
+        };
+        return Some((
+            "degraded",
+            format!(
+                "Devin doctor reports {subject}: {}.",
+                doctor_check_list(&failing)
+            ),
+        ));
+    }
+    if !warning.is_empty() {
+        let subject = if warning.len() == 1 {
+            "a warning".to_string()
+        } else {
+            format!("{} warnings", warning.len())
+        };
+        return Some((
+            "notice",
+            format!(
+                "Devin doctor reports {subject}: {}.",
+                doctor_check_list(&warning)
+            ),
+        ));
+    }
+    if !ok {
+        return Some((
+            "degraded",
+            "Devin doctor reports the environment is unhealthy without naming a failing check. Run `devin doctor` for the full report.".to_string(),
+        ));
+    }
+    Some(("none", String::new()))
+}
+
+fn probe_devin_doctor(binary: &str) -> Option<(&'static str, String)> {
+    let output = command_output_with_timeout(
+        binary,
+        &["doctor", "--json", "--process-model", "in-process"],
+        std::time::Duration::from_secs(10),
+    )?;
+    devin_doctor_impact(&output.stdout)
+}
+
+fn devin_version(binary: &str) -> Option<String> {
+    let output = command_output_with_timeout(binary, &["--version"], std::time::Duration::from_secs(5))?;
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    text.split_whitespace()
+        .find(|part| part.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .map(str::to_string)
+}
+
+fn devin_status_snapshot(provider: &str, binary: &str, enabled: bool) -> Value {
+    let installed = binary_on_path(binary);
+    let mut message_parts = Vec::new();
+    let mut status = if installed { "ready" } else { "error" };
+    let mut auth_status = "unknown";
+    let has_key = crate::acp_runner::devin_has_headless_credentials();
+    if installed {
+        if let Some((kind, message)) = probe_devin_doctor(binary) {
+            if kind == "degraded" {
+                status = "warning";
+                message_parts.push(message);
+            } else if kind == "notice" {
+                message_parts.push(message);
+            }
+        }
+        if has_key {
+            auth_status = "authenticated";
+        } else {
+            message_parts.push(
+                "Devin CLI is installed. Run `devin auth login` to authenticate locally, or set WINDSURF_API_KEY before starting a session.".to_string(),
+            );
+        }
+    } else {
+        message_parts.push(format!(
+            "Devin CLI (`{binary}`) is not installed or not on PATH."
+        ));
+    }
+    let mut snapshot = json!({
+        "provider": provider,
+        "instanceId": provider,
+        "driver": provider,
+        "displayName": if provider == "devinCloud" { "Devin Cloud" } else { "Devin" },
+        "enabled": enabled,
+        "installed": installed,
+        "status": status,
+        "available": installed && enabled,
+        "authStatus": auth_status,
+        "checkedAt": iso_now(),
+    });
+    if installed && has_key {
+        snapshot["authType"] = json!("apiKey");
+        snapshot["authLabel"] = json!("Devin API Key");
+    }
+    if let Some(version) = installed.then(|| devin_version(binary)).flatten() {
+        snapshot["version"] = json!(version);
+    }
+    if !message_parts.is_empty() {
+        snapshot["message"] = json!(message_parts.join(" "));
+    }
+    snapshot
+}
+
+fn refresh_devin_statuses(
+    dir: &std::path::Path,
+    settings: Option<&Value>,
+) -> Result<(), WsErr> {
+    std::fs::create_dir_all(dir).map_err(|e| err(format!("provider-status dir: {e}")))?;
+    for provider in ["devin", "devinCloud"] {
+        let binary = settings
+            .and_then(|value| value.pointer(&format!("/settings/providers/{provider}/binaryPath")))
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or("devin");
+        let enabled = settings
+            .and_then(|value| value.pointer(&format!("/settings/providers/{provider}/enabled")))
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let snapshot = devin_status_snapshot(provider, binary, enabled);
+        if let Ok(text) = serde_json::to_string_pretty(&snapshot) {
+            std::fs::write(dir.join(format!("{provider}.json")), text)
+                .map_err(|e| err(format!("write {provider} provider status: {e}")))?;
+        }
+    }
+    Ok(())
+}
+
 /// `server.refreshProviders`: re-probe each provider's configured binary and
 /// rewrite its provider-status snapshot in place, preserving fields only a
 /// live probe can know (auth, version advisory).
 fn refresh_providers() -> Result<Value, WsErr> {
     let dir = std::path::PathBuf::from(state_dir()).join("provider-status");
+    std::fs::create_dir_all(&dir).map_err(|e| err(format!("provider-status dir: {e}")))?;
     let Ok(rd) = std::fs::read_dir(&dir) else {
         return Ok(json!({"providers": []}));
     };
@@ -2423,6 +2663,7 @@ fn refresh_providers() -> Result<Value, WsErr> {
             let _ = std::fs::write(&path, t);
         }
     }
+    refresh_devin_statuses(&dir, settings.as_ref())?;
     Ok(json!({"providers": provider_statuses()}))
 }
 
@@ -2543,4 +2784,26 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn devin_doctor_impact_maps_failures() {
+        let report = br#"{"ok":false,"checks":[{"check":"Git","status":"fail","detail":"missing","code":"git"},{"check":"Node","status":"pass"}]}"#;
+        let (kind, message) = devin_doctor_impact(report).unwrap();
+        assert_eq!(kind, "degraded");
+        assert!(message.contains("Git (git): missing"));
+    }
+
+    #[test]
+    fn devin_doctor_impact_maps_unknown_status_to_notice() {
+        let report = br#"{"ok":true,"checks":[{"check":"Future","status":"new-status"}]}"#;
+        let (kind, message) = devin_doctor_impact(report).unwrap();
+        assert_eq!(kind, "notice");
+        assert!(message.contains("Future"));
+    }
 }

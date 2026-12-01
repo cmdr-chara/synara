@@ -793,6 +793,11 @@ fn validate_devin_api_server_url(raw: Option<String>) -> Result<Option<String>, 
     Ok(Some(url))
 }
 
+pub(crate) fn devin_has_headless_credentials() -> bool {
+    env_value(&["WINDSURF_API_KEY", "DEVIN_API_KEY", "windsurf_api_key"]).is_some()
+        || read_devin_stored_credentials().api_key.is_some()
+}
+
 fn devin_auth_payload(methods: &[Value]) -> Option<Value> {
     let ids: Vec<&str> = methods
         .iter()

@@ -1994,6 +1994,8 @@ async fn intercept_todo(
         crate::orchestration_engine::handle(tag, &payload)
             .map(Some)
             .map_err(error_json)
+    } else if tag.starts_with("mind.") {
+        crate::mind::handle_rpc(tag, &payload).map_err(error_json)
     } else if crate::design_canvas_rpc::handles(tag) {
         crate::design_canvas_rpc::handle(tag, &payload)
             .map(Some)

@@ -460,6 +460,168 @@ pub(crate) fn prune_due(project_id: &str) -> Result<usize, WsErr> {
     Ok(removed)
 }
 
+
+pub(crate) fn update(
+    project_id: &str,
+    memory_id: &str,
+    text: &str,
+    kind: Option<&str>,
+) -> Result<Value, WsErr> {
+    let text = validate_text(text)?;
+    if let Some(kind) = kind {
+        if !valid_type(kind) {
+            return Err(err("Memory type must be semantic, episodic, procedural, or decision."));
+        }
+    }
+    let conn = conn()?;
+    let _existing = get_memory(&conn, project_id, memory_id)?;
+    let hash = text_hash(&text);
+    let duplicate: Option<String> = conn
+        .query_row(
+            "SELECT id FROM mind_memories WHERE project_id=?1 AND text_hash=?2 AND id<>?3",
+            params![project_id, hash, memory_id],
+            |row| row.get(0),
+        )
+        .ok();
+    if duplicate.is_some() {
+        return Err(err("Another memory in this project already has that text."));
+    }
+    let now = now_iso();
+    conn.execute(
+        "UPDATE mind_memories SET text=?1,text_hash=?2,type=COALESCE(?3,type),last_accessed_at=?4 WHERE project_id=?5 AND id=?6",
+        params![text, hash, kind, now, project_id, memory_id],
+    )
+    .map_err(|e| err(format!("update memory: {e}")))?;
+    get_memory(&conn, project_id, memory_id)
+}
+
+pub(crate) fn history(project_id: &str, memory_id: &str) -> Result<Value, WsErr> {
+    let conn = conn()?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT memory_id,project_id,op,actor,thread_id,turn_id,created_at FROM mind_journal \
+             WHERE project_id=?1 AND memory_id=?2 ORDER BY id DESC LIMIT 100",
+        )
+        .map_err(|e| err(e.to_string()))?;
+    let entries = stmt
+        .query_map(params![project_id, memory_id], |row| {
+            Ok(json!({
+                "memoryId": row.get::<_, String>(0)?,
+                "projectId": row.get::<_, String>(1)?,
+                "op": row.get::<_, String>(2)?,
+                "actor": row.get::<_, String>(3)?,
+                "threadId": row.get::<_, Option<String>>(4)?,
+                "turnId": row.get::<_, Option<String>>(5)?,
+                "createdAt": row.get::<_, String>(6)?,
+            }))
+        })
+        .map_err(|e| err(e.to_string()))?
+        .filter_map(|row| row.ok())
+        .collect::<Vec<_>>();
+    Ok(json!({"entries": entries}))
+}
+
+pub(crate) fn profile_get(project_id: &str) -> Result<Value, WsErr> {
+    let conn = conn()?;
+    let row = conn
+        .query_row(
+            "SELECT text,opted_in,updated_at FROM mind_profiles WHERE project_id=?1",
+            params![project_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?)),
+        )
+        .ok();
+    Ok(match row {
+        Some((text, opted_in, updated_at)) => json!({
+            "projectId": project_id,
+            "text": text,
+            "optedIn": opted_in != 0,
+            "updatedAt": updated_at,
+        }),
+        None => Value::Null,
+    })
+}
+
+pub(crate) fn profile_set(project_id: &str, text: &str, opted_in: bool) -> Result<Value, WsErr> {
+    let trimmed = text.trim();
+    if trimmed.chars().count() > TEXT_MAX_CHARS || (opted_in && trimmed.is_empty()) {
+        return Err(err(format!(
+            "Profile text must be 1–{TEXT_MAX_CHARS} characters when opted in."
+        )));
+    }
+    if is_secret(trimmed) {
+        return Err(err("Profile text looks like a credential or secret."));
+    }
+    let conn = conn()?;
+    conn.execute(
+        "INSERT INTO mind_profiles (project_id,text,opted_in,updated_at) VALUES (?1,?2,?3,?4) \
+         ON CONFLICT(project_id) DO UPDATE SET text=excluded.text,opted_in=excluded.opted_in,updated_at=excluded.updated_at",
+        params![project_id, trimmed, if opted_in {1} else {0}, now_iso()],
+    )
+    .map_err(|e| err(format!("save mind profile: {e}")))?;
+    profile_get(project_id)
+}
+
+pub(crate) fn handle_rpc(tag: &str, payload: &Value) -> Result<Option<Value>, WsErr> {
+    let str_arg = |key: &str| payload.get(key).and_then(Value::as_str).unwrap_or("");
+    let require_project = || {
+        let project = str_arg("projectId");
+        if project.is_empty() { Err(err("Missing required argument: projectId")) } else { Ok(project.to_string()) }
+    };
+    match tag {
+        "mind.list" => {
+            let project = str_arg("projectId");
+            let result = list(
+                if project.is_empty() { None } else { Some(project) },
+                None,
+                payload.get("limit").and_then(Value::as_u64).unwrap_or(200) as usize,
+            )?;
+            let count = if project.is_empty() {
+                result.get("total").cloned().unwrap_or(json!(0))
+            } else {
+                let conn = conn()?;
+                json!(conn.query_row("SELECT COUNT(*) FROM mind_memories WHERE project_id=?1", params![project], |r| r.get::<_, i64>(0)).unwrap_or(0))
+            };
+            let mut out = result;
+            out["count"] = count;
+            out["cap"] = json!(PROJECT_CAP);
+            Ok(Some(out))
+        }
+        "mind.search" => {
+            let project = str_arg("projectId");
+            let mut out = list(
+                if project.is_empty() { None } else { Some(project) },
+                Some(str_arg("query")),
+                payload.get("limit").and_then(Value::as_u64).unwrap_or(200) as usize,
+            )?;
+            let count = out.get("total").cloned().unwrap_or(json!(0));
+            out["count"] = count;
+            out["cap"] = json!(PROJECT_CAP);
+            Ok(Some(out))
+        }
+        "mind.forget" => Ok(Some(forget(&require_project()?, str_arg("memoryId"), "user", None, None)?)),
+        "mind.affirm" => Ok(Some(confirm(&require_project()?, str_arg("memoryId"), "user", None, None)?)),
+        "mind.setPinned" => Ok(Some(set_pinned(
+            &require_project()?,
+            str_arg("memoryId"),
+            payload.get("pinned").and_then(Value::as_bool).unwrap_or(false),
+        )?)),
+        "mind.update" => Ok(Some(update(
+            &require_project()?,
+            str_arg("memoryId"),
+            str_arg("text"),
+            payload.get("type").and_then(Value::as_str),
+        )?)),
+        "mind.history" => Ok(Some(history(&require_project()?, str_arg("memoryId"))?)),
+        "mind.profileGet" => Ok(Some(profile_get(&require_project()?)?)),
+        "mind.profileSet" => Ok(Some(profile_set(
+            &require_project()?,
+            str_arg("text"),
+            payload.get("optedIn").and_then(Value::as_bool).unwrap_or(false),
+        )?)),
+        _ => Ok(None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

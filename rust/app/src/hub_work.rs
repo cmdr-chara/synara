@@ -459,6 +459,75 @@ pub(crate) fn reconcile_queue_reasons(project_id: &str) -> Result<(), crate::tod
     Ok(())
 }
 
+/// Reconcile worker threads back into durable hub work state. The upstream
+/// lifecycle also uses managed-worker metadata and queued-turn receipts; this
+/// native port derives the terminal state from the worker's projected turn and
+/// pending interaction rows, which is enough for restart-safe settlement.
+pub(crate) fn reconcile_worker_states(project_id: &str) -> Result<(), crate::todo::WsErr> {
+    let conn = state_conn()?;
+    conn.execute_batch("PRAGMA busy_timeout = 5000;")
+        .map_err(|e| err(e.to_string()))?;
+    let rows: Vec<(String,String,Option<String>,String,i64)> = conn
+        .prepare(
+            "SELECT work_item_id,state,worker_thread_id,record_json,revision FROM project_agent_work_items \
+             WHERE project_id=?1 AND worker_thread_id IS NOT NULL AND state IN ('starting','running','working','waiting')",
+        )
+        .map_err(|e| err(e.to_string()))?
+        .query_map([project_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))
+        .map_err(|e| err(e.to_string()))?
+        .filter_map(|r| r.ok())
+        .collect();
+    for (id,state,worker,raw,revision) in rows {
+        let Some(worker) = worker.filter(|v| !v.is_empty()) else { continue };
+        let latest: Option<(String,Option<String>,Option<String>)> = conn.query_row(
+            "SELECT state,turn_id,assistant_message_id FROM projection_turns WHERE thread_id=?1 ORDER BY row_id DESC LIMIT 1",
+            [&worker], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+        ).ok();
+        let Some((turn_state,turn_id,assistant_message)) = latest else { continue };
+        let waiting: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM projection_pending_interactions WHERE thread_id=?1 AND status='pending'",
+            [&worker], |r| r.get(0),
+        ).unwrap_or(0);
+        let (next_state,slot_held) = if matches!(turn_state.as_str(), "pending" | "running") {
+            ("working", true)
+        } else if waiting > 0 {
+            ("waiting", true)
+        } else if matches!(turn_state.as_str(), "error" | "interrupted") {
+            ("failed", false)
+        } else if turn_state == "completed" {
+            ("completed", false)
+        } else {
+            (state.as_str(), state != "starting")
+        };
+        if next_state == state && slot_held == (state != "starting") {
+            continue;
+        }
+        let assistant_text = assistant_message.as_deref().and_then(|message| {
+            conn.query_row(
+                "SELECT text FROM projection_thread_messages WHERE thread_id=?1 AND message_id=?2",
+                rusqlite::params![worker,message], |r| r.get::<_,String>(0),
+            ).ok()
+        }).unwrap_or_default();
+        let result_summary: String = assistant_text.trim().chars().take(4_000).collect();
+        let mut record = serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({}));
+        record.as_object_mut().map(|o| {
+            o.insert("state".into(), json!(next_state));
+            o.insert("slotHeld".into(), json!(slot_held));
+            o.insert("revision".into(), json!(revision + 1));
+            o.insert("updatedAt".into(), json!(crate::todo::iso_now_ms()));
+            if matches!(next_state,"completed" | "failed") {
+                o.insert("resultSummary".into(), if result_summary.is_empty() { Value::Null } else { json!(result_summary) });
+                o.insert("settledTurnId".into(), turn_id.clone().map(Value::String).unwrap_or(Value::Null));
+            }
+        });
+        let _ = conn.execute(
+            "UPDATE project_agent_work_items SET state=?1,slot_held=?2,revision=revision+1,record_json=?3 WHERE work_item_id=?4 AND revision=?5",
+            rusqlite::params![next_state,if slot_held {1} else {0},record.to_string(),id,revision],
+        );
+    }
+    Ok(())
+}
+
 /// Admit one queued item into a fresh worker thread: claims the item, creates
 /// the worker thread in the target project with the frozen creation spec,
 /// starts the first turn with the spec prompt, and records the worker mapping.
@@ -597,6 +666,7 @@ pub(crate) fn spawn_admission_loop() {
             };
             drop(conn);
             for project_id in projects {
+                let _ = reconcile_worker_states(&project_id);
                 let _ = reconcile_queue_reasons(&project_id);
                 // Admit while items claim successfully; each admission spawns a
                 // worker thread so the loop naturally paces itself.

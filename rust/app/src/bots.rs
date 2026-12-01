@@ -1207,8 +1207,8 @@ fn update_branch_rpc(payload: &Value) -> Result<Value, WsErr> {
 
 fn card_action(payload: &Value) -> Result<Value, WsErr> {
     let option_id = payload.get("optionId").and_then(Value::as_str).unwrap_or("");
-    if let Some(card_id) = payload.get("cardId").and_then(Value::as_str).filter(|id| id.starts_with("synbot:card:propose:")) {
-        if let Some(result) = answer_proposal_card(payload, card_id)? {
+    if let Some(card_id) = payload.get("cardId").and_then(Value::as_str).filter(|id| id.starts_with("synbot:card:propose:") || id.starts_with("synbot:card:suggest:")) {
+        if let Some(result) = answer_draft_card(payload, card_id)? {
             return Ok(result);
         }
     }
@@ -1301,7 +1301,7 @@ fn propose_tool(args: &Value, caller_thread: &str) -> Result<Value, WsErr> {
     Ok(json!({"cardId":card_id,"proposed":true}))
 }
 
-fn answer_proposal_card(payload: &Value, card_id: &str) -> Result<Option<Value>, WsErr> {
+fn answer_draft_card(payload: &Value, card_id: &str) -> Result<Option<Value>, WsErr> {
     let option_id = payload.get("optionId").and_then(Value::as_str).unwrap_or("");
     let conn = conn()?;
     let cards = proposal_cards(&conn);
@@ -1318,26 +1318,68 @@ fn answer_proposal_card(payload: &Value, card_id: &str) -> Result<Option<Value>,
         remove_card(&conn)?;
         return Ok(Some(json!({"cardId":card_id,"optionId":option_id,"createdBotIds":[]})));
     }
-    if option_id != "create:0" {
+    let drafts = card.get("drafts").and_then(Value::as_array).cloned().unwrap_or_default();
+    let indexes: Vec<usize> = if option_id == "create:all" {
+        (0..drafts.len()).collect()
+    } else if let Some(raw) = option_id.strip_prefix("create:") {
+        match raw.parse::<usize>() { Ok(index) if index < drafts.len() => vec![index], _ => return Err(err("Unknown SynBot card option.")) }
+    } else {
         return Err(err("Unknown SynBot card option."));
-    }
-    let draft = card.get("drafts").and_then(Value::as_array).and_then(|v|v.first()).cloned().unwrap_or(json!({}));
+    };
     let bot_id = card.get("botId").and_then(Value::as_str).unwrap_or("");
     let caller = load_bot(&conn, bot_id)?;
-    let name = draft.get("name").and_then(Value::as_str).unwrap_or("");
-    let role = draft.get("role").and_then(Value::as_str).unwrap_or("");
-    let create = json!({
-        "requestId":format!("synbot-card:{card_id}"),
-        "name":name,"role":role,
-        "instructions":draft.get("instructions").cloned().unwrap_or(Value::Null),
-        "scope":draft.get("scope").cloned().unwrap_or(json!({"projects":"all","paths":[]})),
-        "autonomy":draft.get("autonomy").cloned().unwrap_or(json!("ask")),
-        "pinnedSkills":draft.get("pinnedSkills").cloned().unwrap_or(json!([])),
-        "modelSelection":caller.get("modelSelection").cloned().unwrap_or_else(default_model_selection),
-    });
-    let created = create_bot_record(&create, "bot")?;
+    let mut created_ids = Vec::new();
+    for index in indexes {
+        let draft = &drafts[index];
+        let create = json!({
+            "requestId":format!("synbot-card:{card_id}:{index}"),
+            "name":draft.get("name").and_then(Value::as_str).unwrap_or(""),
+            "role":draft.get("role").and_then(Value::as_str).unwrap_or(""),
+            "instructions":draft.get("instructions").cloned().unwrap_or(Value::Null),
+            "scope":draft.get("scope").cloned().unwrap_or(json!({"projects":"all","paths":[]})),
+            "autonomy":draft.get("autonomy").cloned().unwrap_or(json!("ask")),
+            "pinnedSkills":draft.get("pinnedSkills").cloned().unwrap_or(json!([])),
+            "modelSelection":caller.get("modelSelection").cloned().unwrap_or_else(default_model_selection),
+        });
+        let created = create_bot_record(&create, "bot")?;
+        created_ids.push(created.get("id").cloned().unwrap_or(Value::Null));
+    }
     remove_card(&conn)?;
-    Ok(Some(json!({"cardId":card_id,"optionId":option_id,"createdBotIds":[created.get("id").cloned().unwrap_or(Value::Null)]})))
+    Ok(Some(json!({"cardId":card_id,"optionId":option_id,"createdBotIds":created_ids})))
+}
+
+fn suggest_tool(args: &Value, caller_thread: &str) -> Result<Value, WsErr> {
+    let caller = caller_bot(caller_thread)?;
+    let caller_id = caller.get("id").and_then(Value::as_str).unwrap_or("");
+    let result = suggest(args)?;
+    let drafts = result.get("drafts").and_then(Value::as_array).cloned().unwrap_or_default();
+    if drafts.is_empty() {
+        return Ok(json!({"cardId":Value::Null,"drafts":[]}));
+    }
+    let project_id = args.get("projectId").and_then(Value::as_str).unwrap_or("");
+    let project_name: String = conn()?.query_row(
+        "SELECT title FROM projection_projects WHERE project_id=?1", [project_id], |r| r.get(0),
+    ).unwrap_or_else(|_| "this project".into());
+    let card_id = format!("synbot:card:suggest:{project_id}");
+    let mut options: Vec<Value> = drafts.iter().enumerate().map(|(index,draft)| json!({
+        "id":format!("create:{index}"),
+        "label":format!("Create {}",draft.get("name").and_then(Value::as_str).unwrap_or("bot")),
+        "tone":if index==0 {"primary"} else {"normal"},
+    })).collect();
+    if drafts.len() > 1 { options.push(json!({"id":"create:all","label":"Create all","tone":"normal"})); }
+    options.push(json!({"id":"dismiss","label":"Not now","tone":"dismiss"}));
+    let card = json!({
+        "id":card_id,"kind":"bot-suggestions","botId":caller_id,
+        "title":format!("Bots that could help in {project_name}"),
+        "body":"Create only the specialists you want; each starts with a narrow project scope.",
+        "options":options,"drafts":drafts,"createdAt":now(),
+    });
+    let conn = conn()?;
+    let mut cards = proposal_cards(&conn);
+    cards.retain(|existing| existing.get("id").and_then(Value::as_str) != Some(card_id.as_str()));
+    cards.push(card);
+    save_proposal_cards(&conn, cards)?;
+    Ok(json!({"cardId":card_id,"drafts":result.get("drafts").cloned().unwrap_or(json!([]))}))
 }
 
 fn suggest(payload: &Value) -> Result<Value, WsErr> {
@@ -1534,7 +1576,7 @@ pub(crate) fn tool_call(name: &str, args: &Value, caller_thread: Option<&str>, c
         "synara_bot_create" => create_bot_from_tool(args, thread).map_err(|e| e.0).map(|bot| {
             json!({"created":true,"botId":bot.get("id"),"threadId":bot.get("threadId"),"name":bot.get("name")})
         }),
-        "synara_bot_suggest" => suggest(args).map_err(|e|e.0),
+        "synara_bot_suggest" => suggest_tool(args, thread).map_err(|e|e.0),
         "synara_bot_propose" => propose_tool(args, thread).map_err(|e| e.0),
         "synara_bot_add_project" => add_project_to_caller_scope(args, thread).map_err(|e| e.0),
         _ => Err(format!("Unknown tool: {name}")),

@@ -244,32 +244,104 @@ fn digest(items: &[Value]) -> String {
     out
 }
 
-fn mind_relevance(text: &str, query: &str) -> f64 {
-    let haystack = text.to_lowercase();
-    let needle = query.trim().to_lowercase();
-    if needle.is_empty() {
-        return 0.0;
+const RANK_WEIGHT_FLOOR: f64 = 0.35;
+
+fn fts_match_expr(query: &str) -> String {
+    query
+        .split_whitespace()
+        .filter(|token| !token.is_empty())
+        .map(|token| format!("\"{}\"*", token.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" OR ")
+}
+
+fn fts_expr_queryable(expr: &str) -> bool {
+    expr.chars().any(char::is_alphanumeric)
+}
+
+fn rank_score(bm25: f64, weight: f64) -> f64 {
+    bm25 * (RANK_WEIGHT_FLOOR + (1.0 - RANK_WEIGHT_FLOOR) * weight.clamp(0.0, 1.0))
+}
+
+fn fts_candidates(
+    conn: &Connection,
+    project_id: Option<&str>,
+    query: &str,
+    limit: usize,
+    now: &str,
+) -> Result<Vec<(Value, f64)>, WsErr> {
+    let match_expr = fts_match_expr(query);
+    if match_expr.is_empty() || !fts_expr_queryable(&match_expr) {
+        return Ok(Vec::new());
     }
-    let mut terms: Vec<&str> = needle.split_whitespace().collect();
-    terms.sort_unstable();
-    terms.dedup();
-    if terms.is_empty() {
-        return 0.0;
-    }
-    let mut score = if haystack.contains(&needle) { 4.0 } else { 0.0 };
-    let mut matched_terms = 0usize;
-    for term in &terms {
-        let count = haystack.matches(term).count();
-        if count > 0 {
-            matched_terms += 1;
-            score += 1.0 + count.saturating_sub(1).min(4) as f64 * 0.25;
-        }
-    }
-    if matched_terms == 0 {
-        0.0
+    let columns = MEMORY_COLUMNS
+        .split(',')
+        .map(|column| format!("m.{column}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let scoped = project_id.filter(|project| !project.is_empty());
+    let sql = if scoped.is_some() {
+        format!(
+            "SELECT {columns},bm25(mind_memories_fts) FROM mind_memories_fts \
+             JOIN mind_memories m ON m.rowid=mind_memories_fts.rowid \
+             WHERE mind_memories_fts MATCH ?1 AND m.project_id=?2 \
+             ORDER BY bm25(mind_memories_fts) ASC,m.id ASC LIMIT ?3"
+        )
     } else {
-        score + matched_terms as f64 / terms.len() as f64
+        format!(
+            "SELECT {columns},bm25(mind_memories_fts) FROM mind_memories_fts \
+             JOIN mind_memories m ON m.rowid=mind_memories_fts.rowid \
+             WHERE mind_memories_fts MATCH ?1 \
+             ORDER BY bm25(mind_memories_fts) ASC,m.id ASC LIMIT ?2"
+        )
+    };
+    let mut stmt = conn.prepare(&sql).map_err(|e| err(format!("Mind FTS query failed: {e}")))?;
+    let limit_i = limit.clamp(1, 1000) as i64;
+    let mut out = Vec::new();
+    if let Some(project) = scoped {
+        let rows = stmt
+            .query_map(params![match_expr, project, limit_i], |row| {
+                Ok((memory_json(row, now)?, row.get::<_, f64>(9)?))
+            })
+            .map_err(|e| err(format!("Mind FTS query failed: {e}")))?;
+        out.extend(rows.filter_map(|row| row.ok()));
+    } else {
+        let rows = stmt
+            .query_map(params![match_expr, limit_i], |row| {
+                Ok((memory_json(row, now)?, row.get::<_, f64>(9)?))
+            })
+            .map_err(|e| err(format!("Mind FTS query failed: {e}")))?;
+        out.extend(rows.filter_map(|row| row.ok()));
     }
+    Ok(out)
+}
+
+fn rank_fts_rows(mut candidates: Vec<(Value, f64)>) -> Vec<Value> {
+    candidates.sort_by(|(a, abm), (b, bbm)| {
+        let aw = a.get("weight").and_then(Value::as_f64).unwrap_or(0.0);
+        let bw = b.get("weight").and_then(Value::as_f64).unwrap_or(0.0);
+        rank_score(*abm, aw)
+            .partial_cmp(&rank_score(*bbm, bw))
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                let aid = a.get("memoryId").and_then(Value::as_str).unwrap_or("");
+                let bid = b.get("memoryId").and_then(Value::as_str).unwrap_or("");
+                aid.cmp(bid)
+            })
+    });
+    candidates.into_iter().map(|(memory, _)| memory).collect()
+}
+
+fn sort_by_weight(rows: &mut [Value]) {
+    rows.sort_by(|a, b| {
+        let aw = a.get("weight").and_then(Value::as_f64).unwrap_or(0.0);
+        let bw = b.get("weight").and_then(Value::as_f64).unwrap_or(0.0);
+        bw.partial_cmp(&aw).unwrap_or(std::cmp::Ordering::Equal).then_with(|| {
+            let aid = a.get("memoryId").and_then(Value::as_str).unwrap_or("");
+            let bid = b.get("memoryId").and_then(Value::as_str).unwrap_or("");
+            aid.cmp(bid)
+        })
+    });
 }
 
 pub(crate) fn recall(
@@ -280,49 +352,22 @@ pub(crate) fn recall(
     let conn = conn()?;
     let now = now_iso();
     let limit = limit.unwrap_or(RECALL_MAX_ITEMS).clamp(1, RECALL_MAX_ITEMS);
-    let sql = format!(
-        "SELECT {MEMORY_COLUMNS} FROM mind_memories WHERE project_id=?1 ORDER BY pinned DESC,last_accessed_at DESC LIMIT 500"
-    );
-    let mut stmt = conn.prepare(&sql).map_err(|e| err(e.to_string()))?;
-    let mut rows = stmt
-        .query_map(params![project_id], |row| memory_json(row, &now))
-        .map_err(|e| err(e.to_string()))?
-        .filter_map(|row| row.ok())
-        .collect::<Vec<_>>();
-    let mut relevance = std::collections::HashMap::<String, f64>::new();
-    if let Some(query) = query.map(str::trim).filter(|q| !q.is_empty()) {
-        for item in &rows {
-            let id = item.get("memoryId").and_then(Value::as_str).unwrap_or("").to_string();
-            let text = item.get("text").and_then(Value::as_str).unwrap_or("");
-            relevance.insert(id, mind_relevance(text, query));
-        }
-        rows.retain(|item| {
-            let id = item.get("memoryId").and_then(Value::as_str).unwrap_or("");
-            relevance.get(id).copied().unwrap_or(0.0) > 0.0
-        });
-    }
-    rows.sort_by(|a, b| {
-        let aid = a.get("memoryId").and_then(Value::as_str).unwrap_or("");
-        let bid = b.get("memoryId").and_then(Value::as_str).unwrap_or("");
-        let ar = relevance.get(aid).copied().unwrap_or(0.0);
-        let br = relevance.get(bid).copied().unwrap_or(0.0);
-        br.partial_cmp(&ar)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| {
-                let aw = a.get("weight").and_then(Value::as_f64).unwrap_or(0.0);
-                let bw = b.get("weight").and_then(Value::as_f64).unwrap_or(0.0);
-                bw.partial_cmp(&aw).unwrap_or(std::cmp::Ordering::Equal)
-            })
-    });
+    let mut rows = if let Some(query) = query.map(str::trim).filter(|q| !q.is_empty()) {
+        rank_fts_rows(fts_candidates(&conn, Some(project_id), query, 500, &now)?)
+    } else {
+        let sql = format!(
+            "SELECT {MEMORY_COLUMNS} FROM mind_memories WHERE project_id=?1 ORDER BY pinned DESC,last_accessed_at DESC LIMIT 500"
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| err(e.to_string()))?;
+        let mut rows = stmt
+            .query_map(params![project_id], |row| memory_json(row, &now))
+            .map_err(|e| err(e.to_string()))?
+            .filter_map(|row| row.ok())
+            .collect::<Vec<_>>();
+        sort_by_weight(&mut rows);
+        rows
+    };
     rows.truncate(limit);
-    for item in &rows {
-        if let Some(id) = item.get("memoryId").and_then(Value::as_str) {
-            let _ = conn.execute(
-                "UPDATE mind_memories SET access_count=access_count+1,last_accessed_at=?1 WHERE id=?2",
-                params![now, id],
-            );
-        }
-    }
     Ok(json!({
         "items": rows,
         "digest": digest(&rows),
@@ -404,55 +449,32 @@ pub(crate) fn list(
 ) -> Result<Value, WsErr> {
     let conn = conn()?;
     let now = now_iso();
-    let mut sql = format!("SELECT {MEMORY_COLUMNS} FROM mind_memories");
-    let mut clauses = Vec::new();
-    let mut values: Vec<String> = Vec::new();
-    if let Some(project) = project_id.filter(|p| !p.is_empty()) {
-        clauses.push("project_id=?");
-        values.push(project.to_string());
-    }
+    let limit = limit.clamp(1, 200);
     let query = query.map(str::trim).filter(|q| !q.is_empty());
-    if !clauses.is_empty() {
-        sql.push_str(" WHERE ");
-        sql.push_str(&clauses.join(" AND "));
-    }
-    sql.push_str(" ORDER BY pinned DESC,last_accessed_at DESC LIMIT ?");
-    let mut stmt = conn.prepare(&sql).map_err(|e| err(e.to_string()))?;
-    let mut params: Vec<&dyn rusqlite::ToSql> =
-        values.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
-    let limit_i = if query.is_some() { 1000 } else { limit.clamp(1, 200) } as i64;
-    params.push(&limit_i);
-    let mut rows = stmt
-        .query_map(params.as_slice(), |row| memory_json(row, &now))
-        .map_err(|e| err(e.to_string()))?
-        .filter_map(|row| row.ok())
-        .collect::<Vec<_>>();
-    if let Some(query) = query {
-        let mut relevance = std::collections::HashMap::<String, f64>::new();
-        for item in &rows {
-            let id = item.get("memoryId").and_then(Value::as_str).unwrap_or("").to_string();
-            let text = item.get("text").and_then(Value::as_str).unwrap_or("");
-            relevance.insert(id, mind_relevance(text, query));
+    let mut rows = if let Some(query) = query {
+        rank_fts_rows(fts_candidates(&conn, project_id, query, 1000, &now)?)
+    } else {
+        let mut sql = format!("SELECT {MEMORY_COLUMNS} FROM mind_memories");
+        let mut values: Vec<String> = Vec::new();
+        if let Some(project) = project_id.filter(|p| !p.is_empty()) {
+            sql.push_str(" WHERE project_id=?");
+            values.push(project.to_string());
         }
-        rows.retain(|item| {
-            let id = item.get("memoryId").and_then(Value::as_str).unwrap_or("");
-            relevance.get(id).copied().unwrap_or(0.0) > 0.0
-        });
-        rows.sort_by(|a, b| {
-            let aid = a.get("memoryId").and_then(Value::as_str).unwrap_or("");
-            let bid = b.get("memoryId").and_then(Value::as_str).unwrap_or("");
-            let ar = relevance.get(aid).copied().unwrap_or(0.0);
-            let br = relevance.get(bid).copied().unwrap_or(0.0);
-            br.partial_cmp(&ar)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| {
-                    let aw = a.get("weight").and_then(Value::as_f64).unwrap_or(0.0);
-                    let bw = b.get("weight").and_then(Value::as_f64).unwrap_or(0.0);
-                    bw.partial_cmp(&aw).unwrap_or(std::cmp::Ordering::Equal)
-                })
-        });
-    }
-    rows.truncate(limit.clamp(1, 200));
+        sql.push_str(" ORDER BY pinned DESC,last_accessed_at DESC LIMIT ?");
+        let mut stmt = conn.prepare(&sql).map_err(|e| err(e.to_string()))?;
+        let mut params: Vec<&dyn rusqlite::ToSql> =
+            values.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+        let limit_i = 1000i64;
+        params.push(&limit_i);
+        let mut rows = stmt
+            .query_map(params.as_slice(), |row| memory_json(row, &now))
+            .map_err(|e| err(e.to_string()))?
+            .filter_map(|row| row.ok())
+            .collect::<Vec<_>>();
+        sort_by_weight(&mut rows);
+        rows
+    };
+    rows.truncate(limit);
     Ok(json!({"memories": rows, "total": rows.len()}))
 }
 
@@ -700,10 +722,11 @@ mod tests {
     }
 
     #[test]
-    fn mind_relevance_prefers_stronger_matches() {
-        let weak = mind_relevance("Bun is installed.", "bun test");
-        let strong = mind_relevance("Bun test runner: run bun test with bun.", "bun test");
-        assert!(strong > weak);
-        assert_eq!(mind_relevance("nothing relevant", "bun test"), 0.0);
+    fn mind_fts_expression_is_escaped_and_rank_uses_weight() {
+        assert_eq!(fts_match_expr("bun test"), r#""bun"* OR "test"*"#);
+        assert_eq!(fts_match_expr("say \"hi\""), r#""say"* OR """hi"""*"#);
+        assert!(rank_score(-2.0, 1.0) < rank_score(-2.0, 0.0));
+        assert!(fts_expr_queryable("bun"));
+        assert!(!fts_expr_queryable("***"));
     }
 }

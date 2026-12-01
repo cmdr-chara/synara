@@ -655,6 +655,181 @@ fn select_auth_method(provider: &str, methods: &[Value]) -> Option<String> {
     methods.iter().find_map(id_of)
 }
 
+
+#[derive(Default)]
+struct DevinStoredCredentials {
+    api_key: Option<String>,
+    api_server_url: Option<String>,
+}
+
+fn parse_devin_toml_string(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if value.starts_with('"') {
+        let end = value.rfind('"')?;
+        if end == 0 {
+            return None;
+        }
+        let parsed = value[1..end].trim();
+        return (!parsed.is_empty()).then(|| parsed.to_string());
+    }
+    if value.starts_with('\'') {
+        let end = value.rfind('\'')?;
+        if end == 0 {
+            return None;
+        }
+        let parsed = value[1..end].trim();
+        return (!parsed.is_empty()).then(|| parsed.to_string());
+    }
+    let parsed = value.split('#').next().unwrap_or("").trim();
+    (!parsed.is_empty()).then(|| parsed.to_string())
+}
+
+fn parse_devin_credentials_toml(raw: &str) -> DevinStoredCredentials {
+    let mut out = DevinStoredCredentials::default();
+    for line in raw.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let Some(parsed) = parse_devin_toml_string(value) else {
+            continue;
+        };
+        match key.trim() {
+            "windsurf_api_key" => out.api_key = Some(parsed),
+            "api_server_url" => out.api_server_url = Some(parsed),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn devin_credentials_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        if let Some(app_data) = std::env::var_os("APPDATA") {
+            return Some(PathBuf::from(app_data).join("devin/credentials.toml"));
+        }
+        return None;
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
+            return Some(PathBuf::from(data_home).join("devin/credentials.toml"));
+        }
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .map(|home| home.join(".local/share/devin/credentials.toml"))
+    }
+}
+
+fn read_devin_stored_credentials() -> DevinStoredCredentials {
+    let Some(path) = devin_credentials_path() else {
+        return DevinStoredCredentials::default();
+    };
+    std::fs::read_to_string(path)
+        .map(|raw| parse_devin_credentials_toml(&raw))
+        .unwrap_or_default()
+}
+
+fn env_value(keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|key| {
+        std::env::var(key)
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    })
+}
+
+fn loopback_hostname(hostname: &str) -> bool {
+    let host = hostname
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host == "::1"
+        || host.split('.').count() == 4 && host.starts_with("127.")
+}
+
+/// Validate a Devin API endpoint without ever carrying credentials in it.
+/// HTTPS is accepted everywhere; HTTP is accepted only for loopback testing.
+fn validate_devin_api_server_url(raw: Option<String>) -> Result<Option<String>, &'static str> {
+    let Some(candidate) = raw.map(|value| value.trim().to_string()).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let Some((scheme, rest)) = candidate.split_once("://") else {
+        return Err("malformed");
+    };
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..host_end];
+    if authority.contains('@') {
+        return Err("credentials_in_url");
+    }
+    let host = if authority.starts_with('[') {
+        authority
+            .split_once(']')
+            .map(|(host, _)| host.trim_start_matches('['))
+            .unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let secure = scheme.eq_ignore_ascii_case("https");
+    let local_http = scheme.eq_ignore_ascii_case("http") && loopback_hostname(host);
+    if !secure && !local_http {
+        return Err("unsupported_scheme_or_insecure_non_loopback");
+    }
+    let mut url = candidate.split('#').next().unwrap_or("").to_string();
+    if let Some((base, _query)) = url.clone().split_once('?') {
+        url = base.to_string();
+    }
+    while url.ends_with('/') {
+        url.pop();
+    }
+    Ok(Some(url))
+}
+
+fn devin_auth_payload(methods: &[Value]) -> Option<Value> {
+    let ids: Vec<&str> = methods
+        .iter()
+        .filter_map(|method| method.get("id").and_then(Value::as_str))
+        .collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let stored = read_devin_stored_credentials();
+    let api_key = env_value(&["WINDSURF_API_KEY", "DEVIN_API_KEY", "windsurf_api_key"])
+        .or(stored.api_key);
+    let api_server = env_value(&["WINDSURF_API_SERVER_URL", "DEVIN_API_SERVER_URL"])
+        .or(stored.api_server_url);
+    let endpoint = validate_devin_api_server_url(api_server).ok().flatten();
+    if let Some(api_key) = api_key {
+        let method = ["windsurf-api-key", "windsurf.api_key", "devin.api_key", "api_key"]
+            .iter()
+            .find(|wanted| ids.contains(*wanted))
+            .map(|value| value.to_string())
+            .or_else(|| ids.contains(&"devin-browser").then(|| "windsurf-api-key".to_string()));
+        if let Some(method_id) = method {
+            let mut meta = json!({"headless": true, "api_key": api_key});
+            if let Some(endpoint) = endpoint.clone() {
+                meta["api_server_url"] = json!(endpoint);
+            }
+            return Some(json!({"methodId": method_id, "_meta": meta}));
+        }
+    }
+    if ids.contains(&"cached_token") {
+        return Some(json!({"methodId": "cached_token", "_meta": {"headless": true}}));
+    }
+    let interactive = ["browser_login", "devin-browser", "devin.com", "oauth"];
+    ids.iter()
+        .find(|id| !interactive.contains(id))
+        .map(|id| json!({"methodId": id, "_meta": {"headless": true}}))
+}
+
 #[derive(Clone, Debug)]
 struct AcpLaunchProfile {
     display_name: String,
@@ -4421,7 +4596,13 @@ fn run_turn(
                     let Some(method) = configured.or_else(|| select_auth_method(provider, &auth_methods)) else {
                         return Err(e);
                     };
-                    rpc.call("authenticate", json!({"methodId": method}))?;
+                    let auth_payload = if devin_acp_provider(provider) {
+                        devin_auth_payload(&auth_methods)
+                            .unwrap_or_else(|| json!({"methodId": method}))
+                    } else {
+                        json!({"methodId": method})
+                    };
+                    rpc.call("authenticate", auth_payload)?;
                     try_setup(&mut rpc)?
                 }
                 Err(e) => return Err(e),
@@ -5572,6 +5753,31 @@ mod tests {
             std::env::remove_var("SYNARA_DEVIN_CLI");
         }
         let _ = std::fs::remove_file(script);
+    }
+
+    #[test]
+    fn devin_credentials_toml_reads_supported_keys() {
+        let parsed = parse_devin_credentials_toml(
+            "windsurf_api_key = \"secret-example\"\napi_server_url = 'https://api.example.test' # comment\n",
+        );
+        assert_eq!(parsed.api_key.as_deref(), Some("secret-example"));
+        assert_eq!(
+            parsed.api_server_url.as_deref(),
+            Some("https://api.example.test")
+        );
+    }
+
+    #[test]
+    fn devin_api_server_url_validation_allows_https_and_loopback_only() {
+        assert_eq!(
+            validate_devin_api_server_url(Some("https://example.test/api/?x=1#frag".into())).unwrap(),
+            Some("https://example.test/api".to_string())
+        );
+        assert!(validate_devin_api_server_url(Some("http://127.0.0.1:3000".into()))
+            .unwrap()
+            .is_some());
+        assert!(validate_devin_api_server_url(Some("http://example.test".into())).is_err());
+        assert!(validate_devin_api_server_url(Some("https://user:pass@example.test".into())).is_err());
     }
 
     #[test]

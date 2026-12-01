@@ -2046,6 +2046,33 @@ impl Native {
         })
     }
 
+    pub(super) fn start_bots_polling(&mut self, cx: &mut Context<Self>) {
+        if self.bots_polling {
+            return;
+        }
+        self.bots_polling = true;
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(5))
+                    .await;
+                let again = this.update(cx, |this: &mut Self, cx| {
+                    if this.view_studio {
+                        this.fetch_bots(cx);
+                        true
+                    } else {
+                        this.bots_polling = false;
+                        false
+                    }
+                }).unwrap_or(false);
+                if !again {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn fetch_bots(&self, cx: &mut Context<Self>) {
         let cell = self.client.clone();
         let provider = self.composer_model.0.clone();

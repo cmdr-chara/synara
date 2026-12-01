@@ -82,6 +82,7 @@ impl Native {
         }
         if self.view_studio {
             self.fetch_bots(cx);
+            self.start_bots_polling(cx);
         }
         if self.view_tasks || self.view_kanban {
             self.fetch_inbox(cx);

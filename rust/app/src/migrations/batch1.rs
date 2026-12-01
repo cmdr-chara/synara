@@ -3118,6 +3118,43 @@ fn m148(conn: &Connection) -> Result<(), WsErr> {
     Ok(())
 }
 
+
+// 150 MindSearchAndReceipts
+fn m150(conn: &Connection) -> Result<(), WsErr> {
+    execute(
+        conn,
+        "CREATE VIRTUAL TABLE IF NOT EXISTS mind_memories_fts USING fts5(text, content='mind_memories', content_rowid='rowid', tokenize='unicode61')",
+    )?;
+    execute(
+        conn,
+        "CREATE TRIGGER IF NOT EXISTS mind_memories_fts_insert AFTER INSERT ON mind_memories BEGIN INSERT INTO mind_memories_fts(rowid, text) VALUES (new.rowid, new.text); END",
+    )?;
+    execute(
+        conn,
+        "CREATE TRIGGER IF NOT EXISTS mind_memories_fts_update AFTER UPDATE OF text ON mind_memories BEGIN INSERT INTO mind_memories_fts(mind_memories_fts, rowid, text) VALUES ('delete', old.rowid, old.text); INSERT INTO mind_memories_fts(rowid, text) VALUES (new.rowid, new.text); END",
+    )?;
+    execute(
+        conn,
+        "CREATE TRIGGER IF NOT EXISTS mind_memories_fts_delete AFTER DELETE ON mind_memories BEGIN INSERT INTO mind_memories_fts(mind_memories_fts, rowid, text) VALUES ('delete', old.rowid, old.text); END",
+    )?;
+    execute(
+        conn,
+        "INSERT INTO mind_memories_fts(mind_memories_fts) VALUES('rebuild')",
+    )?;
+    execute(
+        conn,
+        "CREATE TABLE IF NOT EXISTS mind_operation_receipts (
+      project_id TEXT NOT NULL,
+      operation_id TEXT NOT NULL,
+      op TEXT NOT NULL,
+      result_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, operation_id)
+    )",
+    )?;
+    Ok(())
+}
+
 pub fn migrations() -> Vec<(u32, &'static str, MigrationFn)> {
     vec![
         (1, "OrchestrationEvents", m001),
@@ -3269,5 +3306,6 @@ pub fn migrations() -> Vec<(u32, &'static str, MigrationFn)> {
         (147, "MindProjectMemory", m147),
         (148, "SynBot", m148),
         (149, "SynBotTaskModelSelection", m149),
+        (150, "MindSearchAndReceipts", m150),
     ]
 }

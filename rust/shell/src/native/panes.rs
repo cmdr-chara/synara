@@ -5835,11 +5835,71 @@ impl Native {
             );
         let mind_pane = {
             let mut rows = v_flex().w(px(680.)).mt(px(18.)).gap(px(8.));
-            let mind_project_id = self.mind_project_id().unwrap_or_default();
+            let mut mind_projects: Vec<(String, String)> = Vec::new();
+            if let Some(snapshot) = self.snapshot.as_ref() {
+                for project in arr(snapshot, "projects") {
+                    let id = str_at(project, "id").to_string();
+                    if !id.is_empty() {
+                        mind_projects.push((id, str_at(project, "title").to_string()));
+                    }
+                }
+            }
+            for memory in &self.mind_memories {
+                let id = str_at(memory, "projectId").to_string();
+                if !id.is_empty() && !mind_projects.iter().any(|(project_id, _)| project_id == &id) {
+                    mind_projects.push((id, "Unknown project".to_string()));
+                }
+            }
+            let mind_project_id = self.mind_project_filter.clone().unwrap_or_default();
+            let mind_project_name = mind_projects
+                .iter()
+                .find(|(project_id, _)| project_id == &mind_project_id)
+                .map(|(_, title)| title.clone())
+                .unwrap_or_default();
             let profile_text = str_at(&self.mind_profile, "text").to_string();
             let profile_opted = get(&self.mind_profile, "optedIn")
                 .as_bool()
                 .unwrap_or(false);
+            let mut filter_row = crate::rtl::h_flex_dir().mt(px(8.)).gap(px(6.)).flex_wrap();
+            if mind_projects.len() > 1 {
+                let all_selected = self.mind_project_filter.is_none();
+                filter_row = filter_row.child(
+                    div()
+                        .id(ElementId::Name("mind-filter-all".into()))
+                        .cursor_pointer()
+                        .rounded_full()
+                        .px_2()
+                        .py_1()
+                        .text_xs()
+                        .when(all_selected, |d| d.bg(theme.secondary))
+                        .when(!all_selected, |d| d.hover(|h| h.bg(theme.secondary.opacity(0.65))))
+                        .child("All")
+                        .on_click(cx.listener(|this, _e, _w, cx| {
+                            this.mind_project_filter = None;
+                            this.fetch_mind(cx);
+                        })),
+                );
+                for (project_id, project_title) in mind_projects.iter().take(12).cloned() {
+                    let selected = self.mind_project_filter.as_deref() == Some(project_id.as_str());
+                    let click_project = project_id.clone();
+                    filter_row = filter_row.child(
+                        div()
+                            .id(ElementId::Name(format!("mind-filter-{project_id}").into()))
+                            .cursor_pointer()
+                            .rounded_full()
+                            .px_2()
+                            .py_1()
+                            .text_xs()
+                            .when(selected, |d| d.bg(theme.secondary))
+                            .when(!selected, |d| d.hover(|h| h.bg(theme.secondary.opacity(0.65))))
+                            .child(project_title)
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                this.mind_project_filter = Some(click_project.clone());
+                                this.fetch_mind(cx);
+                            })),
+                    );
+                }
+            }
             if self.mind_memories.is_empty() {
                 rows = rows.child(
                     div()
@@ -5902,7 +5962,7 @@ impl Native {
                                     div()
                                         .text_xs()
                                         .text_color(theme.muted_foreground)
-                                        .child(format!("{kind} · weight {weight:.2}")),
+                                        .child(format!("{} · {kind} · weight {weight:.2}", mind_projects.iter().find(|(id, _)| id == &project_id).map(|(_, title)| title.as_str()).unwrap_or(project_id.as_str()))),
                                 )
                                 .child(
                                     crate::rtl::h_flex_dir()
@@ -6065,6 +6125,7 @@ impl Native {
                                             })),
                                     ),
                             )
+                            .child(filter_row)
                             .child(card(
                                 v_flex()
                                     .w_full()
@@ -6076,7 +6137,13 @@ impl Native {
                                         div()
                                             .text_xs()
                                             .text_color(theme.muted_foreground)
-                                            .child(if profile_opted { "Project profile · recall opt-in enabled" } else { "Project profile · recall opt-in disabled" }),
+                                            .child(if mind_project_id.is_empty() {
+                                                "Select a project to edit its profile.".to_string()
+                                            } else if profile_opted {
+                                                format!("Project profile · {mind_project_name} · recall opt-in enabled")
+                                            } else {
+                                                format!("Project profile · {mind_project_name} · recall opt-in disabled")
+                                            }),
                                     )
                                     .when(!profile_text.is_empty(), |el| {
                                         el.child(div().text_size(px(13.)).text_color(theme.foreground).child(profile_text.clone()))

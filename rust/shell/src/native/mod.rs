@@ -1580,6 +1580,7 @@ pub struct Native {
     mind_memories: Vec<Value>,
     mind_loading: bool,
     mind_query: String,
+    mind_project_filter: Option<String>,
     mind_profile: Value,
     mind_editing: Option<String>,
     mind_history_for: Option<String>,
@@ -3876,6 +3877,7 @@ impl Native {
                 mind_memories: Vec::new(),
                 mind_loading: false,
                 mind_query: String::new(),
+                mind_project_filter: None,
                 mind_profile: Value::Null,
                 mind_editing: None,
                 mind_history_for: None,
@@ -6017,6 +6019,8 @@ impl Render for Native {
             || self.view_kanban
             || self.view_autom
             || self.view_pullreq
+            || self.view_spaces
+            || self.view_mind
             || self.view_studio;
         // 44px shell band. On macOS the first 90px are reserved for the
         // native traffic-light cluster, matching upstream's desktop gutter.

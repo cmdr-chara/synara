@@ -113,6 +113,14 @@ impl Native {
             // Card interior below the top strip — the first row lands ~4px
             // under the card's top edge like the upstream panel.
             .pt(px(4.))
+            .on_scroll(cx.listener(|this, _ev: &gpui::ScrollEvent, _w, cx| {
+                if this.project_card.is_some() || this.hover_project.is_some() {
+                    this.project_card = None;
+                    this.hover_project = None;
+                    this.project_card_seq += 1;
+                    cx.notify();
+                }
+            }))
             .overflow_y_scrollbar();
         let query = self.search.read(cx).value().to_string().to_lowercase();
         // Header: bold wordmark + chevron (workspace switcher), search +

@@ -2779,7 +2779,7 @@ fn economy_bot_model(
     pub(super) fn fetch_mind(&self, cx: &mut Context<Self>) {
         let cell = self.client.clone();
         let query = self.mind_query.trim().to_string();
-        let project_id = self.mind_project_id();
+        let project_id = self.mind_project_filter.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let _ = this.update(cx, |this: &mut Self, cx| {
                 this.mind_loading = true;

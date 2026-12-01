@@ -421,16 +421,6 @@ pub(crate) fn synara_tool_definitions() -> Vec<Value> {
         ),
         def(
             "synara_bot_add_project",
-            "Add a project to this bot's scope so future matching work can be delegated to it. Use a projectId from synara_list_threads or project tools.",
-            schema(
-                json!({
-                    "projectId": {"type":"string"},
-                }),
-                &["projectId"],
-            ),
-        ),
-        def(
-            "synara_bot_add_project",
             "Add a folder as a Synara project so bot tasks can run there.",
             schema(json!({"path":{"type":"string"}}), &["path"]),
         ),

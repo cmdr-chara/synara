@@ -2107,6 +2107,8 @@ impl Native {
                                 }
                                 next_statuses.insert(id, status);
                             }
+                            let needs_you = next_statuses.values().filter(|status| status.as_str() == "waiting").count();
+                            crate::set_dock_badge_count(needs_you);
                             this.bot_statuses = next_statuses;
                             this.bots_snapshot = snapshot;
                             this.bots_loading = false;

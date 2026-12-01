@@ -114,6 +114,35 @@ fn set_main_ns_window_always_on_top(always_on_top: bool) -> bool {
     true
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn set_dock_badge_count(count: usize) {
+    use objc::{class, msg_send, runtime::Object, sel, sel_impl};
+    use std::ffi::CString;
+
+    unsafe {
+        let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+        if app.is_null() {
+            return;
+        }
+        let dock_tile: *mut Object = msg_send![app, dockTile];
+        if dock_tile.is_null() {
+            return;
+        }
+        if count == 0 {
+            let () = msg_send![dock_tile, setBadgeLabel: std::ptr::null_mut::<Object>()];
+            return;
+        }
+        let text = CString::new(count.min(99).to_string()).unwrap_or_else(|_| CString::new("99").unwrap());
+        let label: *mut Object = msg_send![class!(NSString), alloc];
+        let label: *mut Object = msg_send![label, initWithUTF8String: text.as_ptr()];
+        let () = msg_send![dock_tile, setBadgeLabel: label];
+        let () = msg_send![label, release];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn set_dock_badge_count(_count: usize) {}
+
 #[cfg(not(target_os = "macos"))]
 fn capture_main_ns_window(_window: &Window) {}
 

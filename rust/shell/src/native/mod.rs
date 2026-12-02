@@ -6043,7 +6043,13 @@ impl Render for Native {
             || self.view_mind
             || self.view_studio;
         // 44px shell band. On macOS the first 90px are reserved for the
-        // native traffic-light cluster, matching upstream's desktop gutter.
+        // native traffic-light cluster, matching upstream's desktop gutter;
+        // elsewhere upstream keeps only the strip's 16px start padding (ps-4).
+        let strip_gutter = if cfg!(target_os = "macos") {
+            90.0
+        } else {
+            16.0
+        };
         let strip = crate::rtl::h_flex_dir()
             .w_full()
             .h(px(44.))
@@ -6051,7 +6057,7 @@ impl Render for Native {
             .relative()
             .ped(px(19.))
             .bg(well_bg)
-            .child(div().w(px(90.)).flex_none())
+            .child(div().w(px(strip_gutter)).flex_none())
             .child(
                 div()
                     .w(px(36.))
@@ -6072,10 +6078,10 @@ impl Render for Native {
                     .w(if self.sidebar_collapsed {
                         px(0.)
                     } else {
-                        // The leading control starts after the 90px traffic-light
-                        // gutter and is 36px wide; the rest of the left shell column
-                        // is rail (51px) + panel width.
-                        px((51.0 + self.side_panel_w() - 126.0).max(0.0))
+                        // The leading control starts after the gutter and is 36px
+                        // wide; the rest of the left shell column is rail (51px) +
+                        // panel width.
+                        px((51.0 + self.side_panel_w() - strip_gutter - 36.0).max(0.0))
                     })
                     .flex_none(),
             )

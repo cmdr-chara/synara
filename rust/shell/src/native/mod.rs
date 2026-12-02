@@ -122,6 +122,9 @@ mod icons {
     pub const PIN: &[u8] = include_bytes!("../../assets/icons/pin.svg");
     pub const PANEL_TOP_OPEN: &[u8] = include_bytes!("../../assets/icons/panel-top-open.svg");
     pub const LAYOUT_RIGHT: &[u8] = include_bytes!("../../assets/icons/layout-right.svg");
+    // Upstream SidebarTrigger glyphs (hugeicons LayoutLeftIcon / LayoutAlignLeftIcon).
+    pub const LAYOUT_LEFT: &[u8] = include_bytes!("../../assets/icons/layout-left.svg");
+    pub const LAYOUT_ALIGN_LEFT: &[u8] = include_bytes!("../../assets/icons/layout-align-left.svg");
     pub const PIN_FILL: &[u8] = include_bytes!("../../assets/icons/pin-fill.svg");
     pub const STAR: &[u8] = include_bytes!("../../assets/icons/star.svg");
     pub const STAR_FILLED: &[u8] = include_bytes!("../../assets/icons/star-filled.svg");
@@ -6043,7 +6046,13 @@ impl Render for Native {
             || self.view_mind
             || self.view_studio;
         // 44px shell band. On macOS the first 90px are reserved for the
-        // native traffic-light cluster, matching upstream's desktop gutter.
+        // native traffic-light cluster, matching upstream's desktop gutter;
+        // elsewhere upstream keeps only the strip's 16px start padding (ps-4).
+        let strip_gutter = if cfg!(target_os = "macos") {
+            90.0
+        } else {
+            16.0
+        };
         let strip = crate::rtl::h_flex_dir()
             .w_full()
             .h(px(44.))
@@ -6051,19 +6060,38 @@ impl Render for Native {
             .relative()
             .ped(px(19.))
             .bg(well_bg)
-            .child(div().w(px(90.)).flex_none())
+            .child(div().w(px(strip_gutter)).flex_none())
+            // Upstream SidebarTrigger: ghost icon-xs button, `sm:size-6` (24px)
+            // with a size-4 glyph at muted-foreground/75 x svg opacity-80,
+            // rounded-sm (6px).
             .child(
                 div()
-                    .w(px(36.))
+                    .id("nav-sidebartoggle")
+                    .size(px(24.))
                     .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|h| h.bg(theme.secondary))
                     .child(
-                        rail_btn("nav-sidebartoggle", icons::SIDEBAR_LEFT, false, cx).on_click(
-                            cx.listener(|this, _ev, _w, cx| {
-                                this.sidebar_collapsed = !this.sidebar_collapsed;
-                                cx.notify();
-                            }),
-                        ),
-                    ),
+                        svg_icon(if self.sidebar_collapsed {
+                            icons::LAYOUT_ALIGN_LEFT
+                        } else {
+                            icons::LAYOUT_LEFT
+                        })
+                        .size(px(16.))
+                        .text_color({
+                            let mut c = theme.muted_foreground;
+                            c.a *= 0.6;
+                            c
+                        }),
+                    )
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.sidebar_collapsed = !this.sidebar_collapsed;
+                        cx.notify();
+                    })),
             )
             // Sidebar well (rail + panel) keeps the left of the strip clear;
             // open-thread tabs start where the content pane starts.
@@ -6072,10 +6100,10 @@ impl Render for Native {
                     .w(if self.sidebar_collapsed {
                         px(0.)
                     } else {
-                        // The leading control starts after the 90px traffic-light
-                        // gutter and is 36px wide; the rest of the left shell column
-                        // is rail (51px) + panel width.
-                        px((51.0 + self.side_panel_w() - 126.0).max(0.0))
+                        // The leading control starts after the gutter and is 24px
+                        // wide; the rest of the left shell column is rail (51px) +
+                        // panel width.
+                        px((51.0 + self.side_panel_w() - strip_gutter - 24.0).max(0.0))
                     })
                     .flex_none(),
             )
